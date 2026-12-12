@@ -35,8 +35,8 @@ class ReferenceArtworkBackground extends StatelessWidget {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-              Color(0x22000000),
-              Color(0x00000000),
+              Color(0x6e0c121a),
+              Color(0x220c121a),
               Color(0xD9000000)
             ],
                     stops: [
@@ -73,6 +73,22 @@ class ReferenceArtworkBackground extends StatelessWidget {
         // 主色渐变过渡（对标 TuneFreeNext 的 DynamicArtworkController）：
         // 从当前封面提取的主色随切歌平滑变化，让背景氛围与歌曲一致。
         const _ArtworkTintGradient(),
+        // Keep white content readable even when the cover is almost white.
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, .25, .78, 1],
+              colors: [
+                Color(0xb30c121a),
+                Color(0x9e0c121a),
+                Color(0xb30c121a),
+                Color(0xcc0c121a),
+              ],
+            ),
+          ),
+        ),
       ]),
     );
   }
@@ -86,8 +102,8 @@ class _ArtworkTintGradient extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
-    final crossfade = context.select<SettingsController, bool>(
-        (s) => s.crossfadeArtwork);
+    final crossfade =
+        context.select<SettingsController, bool>((s) => s.crossfadeArtwork);
     if (!crossfade) {
       return const DecoratedBox(
           decoration: BoxDecoration(

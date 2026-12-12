@@ -5,7 +5,6 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/user_api.dart';
@@ -22,12 +21,13 @@ import '../../core/settings/settings_controller.dart';
 import '../../core/settings/lyric_appearance.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/record_sleeve.dart';
+import '../../widgets/system_chrome.dart';
 import '../../widgets/playback_mode_button.dart';
 import '../profile/login_view.dart';
 import '../profile/profile_view.dart';
 import '../search/artist_names_link.dart';
 import '../../widgets/song_action_menu.dart';
-import '../../core/theme/app_animations.dart';
 import 'queue_view.dart';
 import 'karaoke_lyric_text.dart';
 import 'reference_player_effects.dart';
@@ -48,32 +48,53 @@ Route<void> buildPlayerRoute({required bool reducedMotion}) {
   return PageRouteBuilder<void>(
     opaque: false,
     barrierColor: Colors.transparent,
-    transitionDuration: AppAnimations.adaptive(
-      AppAnimations.slow,
-      reducedMotion: reducedMotion,
-    ),
-    reverseTransitionDuration: AppAnimations.adaptive(
-      AppAnimations.slow,
-      reducedMotion: reducedMotion,
-    ),
+    transitionDuration: reducedMotion ? Duration.zero : Motion.slow,
+    reverseTransitionDuration: reducedMotion ? Duration.zero : Motion.slow,
     pageBuilder: (context, animation, secondaryAnimation) => const PlayerView(),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
       if (reducedMotion) return child;
-      final curved = animation.drive(
-        CurveTween(curve: AppAnimations.pageTransition),
-      );
-      final slide = Tween<Offset>(
-        begin: const Offset(0, 1),
-        end: Offset.zero,
-      ).animate(curved);
-      final opacity = Tween<double>(begin: 0.92, end: 1).animate(curved);
-
-      return FadeTransition(
-        opacity: opacity,
-        child: SlideTransition(position: slide, child: child),
-      );
+      return _PlayerRouteTransition(animation: animation, child: child);
     },
   );
+}
+
+class _PlayerRouteProgress extends InheritedWidget {
+  const _PlayerRouteProgress({required this.progress, required super.child});
+  final Animation<double> progress;
+  @override
+  bool updateShouldNotify(_PlayerRouteProgress oldWidget) =>
+      progress != oldWidget.progress;
+}
+
+class _PlayerRouteTransition extends StatefulWidget {
+  const _PlayerRouteTransition({required this.animation, required this.child});
+  final Animation<double> animation;
+  final Widget child;
+  @override
+  State<_PlayerRouteTransition> createState() => _PlayerRouteTransitionState();
+}
+
+class _PlayerRouteTransitionState extends State<_PlayerRouteTransition> {
+  late final CurvedAnimation _progress = CurvedAnimation(
+    parent: widget.animation,
+    curve: Motion.responsive,
+    reverseCurve: Curves.easeInCubic,
+  );
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _PlayerRouteProgress(
+        progress: _progress,
+        child: SlideTransition(
+          position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+              .animate(_progress),
+          child: widget.child,
+        ),
+      );
 }
 
 /// 全屏播放页：左侧封面与播放控制，右侧歌词/队列原位切换。
@@ -169,7 +190,8 @@ class _PlayerViewState extends State<PlayerView>
     required bool wide,
   }) {
     final content = Scaffold(
-      backgroundColor: wide ? null : Colors.black,
+      backgroundColor:
+          wide ? null : Theme.of(context).colorScheme.surfaceContainerLowest,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -231,33 +253,34 @@ class _PlayerViewState extends State<PlayerView>
       ),
     );
     if (wide) return content;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
-        statusBarBrightness: Brightness.dark,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: Brightness.light,
-        systemNavigationBarDividerColor: Colors.transparent,
-        systemNavigationBarContrastEnforced: false,
-      ),
-      child: AnimatedBuilder(
-        animation: _dismissOffset,
-        child: content,
-        builder: (context, child) => Transform.translate(
-          key: const ValueKey('player-dismiss-surface'),
-          offset: Offset(
-            0,
-            _dismissOffset.value * MediaQuery.sizeOf(context).height,
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.vertical(
-              top: Radius.circular(
-                (_dismissOffset.value * 160).clamp(0.0, 24.0).toDouble(),
-              ),
+    final routeProgress = context
+        .dependOnInheritedWidgetOfExactType<_PlayerRouteProgress>()
+        ?.progress;
+    return AnimatedBuilder(
+      animation: Listenable.merge(
+          [_dismissOffset, if (routeProgress != null) routeProgress]),
+      child: content,
+      builder: (context, child) => Transform.translate(
+        key: const ValueKey('player-dismiss-surface'),
+        offset: Offset(
+          0,
+          // Hand the drag to the route's reverse transition. Both transforms
+          // together travel only the remaining distance to the screen edge.
+          _dismissOffset.value *
+              (routeProgress?.value ?? 1) *
+              MediaQuery.sizeOf(context).height,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(
+              math
+                  .max(_dismissOffset.value * 160,
+                      (1 - (routeProgress?.value ?? 1)) * 24)
+                  .clamp(0.0, 24.0)
+                  .toDouble(),
             ),
-            child: child,
           ),
+          child: child,
         ),
       ),
     );
@@ -391,21 +414,41 @@ class _MobilePlayer extends StatefulWidget {
   State<_MobilePlayer> createState() => _MobilePlayerState();
 }
 
-class _MobilePlayerState extends State<_MobilePlayer> {
+class _MobilePlayerState extends State<_MobilePlayer>
+    with SingleTickerProviderStateMixin {
   final _pageController = PageController();
   final _castService = CastService();
   final _pagesKey = GlobalKey();
   final _controlsKey = GlobalKey();
   int _page = 0;
+  late final AnimationController _lyricsTransition;
+  late final Animation<double> _controlsVisibility;
   bool _addingPlaylist = false;
 
-  /// 全屏 TFN 皮肤底部被播放控件遮挡的高度（逻辑像素）。
+  @override
+  void initState() {
+    super.initState();
+    _lyricsTransition = AnimationController(vsync: this, duration: Motion.tab);
+    _controlsVisibility = ReverseAnimation(
+      _lyricsTransition.drive(CurveTween(curve: Motion.responsive)),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _lyricsTransition.value = _page.toDouble();
+    }
+  }
+
+  /// 动态皮肤底部被播放控件遮挡的高度（逻辑像素）。
   ///
   /// 渲染器按 insets 把歌词舞台限制在顶栏与控件之间，取控件实测高度可避免
   /// 歌词被控件压住；数值稳定后不再 setState，不会造成重复布局。
-  double _tfnBottomInset = 0;
+  double _stageBottomInset = 0;
 
-  void _scheduleTfnMeasure() {
+  void _scheduleStageMeasure() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final ctx = _controlsKey.currentContext;
@@ -414,9 +457,10 @@ class _MobilePlayerState extends State<_MobilePlayer> {
       if (box is! RenderBox || !box.hasSize) return;
       // 控件底边缘到屏幕底之间还有系统手势区，皮肤 WebView 铺满整页，
       // 因此底部内缩要把这段安全区一并算进去。
-      final height = box.size.height + MediaQuery.paddingOf(context).bottom;
-      if ((height - _tfnBottomInset).abs() >= 1) {
-        setState(() => _tfnBottomInset = height);
+      final height =
+          box.size.height + MediaQuery.paddingOf(context).bottom + 20;
+      if ((height - _stageBottomInset).abs() >= 1) {
+        setState(() => _stageBottomInset = height);
       }
     });
   }
@@ -427,173 +471,325 @@ class _MobilePlayerState extends State<_MobilePlayer> {
     if (oldWidget.song.id != widget.song.id ||
         oldWidget.song.source != widget.song.source) {
       _page = 0;
+      _lyricsTransition.value = 0;
       if (_pageController.hasClients) _pageController.jumpToPage(0);
     }
   }
 
   @override
   void dispose() {
+    _lyricsTransition.dispose();
     _pageController.dispose();
     _castService.dispose();
     super.dispose();
   }
 
   void _showPage(int page) {
-    if (_page == page) return;
-    final duration = PlatformMotion.duration(context, Motion.slow);
+    if (!_pageController.hasClients ||
+        ((_pageController.page ?? 0) - page).abs() < .001) {
+      return;
+    }
+    final duration = PlatformMotion.duration(context, Motion.tab);
     if (duration == Duration.zero) {
       _pageController.jumpToPage(page);
     } else {
       _pageController.animateToPage(page,
-          duration: duration, curve: Motion.standard);
+          duration: duration, curve: Motion.responsive);
+    }
+  }
+
+  void _pageChanged(int page) {
+    setState(() => _page = page);
+    final duration = PlatformMotion.duration(context, Motion.tab);
+    if (duration == Duration.zero) {
+      _lyricsTransition.value = page.toDouble();
+    } else {
+      _lyricsTransition.animateTo(page.toDouble(), duration: duration);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final original = Theme.of(context);
-    final theme = original.copyWith(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: Colors.black,
-      colorScheme: original.colorScheme.copyWith(
-        brightness: Brightness.dark,
-        surface: const Color(0xff16191e),
-        onSurface: const Color(0xfff3f5fa),
-        onSurfaceVariant: const Color(0xffc1ccd8),
-        primary: const Color(0xffc5dcee),
-      ),
-    );
+    final skin =
+        context.select<SettingsController, PlayerSkin>((s) => s.playerSkin);
+    final lightCover = original.brightness == Brightness.light &&
+        skin == PlayerSkin.classic &&
+        _page == 0;
+    final theme = lightCover
+        ? original
+        : original.copyWith(
+            brightness: Brightness.dark,
+            scaffoldBackgroundColor: Colors.black,
+            colorScheme: original.colorScheme.copyWith(
+              brightness: Brightness.dark,
+              surface: const Color(0xff16191e),
+              onSurface: const Color(0xfff3f5fa),
+              onSurfaceVariant: const Color(0xffc1ccd8),
+              primary: const Color(0xffc5dcee),
+            ),
+          );
     final state = context.select<PlayerController, (String, String?)>(
       (player) => (player.lyric, player.error),
     );
-    return Theme(
-        data: theme,
-        child: Builder(builder: (context) {
-          final lyrics = _page == 1;
-          final skin = context
-              .select<SettingsController, PlayerSkin>((s) => s.playerSkin);
-          if (!lyrics && skin.isTfn) _scheduleTfnMeasure();
-          return PopScope<void>(
-            canPop: !lyrics,
-            onPopInvokedWithResult: (didPop, _) {
-              if (!didPop && lyrics) _showPage(0);
-            },
-            child: Stack(fit: StackFit.expand, children: [
-              if (!lyrics && skin.isTfn)
-                // TuneFreeNext 原版皮肤：WebView 全屏铺底（含状态栏区），
-                // 顶栏与控件以浮层叠加，靠 insets 把歌词舞台限制在中间。
-                LayoutBuilder(builder: (context, box) {
-                  final wide = box.maxWidth >= 600 &&
-                      box.maxWidth > box.maxHeight;
-                  return PlayerSkinStage(
-                    key: ValueKey('tfn-full-${skin.name}'),
-                    song: widget.song,
-                    skin: skin,
-                    lrc: state.$1,
-                    visible: true,
-                    topInset: MediaQuery.paddingOf(context).top +
-                        (wide ? 0.0 : 48.0),
-                    bottomInset: wide ? 0.0 : _tfnBottomInset,
-                    onLyrics: () => _showPage(1),
-                  );
-                })
-              else if (lyrics ||
-                  skin == PlayerSkin.classic ||
-                  skin == PlayerSkin.poster)
-                ReferenceArtworkBackground(
-                    coverUrl: widget.song.album.picUrl,
-                    poster: skin == PlayerSkin.poster && !lyrics)
-              else
-                const ColoredBox(color: Color(0xff0b1018)),
-              SafeArea(child: LayoutBuilder(builder: (context, constraints) {
-                final compact =
-                    constraints.maxHeight < 680 || constraints.maxWidth < 360;
-                final landscape = constraints.maxWidth >= 600 &&
-                    constraints.maxWidth > constraints.maxHeight;
-                final pages = PageView(
-                  key: _pagesKey,
-                  controller: _pageController,
-                  physics: const BouncingScrollPhysics(),
-                  onPageChanged: (page) => setState(() => _page = page),
-                  children: [
-                    skin == PlayerSkin.classic
-                        ? _MobileCoverStage(
-                            key: ValueKey(
-                                'mobile-cover-${widget.song.source}:${widget.song.id}'),
-                            song: widget.song)
-                        : skin.isTfn && !lyrics
-                        // 原版皮肤已在底层全屏渲染，此页仅保留"点击打开歌词"
-                        // 与左右滑动切页的手势，避免重复创建第二个 WebView。
-                            ? Semantics(
-                                button: true,
-                                label: '打开完整歌词',
-                                child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () => _showPage(1)))
-                            : PlayerSkinStage(
-                                song: widget.song,
-                                skin: skin,
-                                visible: !lyrics,
-                                lrc: state.$1,
-                                onLyrics: () => _showPage(1)),
-                    _LyricView(
-                        key: ValueKey(
-                            'mobile-lyrics-${widget.song.source}:${widget.song.id}'),
-                        lrc: state.$1,
-                        immersive: true,
-                        compact: compact),
-                  ],
-                );
-                final controls = SingleChildScrollView(
-                  key: _controlsKey,
-                  primary: false,
-                  child: _MobileControls(
-                      song: widget.song,
-                      skin: skin,
-                      lrc: state.$1,
-                      error: state.$2,
-                      compact: compact || skin != PlayerSkin.classic,
-                      onMore: _showMore,
-                      onLyrics: () => _showPage(1),
-                      onDevice: _showDevice),
-                );
-                return Column(children: [
-                  GestureDetector(
-                    key: const ValueKey('mobile-player-dismiss-region'),
-                    behavior: HitTestBehavior.opaque,
-                    onVerticalDragStart:
-                        lyrics ? null : widget.onDismissDragStart,
-                    onVerticalDragUpdate:
-                        lyrics ? null : widget.onDismissDragUpdate,
-                    onVerticalDragEnd: lyrics ? null : widget.onDismissDragEnd,
-                    onVerticalDragCancel:
-                        lyrics ? null : widget.onDismissDragCancel,
-                    child: _MobilePlayerTopBar(
-                        song: widget.song,
-                        showingLyrics: lyrics,
-                        onShowCover: () => _showPage(0)),
+    final systemBackground = lightCover
+        ? original.colorScheme.surfaceContainerLowest
+        : const Color(0xff1f222e);
+    return GStatusBarRegion(
+      background: systemBackground,
+      child: Theme(
+          data: theme,
+          child: Builder(builder: (context) {
+            final lyrics = _page == 1;
+            final android = PlatformMotion.isAndroid(context);
+            final skin = context
+                .select<SettingsController, PlayerSkin>((s) => s.playerSkin);
+            final dynamicStage =
+                skin != PlayerSkin.classic && skin != PlayerSkin.poster;
+            if (!lyrics && dynamicStage) _scheduleStageMeasure();
+            return PopScope<void>(
+              canPop: !lyrics,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop && lyrics) _showPage(0);
+              },
+              child: Stack(fit: StackFit.expand, children: [
+                if (lightCover)
+                  _AmbientBackground(coverUrl: widget.song.album.picUrl)
+                else
+                  ReferenceArtworkBackground(
+                      coverUrl: widget.song.album.picUrl,
+                      poster: skin == PlayerSkin.poster && !lyrics),
+                if (dynamicStage)
+                  // Keep one renderer alive while lyrics slide over it. Its sky
+                  // fills the page; only the lyric composition uses safe insets.
+                  LayoutBuilder(builder: (context, box) {
+                    final wide =
+                        box.maxWidth >= 600 && box.maxWidth > box.maxHeight;
+                    final padding = MediaQuery.paddingOf(context);
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: wide ? box.maxWidth / 2 : box.maxWidth,
+                        height: box.maxHeight,
+                        child: FadeTransition(
+                          opacity: _controlsVisibility,
+                          child: IgnorePointer(
+                            ignoring: lyrics,
+                            child: ExcludeSemantics(
+                              excluding: lyrics,
+                              child: ClipRect(
+                                child: Stack(fit: StackFit.expand, children: [
+                                  PlayerSkinStage(
+                                    key: ValueKey('player-stage-${skin.name}'),
+                                    song: widget.song,
+                                    skin: skin,
+                                    lrc: state.$1,
+                                    visible: !lyrics,
+                                    topInset: padding.top + 48,
+                                    bottomInset: wide
+                                        ? padding.bottom + 16
+                                        : _stageBottomInset,
+                                    onLyrics: () => _showPage(1),
+                                  ),
+                                  if (!android)
+                                    const Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      top: 0,
+                                      height: 150,
+                                      child: IgnorePointer(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: [
+                                                Color(0x9910101c),
+                                                Color(0x0010101c)
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (!wide)
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      height: math.min(box.maxHeight,
+                                          _stageBottomInset + 110),
+                                      child: const IgnorePointer(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              stops: [0, .32, 1],
+                                              colors: [
+                                                Color(0x0010101c),
+                                                Color(0xe610101c),
+                                                Color(0xfa10101c)
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                if (android)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    child: GStatusBarBackdrop(
+                      background: systemBackground,
+                      height: topSystemInset(context),
+                      artwork: 1,
+                      blur: false,
+                      fade: 70,
+                    ),
                   ),
-                  Expanded(
-                      child: landscape && !lyrics
-                          ? Row(children: [
-                              Expanded(child: pages),
-                              Expanded(child: controls)
-                            ])
-                          : LayoutBuilder(
-                              builder: (context, body) => Column(children: [
-                                    Expanded(child: pages),
-                                    if (!lyrics)
-                                      ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                              maxHeight: math.max(
-                                                  180, body.maxHeight - 80)),
-                                          child: controls),
-                                  ]))),
-                ]);
-              })),
-            ]),
-          );
-        }));
+                SafeArea(child: LayoutBuilder(builder: (context, constraints) {
+                  final compact =
+                      constraints.maxHeight < 680 || constraints.maxWidth < 360;
+                  final landscape = constraints.maxWidth >= 600 &&
+                      constraints.maxWidth > constraints.maxHeight;
+                  final pages = PageView(
+                    key: _pagesKey,
+                    controller: _pageController,
+                    physics: const BouncingScrollPhysics(),
+                    onPageChanged: _pageChanged,
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onVerticalDragStart:
+                            lyrics ? null : widget.onDismissDragStart,
+                        onVerticalDragUpdate:
+                            lyrics ? null : widget.onDismissDragUpdate,
+                        onVerticalDragEnd:
+                            lyrics ? null : widget.onDismissDragEnd,
+                        onVerticalDragCancel:
+                            lyrics ? null : widget.onDismissDragCancel,
+                        child: skin == PlayerSkin.classic
+                            ? _MobileCoverStage(
+                                key: ValueKey(
+                                    'mobile-cover-${widget.song.source}:${widget.song.id}'),
+                                song: widget.song)
+                            : dynamicStage
+                                // The persistent stage below owns rendering; this page
+                                // owns taps and horizontal navigation only.
+                                ? Semantics(
+                                    button: true,
+                                    label: '打开完整歌词',
+                                    child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => _showPage(1)))
+                                : PlayerSkinStage(
+                                    song: widget.song,
+                                    skin: skin,
+                                    visible: !lyrics,
+                                    lrc: state.$1,
+                                    onLyrics: () => _showPage(1)),
+                      ),
+                      _LyricView(
+                          key: ValueKey(
+                              'mobile-lyrics-${widget.song.source}:${widget.song.id}'),
+                          lrc: state.$1,
+                          immersive: true,
+                          compact: compact),
+                    ],
+                  );
+                  final controls = SingleChildScrollView(
+                    key: _controlsKey,
+                    primary: false,
+                    child: _MobileControls(
+                        song: widget.song,
+                        skin: skin,
+                        lrc: state.$1,
+                        error: state.$2,
+                        compact: compact || skin != PlayerSkin.classic,
+                        onMore: _showMore,
+                        onLyrics: () => _showPage(1),
+                        onDevice: _showDevice),
+                  );
+                  final topBar = _MobilePlayerTopBar(
+                      song: widget.song,
+                      showingLyrics: lyrics,
+                      onShowCover: () => _showPage(0));
+                  final headerDuration =
+                      PlatformMotion.duration(context, Motion.tab);
+                  return Column(children: [
+                    GestureDetector(
+                      key: const ValueKey('mobile-player-dismiss-region'),
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart:
+                          lyrics ? null : widget.onDismissDragStart,
+                      onVerticalDragUpdate:
+                          lyrics ? null : widget.onDismissDragUpdate,
+                      onVerticalDragEnd:
+                          lyrics ? null : widget.onDismissDragEnd,
+                      onVerticalDragCancel:
+                          lyrics ? null : widget.onDismissDragCancel,
+                      child: headerDuration == Duration.zero
+                          ? topBar
+                          : AnimatedSize(
+                              duration: headerDuration,
+                              curve: Motion.responsive,
+                              alignment: Alignment.topCenter,
+                              child: topBar,
+                            ),
+                    ),
+                    Expanded(
+                        child: landscape && !lyrics
+                            ? Row(children: [
+                                Expanded(child: pages),
+                                Expanded(child: controls)
+                              ])
+                            : LayoutBuilder(
+                                builder: (context, body) => Column(children: [
+                                      Expanded(child: pages),
+                                      SizeTransition(
+                                        sizeFactor: _controlsVisibility,
+                                        alignment:
+                                            AlignmentDirectional.bottomStart,
+                                        child: FadeTransition(
+                                          opacity: _controlsVisibility,
+                                          child: IgnorePointer(
+                                            ignoring: lyrics,
+                                            child: ExcludeSemantics(
+                                              excluding: lyrics,
+                                              child: ExcludeFocus(
+                                                excluding: lyrics,
+                                                child: TickerMode(
+                                                  enabled: !lyrics,
+                                                  child: ConstrainedBox(
+                                                      constraints: BoxConstraints(
+                                                          maxHeight: math.max(
+                                                              180,
+                                                              body.maxHeight -
+                                                                  80)),
+                                                      child: controls),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ]))),
+                  ]);
+                })),
+              ]),
+            );
+          })),
+    );
   }
 
   Future<void> _addPlaylist() async {
@@ -603,60 +799,6 @@ class _MobilePlayerState extends State<_MobilePlayer> {
       await showAddSongToPlaylist(context, song: widget.song);
     } finally {
       _addingPlaylist = false;
-    }
-  }
-
-  Future<void> _showSettings() async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (context.read<RoamingController?>() != null)
-                ListTile(
-                    leading: const Icon(Icons.auto_awesome),
-                    title: const Text('音乐漫游'),
-                    onTap: () => Navigator.pop(sheet, 'roaming')),
-              ListTile(
-                  leading: const Icon(Icons.palette_outlined),
-                  title: const Text('播放页皮肤'),
-                  subtitle:
-                      Text(context.read<SettingsController>().playerSkin.label),
-                  onTap: () => Navigator.pop(sheet, 'skin')),
-              ListTile(
-                  leading: const Icon(Icons.equalizer_rounded),
-                  title: const Text('均衡器'),
-                  onTap: () => Navigator.pop(sheet, 'eq')),
-              ListTile(
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text('睡眠定时'),
-                  onTap: () => Navigator.pop(sheet, 'sleep')),
-              ListTile(
-                  leading: const Icon(Icons.graphic_eq_rounded),
-                  title: const Text('频谱视图'),
-                  onTap: () => Navigator.pop(sheet, 'spectrum')),
-              const SizedBox(height: 16),
-            ]),
-          )),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'roaming':
-        await showMusicRoaming(context, openPlayer: false);
-      case 'skin':
-        await showPlayerSkins(context);
-      case 'eq':
-        await showEqualizer(context);
-      case 'sleep':
-        showReferenceSleepTimer(context);
-      case 'spectrum':
-        Navigator.of(context).push(
-            buildAppRoute<void>(context, (_) => const SpectrumPlayerView()));
     }
   }
 
@@ -671,45 +813,128 @@ class _MobilePlayerState extends State<_MobilePlayer> {
 
   Future<void> _showMore() async {
     final player = context.read<PlayerController>();
+    final settings = context.read<SettingsController>();
+    final android = PlatformMotion.isAndroid(context);
+    final hasRoaming = context.read<RoamingController?>() != null;
+    final overlayContext = Navigator.of(context, rootNavigator: true).context;
     final action = await showModalBottomSheet<String>(
-      context: context,
+      context: overlayContext,
       useRootNavigator: true,
       useSafeArea: true,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints:
-              BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .7),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      sheetAnimationStyle: AnimationStyle(
+        duration: PlatformMotion.duration(context, Motion.normal),
+        reverseDuration: PlatformMotion.duration(context, Motion.normal),
+      ),
+      builder: (sheet) {
+        Widget item(String value, IconData icon, String label,
+            {String? subtitle}) {
+          return ListTile(
+            minTileHeight: 52,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+            leading: Icon(icon, size: 23),
+            title: Text(label, style: const TextStyle(fontSize: 16)),
+            subtitle: subtitle == null
+                ? null
+                : Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+            trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+            onTap: () => Navigator.of(sheet).pop(value),
+          );
+        }
+
+        Widget section(String label) => Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: TypeScale.medium,
+                        color: Theme.of(sheet).colorScheme.onSurfaceVariant)),
+              ),
+            );
+
+        return SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheet).height * .84),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const ListTile(
-                  title: Text('播放模式'), trailing: PlaybackModeButton()),
-              for (final item in [
-                ('settings', Icons.tune_rounded, '播放设置'),
-                ('playlist', Icons.add_rounded, '添加到歌单'),
-                ('song', Icons.download_rounded, '下载歌曲'),
-                ('device', Icons.airplay_rounded, 'AirPlay 或蓝牙'),
-                ('info', Icons.info_outline_rounded, '歌曲百科'),
-              ])
-                ListTile(
-                  leading: Icon(item.$2),
-                  title: Text(item.$3),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                  onTap: () => Navigator.of(context).pop(item.$1),
+              MusicSheetHeader(
+                title: widget.song.name,
+                subtitle: widget.song.artistNames,
+                subtitleWidget: ArtistNamesLink(
+                  artists: widget.song.artists,
+                  source: widget.song.source,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
+                leading: AsyncCover(
+                    url: widget.song.album.picUrl, size: 48, radius: 10),
+                closeLabel: '关闭播放菜单',
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    section('播放设置'),
+                    Selector<PlayerController, PlaybackMode>(
+                      selector: (_, player) => player.playbackMode,
+                      builder: (_, mode, control) => ListTile(
+                        minTileHeight: 52,
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 20),
+                        leading: Icon(mode.icon, size: 23),
+                        title: const Text('播放模式'),
+                        subtitle: Text(mode.label),
+                        trailing: control,
+                      ),
+                      child: const PlaybackModeButton(),
+                    ),
+                    item('sleep', Icons.timer_outlined, '睡眠定时'),
+                    item('eq', Icons.equalizer_rounded, '均衡器'),
+                    item('skin', Icons.palette_outlined, '播放页皮肤',
+                        subtitle: settings.playerSkin.label),
+                    item('spectrum', Icons.graphic_eq_rounded, '频谱视图'),
+                    if (hasRoaming) item('roaming', Icons.auto_awesome, '音乐漫游'),
+                    const Divider(height: 20, indent: 20, endIndent: 20),
+                    section('歌曲与设备'),
+                    item('playlist', Icons.playlist_add_rounded, '添加到歌单'),
+                    item('song', Icons.download_rounded, '下载歌曲'),
+                    item(
+                        'device',
+                        android
+                            ? Icons.speaker_group_outlined
+                            : Icons.airplay_rounded,
+                        android ? '蓝牙与投屏' : 'AirPlay 或蓝牙'),
+                    item('info', Icons.info_outline_rounded, '歌曲百科'),
+                  ]),
+                ),
+              ),
             ]),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (!mounted || action == null) return;
     switch (action) {
-      case 'settings':
-        await _showSettings();
+      case 'roaming':
+        await showMusicRoaming(context, openPlayer: false);
+      case 'skin':
+        await showPlayerSkins(context);
+      case 'eq':
+        await showEqualizer(context);
+      case 'sleep':
+        showReferenceSleepTimer(context);
+      case 'spectrum':
+        Navigator.of(context).push(
+            buildAppRoute<void>(context, (_) => const SpectrumPlayerView()));
       case 'playlist':
         await _addPlaylist();
       case 'song':
@@ -721,9 +946,7 @@ class _MobilePlayerState extends State<_MobilePlayer> {
         await _showDevice();
       case 'info':
         final quality = player.effectiveQuality ??
-            context
-                .read<SettingsController>()
-                .qualityForSource(widget.song.source);
+            settings.qualityForSource(widget.song.source);
         _showSongInfoSheet(context, widget.song, quality);
     }
   }
@@ -740,26 +963,57 @@ class _MobilePlayerTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!showingLyrics) {
-      return Tooltip(
-          message: '收起播放器',
-          child: Semantics(
-              button: true,
-              label: '收起播放器',
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => Navigator.of(context).maybePop(),
-                child: SizedBox(
-                    height: 48,
-                    width: double.infinity,
-                    child: Center(
-                      child: Container(
-                          width: 36,
-                          height: 5,
-                          decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: .45),
-                              borderRadius: BorderRadius.circular(3))),
-                    )),
-              )));
+      final scheme = Theme.of(context).colorScheme;
+      final android = PlatformMotion.isAndroid(context);
+      return SizedBox(
+          height: 48,
+          child: Stack(children: [
+            Positioned.fill(
+                child: Tooltip(
+              message: '收起播放器',
+              child: Semantics(
+                button: true,
+                label: '收起播放器',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).maybePop(),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                            width: 32,
+                            height: 4,
+                            decoration: BoxDecoration(
+                                color: scheme.onSurface.withValues(alpha: .34),
+                                borderRadius: BorderRadius.circular(3))),
+                        if (android) ...[
+                          const SizedBox(height: 6),
+                          Flexible(
+                              child: ExcludeSemantics(
+                                  child: Text('正在播放',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          color: scheme.onSurfaceVariant,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600)))),
+                        ],
+                      ]),
+                ),
+              ),
+            )),
+            if (android)
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                child: GToolbarButton(
+                    icon: Icons.palette_outlined,
+                    tooltip: '更换播放页皮肤',
+                    backgroundColor: Colors.transparent,
+                    onTap: () => showPlayerSkins(context)),
+              ),
+          ]));
     }
     return GToolbar(
       leading: GToolbarButton(
@@ -804,10 +1058,14 @@ class _MobileCoverStage extends StatelessWidget {
           0.0,
           math.min(math.min(constraints.maxWidth - 48, 420.0),
               constraints.maxHeight - 16));
+      final android = PlatformMotion.isAndroid(context);
+      final coverSize =
+          android ? math.min(size, constraints.maxWidth / 1.33) : size;
+      final cover = RepaintBoundary(
+        child: AnimatedSongArtwork(song: song, size: coverSize),
+      );
       return Center(
-        child: RepaintBoundary(
-          child: AnimatedSongArtwork(song: song, size: size),
-        ),
+        child: android ? RecordSleeve(size: coverSize, cover: cover) : cover,
       );
     });
   }
@@ -841,7 +1099,7 @@ class _MobileControls extends StatelessWidget {
         child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 500),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(28, compact ? 8 : 16, 28, 8),
+        padding: EdgeInsets.fromLTRB(28, compact ? 0 : 16, 28, compact ? 0 : 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (error != null)
             _PlaybackErrorBanner(
@@ -858,43 +1116,126 @@ class _MobileControls extends StatelessWidget {
               qualityLabel: _mobileQualityLabel(state.$3 ?? requested),
               compact: compact,
               onQualityTap: () => _showPlaybackQualitySheet(context)),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-            _ImmersiveIconButton(
-                icon: CupertinoIcons.backward_end_fill,
-                tooltip: '上一首',
-                size: 25,
-                buttonSize: 56,
-                onTap: player.previous),
-            _PlayPauseButton(
-                playing: state.$1,
-                loading: state.$2,
-                onTap: player.togglePlay,
-                plain: true,
-                large: true,
-                compact: compact),
-            _ImmersiveIconButton(
-                icon: CupertinoIcons.forward_end_fill,
-                tooltip: '下一首',
-                size: 25,
-                buttonSize: 56,
-                onTap: player.next),
-          ]),
-          SizedBox(height: compact ? 0 : 24),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            _ImmersiveIconButton(
-                icon: Icons.chat_bubble_outline_rounded,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: compact ? 0 : 8),
+            child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _ImmersiveIconButton(
+                      icon: CupertinoIcons.backward_end_fill,
+                      tooltip: '上一首',
+                      size: 28,
+                      buttonSize: 56,
+                      onTap: player.previous),
+                  _PlayPauseButton(
+                      playing: state.$1,
+                      loading: state.$2,
+                      onTap: player.togglePlay,
+                      useAccent: PlatformMotion.isAndroid(context) &&
+                              skin == PlayerSkin.classic ||
+                          Theme.of(context).brightness == Brightness.light,
+                      large: true,
+                      compact: compact),
+                  _ImmersiveIconButton(
+                      icon: CupertinoIcons.forward_end_fill,
+                      tooltip: '下一首',
+                      size: 28,
+                      buttonSize: 56,
+                      onTap: player.next),
+                ]),
+          ),
+          SizedBox(height: compact ? 6 : 12),
+          _PlayerUtilityTray(children: [
+            _PlayerUtilityAction(
+                icon: Icons.lyrics_outlined,
+                label: '歌词',
+                compact: compact,
                 tooltip: '查看歌词',
                 onTap: onLyrics),
-            _ImmersiveIconButton(
-                icon: Icons.airplay_rounded, tooltip: '播放设备', onTap: onDevice),
-            _ImmersiveIconButton(
-                icon: Icons.view_headline_rounded,
+            _PlayerUtilityAction(
+                icon: PlatformMotion.isAndroid(context)
+                    ? Icons.speaker_outlined
+                    : Icons.airplay_rounded,
+                label: '设备',
+                compact: compact,
+                tooltip: '播放设备',
+                onTap: onDevice),
+            _PlayerUtilityAction(
+                icon: Icons.queue_music_rounded,
+                label: '队列',
+                compact: compact,
                 tooltip: '播放队列',
                 onTap: () => showQueueSheet(context)),
           ]),
         ]),
       ),
     ));
+  }
+}
+
+class _PlayerUtilityTray extends StatelessWidget {
+  const _PlayerUtilityTray({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!PlatformMotion.isAndroid(context)) {
+      return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: children);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child:
+          Row(children: [for (final child in children) Expanded(child: child)]),
+    );
+  }
+}
+
+class _PlayerUtilityAction extends StatelessWidget {
+  const _PlayerUtilityAction({
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: GPressScale(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints:
+                BoxConstraints(minWidth: 56, minHeight: compact ? 48 : 56),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                  horizontal: 8, vertical: compact ? 2 : 4),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 21, color: color),
+                SizedBox(height: compact ? 3 : 5),
+                Text(label, style: TextStyle(fontSize: 11, color: color)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -944,7 +1285,7 @@ class _MobileSongSummary extends StatelessWidget {
       DecoratedBox(
           decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.white.withValues(alpha: .14)),
+              color: scheme.onSurface.withValues(alpha: .06)),
           child: _ImmersiveIconButton(
               icon: Icons.more_horiz_rounded, tooltip: '更多', onTap: onMore)),
     ]);
@@ -1024,6 +1365,14 @@ Future<void> _showSongInfoSheet(
     useSafeArea: true,
     showDragHandle: true,
     isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    clipBehavior: Clip.antiAlias,
+    sheetAnimationStyle: AnimationStyle(
+      duration: PlatformMotion.duration(context, Motion.normal),
+      reverseDuration: PlatformMotion.duration(context, Motion.normal),
+    ),
     builder: (sheetContext) => _SongInfoSheet(song: song, quality: quality),
   );
 }
@@ -1280,6 +1629,7 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
         final position = _previewPosition ?? snapshot.data ?? player.position;
         final total = duration ?? Duration.zero;
         final time = PlaybackTime(position: position, duration: duration);
+        final android = PlatformMotion.isAndroid(context);
         return Column(
           children: [
             GProgressBar(
@@ -1289,8 +1639,12 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
               onSeek: player.seek,
               onPreviewChanged: (value) =>
                   setState(() => _previewPosition = value),
-              height: 7,
-              showThumb: false,
+              height: 6,
+              showThumb: android,
+              trackColor:
+                  android ? scheme.onSurface.withValues(alpha: .26) : null,
+              thumbColor: android ? scheme.onSurface : null,
+              touchTargetHeight: android ? 48 : null,
               wave: false,
               playing: playing,
               activeColor: scheme.onSurface,
@@ -1423,122 +1777,69 @@ class _PlaybackQualitySheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-        ),
-        decoration: const BoxDecoration(
-          color: Color(0xF21A1918),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 4,
-                margin: const EdgeInsets.only(top: 9, bottom: 18),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 22),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '${sourceDisplayName(source)} · 当前歌曲音质',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: TypeScale.bold,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              for (final option in qualityOptionsForSource(source))
-                GPressScale(
-                  onTap: () => Navigator.of(context).pop(option.id),
-                  scale: 0.99,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 62),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 22,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                            child: Icon(
-                              option.id == 'hires'
-                                  ? Icons.graphic_eq_rounded
-                                  : option.id == 'lossless'
-                                      ? Icons.album_outlined
-                                      : Icons.music_note_rounded,
-                              size: 20,
-                              color: Colors.white.withValues(alpha: 0.82),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  option.label,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: TypeScale.semibold,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  option.detail,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.46),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (option.id == selected)
-                            Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              child: const Icon(
-                                Icons.check_rounded,
-                                size: 18,
-                                color: Colors.white,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 8),
-            ],
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
           ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 36,
+              height: 4,
+              margin: const EdgeInsets.only(top: 10, bottom: 6),
+              decoration: BoxDecoration(
+                color: scheme.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            MusicSheetHeader(
+              title: '播放音质',
+              subtitle: '${sourceDisplayName(source)} · 当前歌曲',
+              closeLabel: '关闭音质选择',
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  for (final option in qualityOptionsForSource(source))
+                    ListTile(
+                      minTileHeight: 72,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 12),
+                      leading: Icon(
+                        option.id == 'hires'
+                            ? Icons.graphic_eq_rounded
+                            : option.id == 'lossless'
+                                ? Icons.album_outlined
+                                : Icons.music_note_rounded,
+                        size: 23,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      title: Text(option.label,
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: option.id == selected
+                                  ? TypeScale.semibold
+                                  : TypeScale.regular)),
+                      subtitle: Text(option.detail,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                      trailing: option.id == selected
+                          ? Icon(Icons.check_rounded, color: scheme.primary)
+                          : null,
+                      onTap: () => Navigator.of(context).pop(option.id),
+                    ),
+                ]),
+              ),
+            ),
+          ]),
         ),
       ),
     );
@@ -2070,7 +2371,7 @@ class _PlayPauseButton extends StatelessWidget {
     required this.onTap,
     this.large = false,
     this.compact = false,
-    this.plain = false,
+    this.useAccent = false,
   });
 
   final bool playing;
@@ -2078,18 +2379,20 @@ class _PlayPauseButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool large;
   final bool compact;
-  final bool plain;
+  final bool useAccent;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final size = compact
-        ? 56.0
+        ? large
+            ? 68.0
+            : 56.0
         : large
             ? 76.0
             : 56.0;
     final label = loading
-        ? '正在加载'
+        ? '取消加载'
         : playing
             ? '暂停'
             : '播放';
@@ -2098,12 +2401,10 @@ class _PlayPauseButton extends StatelessWidget {
       child: Semantics(
         label: label,
         button: true,
-        enabled: !loading,
-        onTap: loading ? null : onTap,
+        onTap: onTap,
         excludeSemantics: true,
         child: GPressScale(
-          onTap: loading ? null : onTap,
-          disabled: loading,
+          onTap: onTap,
           scale: 0.94,
           borderRadius: BorderRadius.circular(RadiusToken.pill),
           feedbackColor: scheme.surface.withValues(alpha: 0.08),
@@ -2112,12 +2413,12 @@ class _PlayPauseButton extends StatelessWidget {
             height: size,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: plain ? Colors.transparent : scheme.onSurface,
+              color: useAccent ? scheme.primary : scheme.onSurface,
             ),
             child: AnimatedSwitcher(
               duration: PlatformMotion.duration(context, Motion.normal),
               reverseDuration: PlatformMotion.duration(context, Motion.fast),
-              switchInCurve: Curves.easeOutBack,
+              switchInCurve: Motion.responsive,
               switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (child, animation) => FadeTransition(
                 opacity: animation,
@@ -2127,21 +2428,31 @@ class _PlayPauseButton extends StatelessWidget {
                 ),
               ),
               child: loading
-                  ? Padding(
+                  ? Stack(
                       key: const ValueKey('playback-loading'),
-                      padding: const EdgeInsets.all(20),
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: plain ? scheme.onSurface : scheme.surface,
-                      ),
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox.square(
+                          dimension: size * .56,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color:
+                                useAccent ? scheme.onPrimary : scheme.surface,
+                          ),
+                        ),
+                        Icon(Icons.stop_rounded,
+                            size: size * .29,
+                            color:
+                                useAccent ? scheme.onPrimary : scheme.surface),
+                      ],
                     )
                   : Icon(
                       playing
                           ? CupertinoIcons.pause_fill
                           : CupertinoIcons.play_fill,
                       key: ValueKey(playing ? 'pause' : 'play'),
-                      size: size * (plain ? .76 : .46),
-                      color: plain ? scheme.onSurface : scheme.surface,
+                      size: size * .46,
+                      color: useAccent ? scheme.onPrimary : scheme.surface,
                     ),
             ),
           ),

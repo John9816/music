@@ -1941,7 +1941,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile profile exposes music library entries', (tester) async {
+  testWidgets('Android profile provides one library gateway and account tools',
+      (tester) async {
     SharedPreferences.setMockInitialValues(const {});
     final settings = SettingsController();
     final auth = AuthController();
@@ -1951,8 +1952,7 @@ void main() {
     tester.view.physicalSize = const Size(430, 844);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    var favoritesOpened = false;
-    var historyOpened = false;
+    var libraryOpened = false;
 
     await tester.pumpWidget(
       MultiProvider(
@@ -1964,8 +1964,7 @@ void main() {
           theme: AppTheme.byId('dark').data,
           home: ProfileView(
             embedded: true,
-            onOpenFavorites: () => favoritesOpened = true,
-            onOpenHistory: () => historyOpened = true,
+            onOpenLibrary: () => libraryOpened = true,
           ),
         ),
       ),
@@ -1979,7 +1978,7 @@ void main() {
       '播放历史',
       '下载管理',
     ]) {
-      expect(find.text(label), findsOneWidget);
+      expect(find.text(label), findsNothing);
     }
 
     for (final label in const [
@@ -1995,14 +1994,11 @@ void main() {
       expect(find.text(label), findsNothing);
     }
 
-    await tester.tap(find.text('喜欢的音乐'));
-    await tester.tap(find.text('播放历史'));
-    expect(favoritesOpened, isTrue);
-    expect(historyOpened, isTrue);
-    for (final icon in [Icons.favorite_rounded, Icons.bookmark_rounded]) {
-      expect(
-          tester.widget<Icon>(find.byIcon(icon)).color, AppBrand.favoriteRed);
-    }
+    expect(find.text('打开资料库'), findsOneWidget);
+    expect(find.text('工具箱'), findsOneWidget);
+    expect(find.text('账号安全'), findsOneWidget);
+    await tester.tap(find.text('打开资料库'));
+    expect(libraryOpened, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -2113,7 +2109,7 @@ void main() {
 
     await tester.tap(find.byTooltip('切换音质'));
     await tester.pumpAndSettle();
-    expect(find.text('红源 · 当前歌曲音质'), findsOneWidget);
+    expect(find.text('红源 · 当前歌曲'), findsOneWidget);
     await tester.tap(find.text('无损 SQ'));
     await tester.pumpAndSettle();
     expect(settings.quality, 'lossless');
@@ -2207,7 +2203,7 @@ void main() {
     await tester.tap(find.byTooltip('切换音质'));
     await tester.pumpAndSettle();
 
-    expect(find.text('绿源 · 当前歌曲音质'), findsOneWidget);
+    expect(find.text('绿源 · 当前歌曲'), findsOneWidget);
     expect(find.text('标准音质'), findsOneWidget);
     expect(find.text('高品质'), findsOneWidget);
     expect(find.text('无损音质'), findsOneWidget);
@@ -2295,6 +2291,8 @@ void main() {
         expect(tester.takeException(), isNull);
 
         await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('歌曲百科'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('歌曲百科'));
         await tester.pumpAndSettle();
@@ -2703,9 +2701,9 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    expect(find.text('喜欢的音乐'), findsOneWidget);
-    expect(find.text('播放历史'), findsOneWidget);
-    expect(find.text('我的歌单'), findsOneWidget);
+    expect(find.text('打开资料库'), findsOneWidget);
+    expect(find.text('喜欢的音乐'), findsNothing);
+    expect(find.text('播放历史'), findsNothing);
     expect(find.byTooltip('设置'), findsOneWidget);
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();

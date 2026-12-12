@@ -7,9 +7,11 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/models/membership.dart';
 import '../../core/models/song.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/music_page_background.dart';
 import '../../widgets/system_chrome.dart';
 import '../../widgets/user_avatar.dart';
 import '../library/downloads_view.dart';
+import '../library/library_view.dart';
 import '../settings/account_security_view.dart';
 import '../settings/settings_components.dart';
 import '../settings/settings_view.dart';
@@ -26,11 +28,13 @@ class ProfileView extends StatefulWidget {
     this.embedded = false,
     this.onOpenFavorites,
     this.onOpenHistory,
+    this.onOpenLibrary,
   });
 
   final bool embedded;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenHistory;
+  final VoidCallback? onOpenLibrary;
 
   @override
   State<ProfileView> createState() => _ProfileViewState();
@@ -47,28 +51,31 @@ class _ProfileViewState extends State<ProfileView> {
 
   @override
   Widget build(BuildContext context) {
-    final content = ColoredBox(
-      color: _profileBackground(context),
-      child: Column(
-        children: [
-          if (widget.embedded)
-            _ProfileHeader(onSettings: () => _openSettings(context))
-          else
-            GAppBar(
-              title: '我的',
-              onBack: () => Navigator.of(context).maybePop(),
-              transparent: true,
-              actions: [
-                GToolbarButton(
-                  icon: Icons.settings_outlined,
-                  tooltip: '设置',
-                  onTap: () => _openSettings(context),
-                ),
+    final glassHeader = widget.embedded && PlatformMotion.isAndroid(context);
+    final header = _ProfileHeader(onSettings: () => _openSettings(context));
+    final content = MusicPageBackground(
+      child: glassHeader
+          ? _buildContent(context, pinnedHeader: header)
+          : Column(
+              children: [
+                if (widget.embedded)
+                  header
+                else
+                  GAppBar(
+                    title: '我的',
+                    onBack: () => Navigator.of(context).maybePop(),
+                    transparent: true,
+                    actions: [
+                      GToolbarButton(
+                        icon: Icons.settings_outlined,
+                        tooltip: '设置',
+                        onTap: () => _openSettings(context),
+                      ),
+                    ],
+                  ),
+                Expanded(child: _buildContent(context)),
               ],
             ),
-          Expanded(child: _buildContent(context)),
-        ],
-      ),
     );
     return GStatusBarRegion(
       child: widget.embedded
@@ -77,7 +84,7 @@ class _ProfileViewState extends State<ProfileView> {
     );
   }
 
-  Widget _buildContent(BuildContext context) {
+  Widget _buildContent(BuildContext context, {Widget? pinnedHeader}) {
     final auth = context.watch<AuthController>();
     final name = auth.username ?? '未登录';
     final token = auth.token;
@@ -106,27 +113,36 @@ class _ProfileViewState extends State<ProfileView> {
       }
     }
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-          20, 4, 20, 40 + FloatingDockInsets.bottomOf(context)),
-      children: [
-        const SettingsSection('账户'),
-        _AccountCard(
-          name: name,
-          email: auth.email,
-          avatarUrl: auth.avatarUrl,
-          loggedIn: auth.isLoggedIn,
-          membershipLoading: _membershipLoading,
-          membershipText: _membershipText(),
-          membershipActive: _membership?.active == true,
-          onAccountTap: auth.isLoggedIn
-              ? () => _openPage(context, const EditProfileView())
-              : () => _openLogin(context),
-          onMembershipTap: auth.isLoggedIn
-              ? (_membershipError ? _loadMembership : null)
-              : () => _openLogin(context),
-        ),
-        const SettingsSection('我的音乐'),
+    final padding = EdgeInsets.fromLTRB(
+        20, 4, 20, 40 + FloatingDockInsets.bottomOf(context));
+    final rows = <Widget>[
+      _AccountCard(
+        name: name,
+        email: auth.email,
+        avatarUrl: auth.avatarUrl,
+        loggedIn: auth.isLoggedIn,
+        membershipLoading: _membershipLoading,
+        membershipText: _membershipText(),
+        membershipActive: _membership?.active == true,
+        onAccountTap: auth.isLoggedIn
+            ? () => _openPage(context, const EditProfileView())
+            : () => _openLogin(context),
+        onMembershipTap: auth.isLoggedIn
+            ? (_membershipError ? _loadMembership : null)
+            : () => _openLogin(context),
+      ),
+      const SettingsSection('我的音乐'),
+      if (Theme.of(context).platform == TargetPlatform.android)
+        SettingsGroup(children: [
+          SettingsRow(
+            icon: Icons.library_music_rounded,
+            iconColor: Theme.of(context).colorScheme.primary,
+            title: '打开资料库',
+            subtitle: '歌单、收藏与离线音乐',
+            onTap: widget.onOpenLibrary ?? () => _openLibrary(context),
+          ),
+        ])
+      else
         SettingsGroup(
           children: [
             SettingsRow(
@@ -171,33 +187,49 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ],
         ),
-        const SettingsSection('更多'),
-        SettingsGroup(
-          children: [
-            SettingsRow(
-              icon: Icons.handyman_rounded,
-              iconColor: const Color(0xFFAD54D8),
-              title: '工具箱',
-              subtitle: 'AI 绘画、视频解析与歌单导入',
-              onTap: () => _openPage(context, const ToolsView()),
-            ),
-            SettingsRow(
-              icon: Icons.shield_outlined,
-              iconColor: const Color(0xFF31BF5A),
-              title: '账号安全',
-              subtitle: '登录设备、密码与账号管理',
-              onTap: auth.isLoggedIn
-                  ? () => _openPage(context, const AccountSecurityView())
-                  : () => _openLogin(context),
-            ),
-          ],
+      const SettingsSection('更多'),
+      SettingsGroup(
+        children: [
+          SettingsRow(
+            icon: Icons.handyman_rounded,
+            iconColor: const Color(0xFFAD54D8),
+            title: '工具箱',
+            subtitle: 'AI 绘画、视频解析与歌单导入',
+            onTap: () => _openPage(context, const ToolsView()),
+          ),
+          SettingsRow(
+            icon: Icons.shield_outlined,
+            iconColor: const Color(0xFF31BF5A),
+            title: '账号安全',
+            subtitle: '登录设备、密码与账号管理',
+            onTap: auth.isLoggedIn
+                ? () => _openPage(context, const AccountSecurityView())
+                : () => _openLogin(context),
+          ),
+        ],
+      ),
+    ];
+    if (pinnedHeader == null) return ListView(padding: padding, children: rows);
+    return CustomScrollView(slivers: [
+      PinnedHeaderSliver(
+        child: GSystemBarGlass(
+          background: Theme.of(context).colorScheme.surfaceContainerLowest,
+          child: pinnedHeader,
         ),
-      ],
-    );
+      ),
+      SliverPadding(padding: padding, sliver: SliverList.list(children: rows)),
+    ]);
   }
 
-  Color _profileBackground(BuildContext context) {
-    return Theme.of(context).colorScheme.surfaceContainerLowest;
+  void _openLibrary(BuildContext context) {
+    _openPage(
+        context,
+        LibraryView(
+          onOpenFavorites: widget.onOpenFavorites ??
+              () => _openSongLibrary(context, favorites: true),
+          onOpenHistory: widget.onOpenHistory ??
+              () => _openSongLibrary(context, favorites: false),
+        ));
   }
 
   void _openLogin(BuildContext context) {
@@ -376,13 +408,9 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final cardColor = scheme.surfaceContainer;
-    return Container(
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return MusicGlassSurface(
+      radius: BorderRadius.circular(24),
+      tint: PlatformMotion.isAndroid(context) ? scheme.primaryContainer : null,
       child: Column(
         children: [
           GPressScale(
@@ -443,7 +471,9 @@ class _AccountCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     Icon(
-                      loggedIn ? Icons.edit_rounded : Icons.login_rounded,
+                      loggedIn
+                          ? Icons.manage_accounts_outlined
+                          : Icons.arrow_forward_rounded,
                       size: 19,
                       color: scheme.onSurfaceVariant,
                     ),

@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart' as cupertino;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../core/services/content_insets.dart';
 import '../core/theme/design_tokens.dart';
 import '../core/theme/platform_motion.dart';
 import 'wave_progress_track.dart';
+import 'music_glass_surface.dart';
+
+export 'music_glass_surface.dart';
 
 export '../core/theme/design_tokens.dart';
 export '../core/theme/platform_motion.dart';
@@ -73,8 +77,12 @@ double topSystemInset(BuildContext context) => ContentInsets.topOf(context);
 
 /// 页面大标题（各页顶部统一使用）
 TextStyle pageTitleStyle(BuildContext context) => TextStyle(
-      fontSize:
-          MediaQuery.sizeOf(context).width < 600 ? 27 : TypeScale.pageTitle,
+      fontSize: Theme.of(context).platform == TargetPlatform.android &&
+              MediaQuery.sizeOf(context).width < 600
+          ? 28
+          : MediaQuery.sizeOf(context).width < 600
+              ? 27
+              : TypeScale.pageTitle,
       fontWeight: TypeScale.semibold,
       letterSpacing: 0,
       color: Theme.of(context).colorScheme.onSurface,
@@ -104,6 +112,12 @@ class GPageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final inset = GToolbar.horizontalInset(context);
+    final mobileAndroid = PlatformMotion.isAndroid(context) &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+    final titleStyle = mobileAndroid
+        ? pageTitleStyle(context).copyWith(
+            fontSize: 33, letterSpacing: -.8, fontWeight: FontWeight.w700)
+        : pageTitleStyle(context);
     // 页面本身已经铺到屏幕顶部时（外层没有 SafeArea），标题需要自己让开
     // 状态栏与挖孔；已经被 SafeArea 处理过的场景读到的 top 为 0，行为不变。
     final base = (padding ??
@@ -133,7 +147,7 @@ class GPageHeader extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                     child: Text(title,
-                        style: pageTitleStyle(context),
+                        style: titleStyle,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis)),
                 if (!stackActions && effectiveTrailing != null) ...[
@@ -177,6 +191,21 @@ Color glassHairline(BuildContext context) =>
         ? DarkPalette.hairline
         : LightPalette.hairline;
 
+/// Saved accent hues can be too light for small labels on pearl controls.
+Color legibleAccent(BuildContext context) {
+  final scheme = Theme.of(context).colorScheme;
+  double contrast(Color a, Color b) {
+    final x = a.computeLuminance();
+    final y = b.computeLuminance();
+    return x > y ? (x + .05) / (y + .05) : (y + .05) / (x + .05);
+  }
+
+  return contrast(scheme.primary, scheme.surfaceContainerLowest) >= 4.5 &&
+          contrast(scheme.primary, scheme.primaryContainer) >= 4.5
+      ? scheme.primary
+      : scheme.onSurface;
+}
+
 /// 按压反馈容器：按下轻微缩小，松手回弹
 class GPressScale extends StatefulWidget {
   const GPressScale({
@@ -200,15 +229,18 @@ class GPressScale extends StatefulWidget {
   State<GPressScale> createState() => _GPressScaleState();
 }
 
-class _GPressScaleState extends State<GPressScale> {
-  bool _pressed = false;
+class _GPressScaleState extends State<GPressScale>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pressure;
+  int? _pointer;
+  Offset? _pointerOrigin;
   bool _focused = false;
   bool _hovered = false;
-  Timer? _releaseTimer;
 
   @override
   void initState() {
     super.initState();
+    _pressure = AnimationController(vsync: this);
     FocusManager.instance.addHighlightModeListener(_highlightModeChanged);
   }
 
@@ -216,28 +248,48 @@ class _GPressScaleState extends State<GPressScale> {
     if (mounted) setState(() {});
   }
 
-  void _press() {
-    _releaseTimer?.cancel();
-    setState(() => _pressed = true);
+  void _press(PointerDownEvent event) {
+    if (_pointer != null) return;
+    _pointer = event.pointer;
+    _pointerOrigin = event.position;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pressure.value = 1;
+    } else {
+      _pressure.animateTo(1, duration: Motion.press, curve: Motion.standard);
+    }
   }
 
   void _release() {
-    _releaseTimer?.cancel();
-    // A down/up pair can arrive before the next frame. Hold the accepted tap
-    // briefly so quick taps have visible feedback as well as held presses.
-    _releaseTimer = Timer(const Duration(milliseconds: 80), () {
-      if (mounted) setState(() => _pressed = false);
-    });
+    _pointer = null;
+    _pointerOrigin = null;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pressure.value = 0;
+      return;
+    }
+    // A tap can complete between frames. Give it a small visible impulse,
+    // then release immediately rather than keeping the control held down.
+    if (_pressure.value < .35) _pressure.value = .35;
+    _pressure.animateWith(SpringSimulation(
+      const SpringDescription(mass: 1, stiffness: 500, damping: 38),
+      _pressure.value,
+      0,
+      0,
+    ));
   }
 
   void _cancelPress() {
-    _releaseTimer?.cancel();
-    setState(() => _pressed = false);
+    _pointer = null;
+    _pointerOrigin = null;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pressure.value = 0;
+    } else {
+      _pressure.animateBack(0, duration: Motion.fast, curve: Motion.standard);
+    }
   }
 
   @override
   void dispose() {
-    _releaseTimer?.cancel();
+    _pressure.dispose();
     FocusManager.instance.removeHighlightModeListener(_highlightModeChanged);
     super.dispose();
   }
@@ -246,8 +298,9 @@ class _GPressScaleState extends State<GPressScale> {
   void didUpdateWidget(GPressScale oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.disabled || widget.onTap == null) {
-      _releaseTimer?.cancel();
-      _pressed = false;
+      _pointer = null;
+      _pointerOrigin = null;
+      _pressure.value = 0;
       _hovered = false;
     }
   }
@@ -269,7 +322,6 @@ class _GPressScaleState extends State<GPressScale> {
     final desktopPointer =
         platform == TargetPlatform.windows || platform == TargetPlatform.linux;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final duration = PlatformMotion.duration(context, Motion.fast);
     Widget result = Semantics(
       button: enabled,
       enabled: enabled,
@@ -289,43 +341,64 @@ class _GPressScaleState extends State<GPressScale> {
           }
           return KeyEventResult.ignored;
         },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: enabled ? _activate : null,
-          onTapDown: enabled ? (_) => _press() : null,
-          onTapUp: enabled ? (_) => _release() : null,
-          onTapCancel: enabled ? _cancelPress : null,
-          child: AnimatedContainer(
-            duration: duration,
-            foregroundDecoration: BoxDecoration(
-              borderRadius: widget.borderRadius,
-              color: _hovered || _pressed
-                  ? widget.feedbackColor ??
-                      Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withValues(alpha: 0.055)
-                  : null,
-              border: _focused &&
-                      FocusManager.instance.highlightMode ==
-                          FocusHighlightMode.traditional
-                  ? Border.all(
-                      color: Theme.of(context).colorScheme.primary,
-                      width: 2,
-                    )
-                  : null,
-            ),
-            child: AnimatedOpacity(
-              opacity: ios && _pressed ? 0.72 : 1,
-              duration: duration,
-              child: AnimatedScale(
-                scale: !reduceMotion && !ios && _pressed ? widget.scale : 1,
-                duration: duration,
-                curve: Curves.easeOut,
+        child: Listener(
+          onPointerDown: enabled ? _press : null,
+          onPointerMove: enabled
+              ? (event) {
+                  if (event.pointer == _pointer &&
+                      _pointerOrigin != null &&
+                      (event.position - _pointerOrigin!).distance > 18) {
+                    _cancelPress();
+                  }
+                }
+              : null,
+          onPointerUp: enabled
+              ? (event) {
+                  if (event.pointer == _pointer) _release();
+                }
+              : null,
+          onPointerCancel: enabled ? (_) => _cancelPress() : null,
+          child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: enabled ? _activate : null,
+              onTapCancel: enabled ? _cancelPress : null,
+              child: AnimatedBuilder(
+                animation: _pressure,
                 child: widget.child,
-              ),
-            ),
-          ),
+                builder: (context, child) {
+                  final pressure = _pressure.value;
+                  return Transform.scale(
+                      scale: reduceMotion || ios
+                          ? 1
+                          : 1 - (1 - widget.scale) * pressure,
+                      child: DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          borderRadius: widget.borderRadius,
+                          color: Color.lerp(
+                              Colors.transparent,
+                              widget.feedbackColor ??
+                                  Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withValues(alpha: .055),
+                              _hovered ? 1 : pressure),
+                          border: _focused &&
+                                  FocusManager.instance.highlightMode ==
+                                      FocusHighlightMode.traditional
+                              ? Border.all(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  width: 2,
+                                )
+                              : null,
+                        ),
+                        child: Opacity(
+                          opacity: ios ? 1 - .28 * pressure : 1,
+                          child: child,
+                        ),
+                      ));
+                },
+              )),
         ),
       ),
     );
@@ -427,6 +500,15 @@ class GToolbarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = !disabled && onTap != null;
     final foreground = tint ?? Theme.of(context).colorScheme.onSurface;
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    final immersive = foreground.computeLuminance() > .7 &&
+        Theme.of(context).brightness == Brightness.light;
+    final content = SizedBox.square(
+      dimension: extent,
+      child: Icon(icon,
+          size: iconSize,
+          color: enabled ? foreground : foreground.withValues(alpha: .3)),
+    );
     final button = Semantics(
       button: true,
       enabled: enabled,
@@ -436,19 +518,33 @@ class GToolbarButton extends StatelessWidget {
       child: GPressScale(
         onTap: enabled ? onTap : null,
         disabled: !enabled,
-        scale: 0.92,
+        scale: 0.96,
         borderRadius: BorderRadius.circular(RadiusToken.pill),
         feedbackColor: foreground.withValues(alpha: .08),
-        child: Container(
-          width: extent,
-          height: extent,
-          decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: backgroundColor ?? Colors.transparent),
-          child: Icon(icon,
-              size: iconSize,
-              color: enabled ? foreground : foreground.withValues(alpha: .3)),
-        ),
+        child: android
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: backgroundColor != null &&
+                          backgroundColor != Colors.transparent
+                      ? backgroundColor
+                      : immersive
+                          ? Colors.black.withValues(alpha: .64)
+                          : Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHigh
+                              .withValues(alpha: .58),
+                ),
+                child: content,
+              )
+            : MusicGlassSurface(
+                radius: BorderRadius.circular(RadiusToken.pill),
+                tint: backgroundColor == Colors.transparent
+                    ? null
+                    : backgroundColor,
+                brightness: immersive ? Brightness.dark : null,
+                child: content,
+              ),
       ),
     );
     return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
@@ -541,14 +637,10 @@ class GSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget content = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        color: color ?? glassFill(context, alpha: alpha),
-        border: Border.all(color: glassHairline(context)),
-      ),
-      child: child,
+    Widget content = MusicGlassSurface(
+      radius: BorderRadius.circular(radius),
+      tint: color,
+      child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
     );
     if (onTap != null) {
       content = GPressScale(onTap: onTap, child: content);
@@ -792,7 +884,7 @@ class GIconButton extends StatelessWidget {
       child: GPressScale(
         onTap: enabled ? onTap : null,
         disabled: !enabled,
-        scale: 0.92,
+        scale: 0.96,
         borderRadius: BorderRadius.circular(RadiusToken.pill),
         feedbackColor: color.withValues(alpha: 0.08),
         child: Center(
@@ -925,6 +1017,8 @@ class GProgressBar extends StatefulWidget {
     this.height = 4,
     this.showThumb = true,
     this.activeColor,
+    this.trackColor,
+    this.thumbColor,
     this.semanticLabel = '播放进度',
     this.touchTargetHeight,
     this.wave = false,
@@ -943,6 +1037,8 @@ class GProgressBar extends StatefulWidget {
   final double height;
   final bool showThumb;
   final Color? activeColor;
+  final Color? trackColor;
+  final Color? thumbColor;
   final String semanticLabel;
   final double? touchTargetHeight;
   final bool wave;
@@ -1179,8 +1275,9 @@ class _GProgressBarState extends State<GProgressBar> {
                                   Container(
                                     height: trackHeight,
                                     decoration: BoxDecoration(
-                                      color: scheme.surfaceContainerHighest
-                                          .withValues(alpha: 0.55),
+                                      color: widget.trackColor ??
+                                          scheme.surfaceContainerHighest
+                                              .withValues(alpha: 0.55),
                                       borderRadius: BorderRadius.circular(
                                           trackHeight / 2),
                                     ),
@@ -1211,7 +1308,7 @@ class _GProgressBarState extends State<GProgressBar> {
                                       ),
                                     ),
                                   ),
-                                  if (widget.showThumb || dragging)
+                                  if (enabled && (widget.showThumb || dragging))
                                     Positioned(
                                       left: (constraints.maxWidth *
                                               displayedFraction) -
@@ -1224,7 +1321,8 @@ class _GProgressBarState extends State<GProgressBar> {
                                         height: thumbSize,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: scheme.onPrimary,
+                                          color: widget.thumbColor ??
+                                              scheme.onPrimary,
                                           boxShadow: [
                                             BoxShadow(
                                               color: scheme.shadow.withValues(

@@ -297,14 +297,14 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         region: {
             cx: lead.region.cx * aspect,
             cy: lead.region.cy,
-            w: lead.region.w * aspect,
+            w: Math.min(.84, lead.region.w) * aspect,
             h: lead.region.h,
         },
         // DuckMusic 2026-11-10: retain layout while honoring lyric font size.
         heroPx: lead.heroSize * height * (options.theme.lyricFontScale ?? 1),
         neighbors: tuning.windowNeighbors,
-        typography: options.typography ?? lead.typography,
-        typographyOf: options.typography ? undefined : typographyOfLine,
+        typography: (options.theme.lyricFontScale ?? 1) > 1 ? 'horizontal' : options.typography ?? lead.typography,
+        typographyOf: (options.theme.lyricFontScale ?? 1) > 1 || options.typography ? undefined : typographyOfLine,
         decay: { ...lead.decay, strength: lead.decay.strength * tuning.decay },
         alwaysFly: tuning.trails,
         seed: options.seed,

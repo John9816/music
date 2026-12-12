@@ -9,8 +9,12 @@ import 'car_media_library_test.dart' as fixtures;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('com.music.player/alert_slider');
+  const systemMediaChannel = MethodChannel('com.751152.duckmusic/system_media');
 
   setUp(() {
+    // The macOS test host also publishes Apple now-playing state.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(systemMediaChannel, (_) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'current') return 'normal';
@@ -19,10 +23,13 @@ void main() {
     SystemMediaController.setAlertSliderPauseEnabledProvider(() => false);
   });
 
-  tearDown(() {
+  tearDown(() async {
+    await Future<void>.delayed(Duration.zero);
     SystemMediaController.setAlertSliderPauseEnabledProvider(() => false);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(systemMediaChannel, null);
   });
 
   Future<void> fire(String mode) =>

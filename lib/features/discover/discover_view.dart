@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,6 +10,8 @@ import '../../core/player/player_controller.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/music_page_background.dart';
+import '../../widgets/record_sleeve.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
@@ -38,6 +42,7 @@ class DiscoverView extends StatefulWidget {
 class _DiscoverViewState extends State<DiscoverView> {
   late final MusicApi _api;
   final ScrollController _albumController = ScrollController();
+
   /// 页面主滚动容器；悬浮顶栏按它的偏移决定底色与标题的显隐。
   final ScrollController _pageScroll = ScrollController();
   final _daily = _DiscoverSection<Song>();
@@ -114,8 +119,11 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   double _featureHeight(BuildContext context) {
+    if (_androidCompactLayout(context)) {
+      return 184 + (MediaQuery.textScalerOf(context).scale(20) - 20) * 5;
+    }
     if (MediaQuery.sizeOf(context).width < GBreakpoints.compact) {
-      return 268 + (MediaQuery.textScalerOf(context).scale(22) - 22) * 4;
+      return 300 + (MediaQuery.textScalerOf(context).scale(22) - 22) * 3;
     }
     final minimum =
         MediaQuery.sizeOf(context).width < GBreakpoints.compact ? 144.0 : 160.0;
@@ -168,14 +176,23 @@ class _DiscoverViewState extends State<DiscoverView> {
   Widget build(BuildContext context) {
     final daily = _daily.data;
     final albums = _albums.data;
+    final pinnedHeader = _androidCompactLayout(context) &&
+        widget.onSearch != null &&
+        widget.onBrowse != null;
+    final headerHeight = pinnedHeader
+        ? topSystemInset(context) +
+            math.max(54.0, MediaQuery.textScalerOf(context).scale(17) + 20)
+        : 0.0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncAlbumScrollState();
     });
     return GStatusBarRegion(
-      child: Stack(
+      child: MusicPageBackground(
+          child: Stack(
         fit: StackFit.expand,
         children: [
           Scaffold(
+            backgroundColor: Colors.transparent,
             body: RefreshIndicator(
               onRefresh: _reload,
               child: CustomScrollView(
@@ -184,10 +201,13 @@ class _DiscoverViewState extends State<DiscoverView> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   SliverToBoxAdapter(
-                    child: _buildHeader(
-                      context,
-                      refreshing: _daily.loading != null || _albums.loading != null,
-                    ),
+                    child: pinnedHeader
+                        ? SizedBox(height: headerHeight + 12)
+                        : _buildHeader(
+                            context,
+                            refreshing: _daily.loading != null ||
+                                _albums.loading != null,
+                          ),
                   ),
                   SliverToBoxAdapter(
                     child: daily != null
@@ -196,7 +216,6 @@ class _DiscoverViewState extends State<DiscoverView> {
                             ? _buildHeroSkeleton(context)
                             : const SizedBox.shrink(),
                   ),
-                  const SliverToBoxAdapter(child: RoamingSection()),
                   SliverToBoxAdapter(
                     child: SectionHeader(
                       '最新专辑',
@@ -224,10 +243,12 @@ class _DiscoverViewState extends State<DiscoverView> {
                       ],
                     ),
                   ),
+                  const SliverToBoxAdapter(child: RoamingSection()),
                   SliverToBoxAdapter(
                     child: SectionHeader(
                       '每日推荐',
-                      subtitle: daily == null || daily.isEmpty ? null : '根据你的口味精选',
+                      subtitle:
+                          daily == null || daily.isEmpty ? null : '根据你的口味精选',
                       action: daily == null || daily.isEmpty
                           ? null
                           : Text(
@@ -303,17 +324,116 @@ class _DiscoverViewState extends State<DiscoverView> {
             top: 0,
             left: 0,
             right: 0,
-            child: GStickyTopBar(controller: _pageScroll),
+            child: pinnedHeader
+                ? _buildAndroidHeader(context, headerHeight)
+                : GStickyTopBar(
+                    controller: _pageScroll,
+                    title: _mobileLayout(context)
+                        ? (widget.onSearch == null ? widget.title : '探索')
+                        : null,
+                    actions: _mobileLayout(context)
+                        ? [
+                            if (widget.onBrowse != null)
+                              GToolbarButton(
+                                icon: Icons.explore_outlined,
+                                tooltip: '发现',
+                                onTap: widget.onBrowse,
+                              ),
+                            if (widget.onSearch != null)
+                              GToolbarButton(
+                                icon: Icons.search_rounded,
+                                tooltip: '搜索',
+                                onTap: widget.onSearch,
+                              ),
+                          ]
+                        : null,
+                  ),
           ),
         ],
-      ),
+      )),
+    );
+  }
+
+  Widget _buildAndroidHeader(BuildContext context, double height) {
+    final scheme = Theme.of(context).colorScheme;
+    final top = topSystemInset(context);
+    return SizedBox(
+      height: height,
+      child: Stack(fit: StackFit.expand, children: [
+        GStatusBarBackdrop(
+          background: scheme.surfaceContainerLowest,
+          height: height,
+          artwork: 1,
+        ),
+        SafeArea(
+          top: false,
+          bottom: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, top, 12, 0),
+            child: Row(children: [
+              IconButton(
+                tooltip: '发现',
+                onPressed: widget.onBrowse,
+                icon: const Icon(Icons.explore_outlined, size: 22),
+              ),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text('探索',
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: TypeScale.semibold,
+                        color: scheme.onSurface,
+                      )),
+                ),
+              ),
+              IconButton(
+                tooltip: '搜索',
+                onPressed: widget.onSearch,
+                icon: const Icon(Icons.search_rounded, size: 22),
+              ),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 
   Widget _buildHeroSkeleton(BuildContext context) {
+    if (_androidCompactLayout(context)) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+        child: SizedBox(
+          height: _featureHeight(context),
+          child: const Padding(
+            padding: EdgeInsets.all(16),
+            child: Row(children: [
+              GSkeleton(width: 104, height: 104, radius: 12),
+              SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GSkeleton(width: 54, height: 12),
+                    SizedBox(height: 10),
+                    GSkeleton(width: double.infinity, height: 22),
+                    SizedBox(height: 14),
+                    GSkeleton(width: 72, height: 14),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
     if (MediaQuery.sizeOf(context).width < GBreakpoints.compact) {
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
         child: GSkeleton(
           width: double.infinity,
           height: _featureHeight(context),
@@ -350,7 +470,7 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   double _albumSectionHeight(BuildContext context) =>
       _albumCoverSize(context) +
-      26 +
+      (Theme.of(context).platform == TargetPlatform.android ? 20 : 26) +
       MediaQuery.textScalerOf(context).scale(_albumTitleSize(context)) * 1.35;
 
   Widget _buildAlbumSkeleton(BuildContext context) {
@@ -440,7 +560,7 @@ class _DiscoverViewState extends State<DiscoverView> {
         actions: [
           if (widget.onBrowse != null)
             GToolbarButton(
-                icon: Icons.grid_view_rounded,
+                icon: Icons.explore_outlined,
                 tooltip: '发现',
                 onTap: widget.onBrowse),
           if (widget.onSearch != null)
@@ -458,7 +578,7 @@ class _DiscoverViewState extends State<DiscoverView> {
       actions: [
         if (widget.onBrowse != null)
           GToolbarButton(
-              icon: Icons.grid_view_rounded,
+              icon: Icons.explore_outlined,
               tooltip: '发现',
               onTap: widget.onBrowse),
         if (widget.onSearch != null)
@@ -521,6 +641,9 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   Widget _buildHero(BuildContext context, List<Song> daily) {
     if (daily.isEmpty) return const SizedBox.shrink();
+    if (_androidCompactLayout(context)) {
+      return _buildCompactFeature(context, daily);
+    }
     if (MediaQuery.sizeOf(context).width < GBreakpoints.compact) {
       return _buildFeaturedArtwork(context, daily);
     }
@@ -600,94 +723,188 @@ class _DiscoverViewState extends State<DiscoverView> {
     );
   }
 
+  Widget _buildCompactFeature(BuildContext context, List<Song> daily) {
+    final song = daily.first;
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      child: Container(
+        height: _featureHeight(context),
+        padding: const EdgeInsets.fromLTRB(18, 16, 10, 16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [scheme.primaryContainer, scheme.surfaceContainer],
+          ),
+          border:
+              Border.all(color: scheme.outlineVariant.withValues(alpha: .25)),
+        ),
+        child: LayoutBuilder(builder: (context, bounds) {
+          final coverSize = (bounds.maxWidth * .46).clamp(88.0, 158.0);
+          return Row(children: [
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('今日主推',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: legibleAccent(context),
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Text(song.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 24,
+                          height: 1.12,
+                          letterSpacing: -.7,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface)),
+                  const SizedBox(height: 4),
+                  ArtistNamesLink(
+                      artists: song.artists,
+                      source: song.source,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant)),
+                  const SizedBox(height: 8),
+                  GIconButton(
+                      icon: Icons.play_arrow_rounded,
+                      tooltip: '播放每日推荐',
+                      size: 24,
+                      padding: 12,
+                      tint: scheme.onPrimary,
+                      backgroundColor: scheme.primary,
+                      onTap: () => _play(context, daily, 0)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Semantics(
+              button: true,
+              label: '播放 ${song.name}',
+              onTap: () => _play(context, daily, 0),
+              child: GPressScale(
+                  onTap: () => _play(context, daily, 0),
+                  child: RecordSleeve(
+                      size: coverSize,
+                      cover: AsyncCover(
+                          url: song.album.picUrl,
+                          size: coverSize,
+                          radius: 11))),
+            ),
+          ]);
+        }),
+      ),
+    );
+  }
+
   Widget _buildFeaturedArtwork(BuildContext context, List<Song> daily) {
     final song = daily.first;
+    final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: SizedBox(
         height: _featureHeight(context),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              AsyncCover(
-                  url: song.album.picUrl, size: double.infinity, radius: 0),
+        child: LayoutBuilder(builder: (context, box) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(30),
+            child: Stack(fit: StackFit.expand, children: [
+              GPressScale(
+                onTap: () => _play(context, daily, 0),
+                child: Semantics(
+                  button: true,
+                  label: '播放 ${song.name}',
+                  child: AsyncCover(
+                      url: song.album.picUrl, size: box.maxWidth, radius: 0),
+                ),
+              ),
               const IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
+                  child: DecoratedBox(
+                decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xA6000000),
-                        Color(0xA6000000),
-                        Color(0x73000000),
-                        Color(0xF2000000)
-                      ],
-                      stops: [0, 0.18, 0.4, 1],
-                    ),
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x1A000000),
+                    Colors.transparent,
+                    Color(0x66000000)
+                  ],
+                  stops: [0, .4, 1],
+                )),
+              )),
+              Positioned(
+                left: 16,
+                top: 16,
+                child: MusicGlassSurface(
+                  radius: BorderRadius.circular(999),
+                  blur: true,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                    child: Text('今日主推',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface)),
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('今日主推',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: TypeScale.medium,
-                          color: Colors.white,
-                          height: 1.3,
-                        )),
-                    const Spacer(),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                            child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(song.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: TypeScale.semibold,
-                                    height: 1.18,
-                                    color: Colors.white)),
-                            const SizedBox(height: 8),
-                            ArtistNamesLink(
-                                artists: song.artists,
-                                source: song.source,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 13,
-                                    height: 1.3,
-                                    color: Color(0xDDFFFFFF))),
-                          ],
-                        )),
-                        const SizedBox(width: 14),
-                        GIconButton(
-                            icon: Icons.play_arrow_rounded,
-                            tooltip: '播放每日推荐',
-                            size: 27,
-                            padding: 12,
-                            tint: const Color(0xFF202126),
-                            backgroundColor: Colors.white,
-                            onTap: () => _play(context, daily, 0)),
-                      ],
-                    ),
-                  ],
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 12,
+                child: MusicGlassSurface(
+                  blur: true,
+                  radius: BorderRadius.circular(22),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(song.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 22,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface)),
+                          const SizedBox(height: 6),
+                          ArtistNamesLink(
+                              artists: song.artists,
+                              source: song.source,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: scheme.onSurfaceVariant)),
+                        ],
+                      )),
+                      const SizedBox(width: 8),
+                      GIconButton(
+                          icon: Icons.play_arrow_rounded,
+                          tooltip: '播放每日推荐',
+                          size: 28,
+                          padding: 12,
+                          tint: scheme.onPrimary,
+                          backgroundColor: scheme.primary,
+                          onTap: () => _play(context, daily, 0)),
+                    ]),
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
+            ]),
+          );
+        }),
       ),
     );
   }
@@ -816,8 +1033,16 @@ bool _mobileLayout(BuildContext context) {
   return platform == TargetPlatform.android || platform == TargetPlatform.iOS;
 }
 
+bool _androidCompactLayout(BuildContext context) =>
+    Theme.of(context).platform == TargetPlatform.android &&
+    MediaQuery.sizeOf(context).width < GBreakpoints.compact;
+
 double _albumCoverSize(BuildContext context) =>
-    _mobileLayout(context) ? 160 : 140;
+    Theme.of(context).platform == TargetPlatform.android
+        ? 132
+        : _mobileLayout(context)
+            ? 160
+            : 140;
 
 double _albumTitleSize(BuildContext context) =>
     _mobileLayout(context) ? 15 : 13;

@@ -1,3 +1,4 @@
+import { lyricViewport, type LyricInsets } from '../lyricViewport';
 // Copyright (c) 2026 chthollyphile
 import type { MotionValue } from 'framer-motion';
 import type { Filter } from 'pixi.js';
@@ -55,6 +56,7 @@ export interface LumiereSongContext {
 }
 
 export interface LumiereRuntimeOptions {
+    lyricInsets?: LyricInsets;
     host: HTMLDivElement;
     song: LumiereSongContext;
     tuning: LumiereTuning;
@@ -89,6 +91,16 @@ export class LumierePixiRuntime {
         destroy: entry => this.destroyEntry(entry),
         detach: entry => entry.holder.parent?.removeChild(entry.holder),
     });
+    private lyricInsets: LyricInsets = { top: 0, bottom: 0 };
+    setLyricInsets(top: number, bottom: number) {
+        if (top === this.lyricInsets.top && bottom === this.lyricInsets.bottom) return;
+        this.lyricInsets = { top, bottom };
+        const viewport = lyricViewport(this.height, this.lyricInsets);
+        if (this.sceneLayer) this.sceneLayer.y = viewport.top;
+        this.rebuildDue = true;
+        this.credits?.invalidate();
+        this.renderOnce();
+    }
     private activeIndex = -1;
     private destroyed = false;
     private resizeObserver: ResizeObserver | null = null;
@@ -177,6 +189,7 @@ export class LumierePixiRuntime {
             runtime.destroy();
             throw new DOMException('Lumiere runtime creation was cancelled', 'AbortError');
         }
+        runtime.setLyricInsets(options.lyricInsets?.top ?? 0, options.lyricInsets?.bottom ?? 0);
         await runtime.install();
         if (options.signal?.aborted) {
             runtime.destroy();
@@ -264,9 +277,11 @@ export class LumierePixiRuntime {
     }
 
     private buildEntry(song: LumiereSongContext, index: number) {
-        return buildLumiereSceneEntry(this.pixi, {
+        const viewport = lyricViewport(this.height, this.lyricInsets);
+        this.sceneLayer.y = viewport.top;
+        const entry = buildLumiereSceneEntry(this.pixi, {
             width: this.width,
-            height: this.height,
+            height: viewport.height,
             resolution: this.renderResolution,
             program: song.program,
             theme: song.theme,
@@ -276,6 +291,11 @@ export class LumierePixiRuntime {
             showText: this.options.showText,
             quality: this.quality,
         }, index);
+        for (const layer of [entry.unit.scene.graphics, entry.unit.scene.front]) {
+            layer.y = -viewport.top;
+            layer.scale.y = this.height / viewport.height;
+        }
+        return entry;
     }
 
     private destroyEntry(entry: LumiereSceneEntry) {
@@ -349,13 +369,15 @@ export class LumierePixiRuntime {
                 blur: Math.max(layer.blur, lyricBlur),
             }, blurResolution);
         });
-        this.credits.update(time, creditsFrame, this.width, this.height);
+        const viewport = lyricViewport(this.height, this.lyricInsets);
+        this.credits.update(time, creditsFrame, this.width, viewport.height);
+        if (this.credits.holder.visible) this.credits.holder.y += viewport.top;
     };
 
     private creditBuildContext(theme: Theme) {
         return {
             width: this.width,
-            height: this.height,
+            height: lyricViewport(this.height, this.lyricInsets).height,
             resolution: this.renderResolution,
             theme,
             metadata: this.options.metadata,

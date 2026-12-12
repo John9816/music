@@ -162,6 +162,7 @@ class _ThemeBridgeState extends State<_ThemeBridge> {
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle(
             statusBarColor: Colors.transparent,
+            systemStatusBarContrastEnforced: false,
             statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
             statusBarBrightness: dark ? Brightness.dark : Brightness.light,
             // Mobile devices use gesture navigation and edge-to-edge layout.
@@ -180,7 +181,8 @@ class _ThemeBridgeState extends State<_ThemeBridge> {
             child: child ?? const SizedBox.shrink(),
             builder: (_, nativeTop, inner) {
               var data = mediaQuery.copyWith(
-                disableAnimations: mediaQuery.disableAnimations,
+                disableAnimations:
+                    mediaQuery.disableAnimations || settings.reduceMotion,
               );
               // 原生挖孔补足逻辑收敛到 ContentInsets.resolve（只补不覆盖），
               // 计算细节见该文件与其单测。正常设备上 nativeTop 不会更大，行为不变。

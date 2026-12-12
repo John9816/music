@@ -2,7 +2,7 @@
 import { NebbiaRuntime } from './vendor/src/components/visualizer/nebbia/createNebbiaRuntime.js';
 import { DEFAULT_NEBBIA_TUNING } from './vendor/src/components/visualizer/nebbia/types.js';
 import { loadNebbiaStrokes } from './vendor/src/components/visualizer/nebbia/nebbiaStrokes.js';
-import { SkinTrackClock } from './track_clock.js';
+import { SkinTrackClock } from '../folia/track_clock.js';
 
 const host = document.getElementById('window');
 const send = (type) => window.TfnNebbiaHost?.postMessage(JSON.stringify({ type }));
@@ -62,7 +62,7 @@ window.TfnNebbia = {
         runtime.setTuning({ ...DEFAULT_NEBBIA_TUNING, ...content.tuning });
         runtime.setRenderScale(content.scale ?? 1);
         runtime.setTfnInsets(content.insets?.top ?? 0, content.insets?.bottom ?? 0, !!clock?.active && !clock?.reduceMotion);
-        if (previous.songKey !== content.songKey) setSong();
+        if (previous.songKey !== content.songKey || JSON.stringify(previous.song) !== JSON.stringify(content.song)) setSong();
       }
     }
     playback();

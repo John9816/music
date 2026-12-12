@@ -27,6 +27,45 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
 
+  for (final failure in ['empty', 'not-found', 'native', 'denied']) {
+    test('quality recovery handles $failure without changing preferences',
+        () async {
+      final settings = SettingsController();
+      await settings.setQualityForSource('qq', 'lossless');
+      final native = _ControllableAudioPlayer();
+      final api = _QualityRecoveryApi(failure);
+      if (failure == 'native') {
+        native.nextLoadError = PlayerException(0, 'Source error');
+      }
+      final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: api,
+        localFileFor: (_) async => null,
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: _MemoryLastPlaybackStore(),
+        enablePrefetch: false,
+        enableAutoSkip: false,
+      );
+      addTearDown(player.dispose);
+      addTearDown(settings.dispose);
+      await player.playQueue([
+        _playbackSong('quality-test', const Duration(minutes: 3), source: 'qq'),
+      ]);
+      expect(settings.qualityForSource('qq'), 'lossless');
+      if (failure == 'denied') {
+        expect(api.qualities, ['lossless']);
+        expect(player.requiresMembership, isTrue);
+        expect(native.loadCount, 0);
+      } else {
+        expect(api.qualities, ['lossless', 'standard']);
+        expect(player.effectiveQuality, 'standard');
+        expect(player.playing, isTrue);
+        expect(player.error, isNull);
+      }
+    });
+  }
+
   testWidgets(
       'cold black audio remains loading after twenty seconds and can complete',
       (tester) async {
@@ -53,6 +92,37 @@ void main() {
     expect(player.playing, isTrue);
     expect(player.error, isNull);
     await player.pause();
+  });
+
+  test('canceling a pending load keeps the selected song and stops autoplay',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer()..holdNextLoad();
+    final player = PlayerController(
+      settings: settings,
+      audioPlayer: native,
+      musicApi: _FakePlaybackMusicApi(),
+      localFileFor: (_) async => null,
+      maintainAudioCache: (_) async {},
+      lastPlaybackStore: _MemoryLastPlaybackStore(),
+      enablePrefetch: false,
+    );
+    addTearDown(player.dispose);
+    addTearDown(settings.dispose);
+    final pending = player.playQueue([
+      _playbackSong('pending', const Duration(minutes: 3)),
+      _playbackSong('next', const Duration(minutes: 3)),
+    ]);
+    await native.waitForHeldLoad();
+    await player.togglePlay();
+    expect(player.loading, isFalse);
+    native.releaseHeldLoad();
+    await pending;
+    expect(player.current?.id, 'pending');
+    expect(player.playing, isFalse);
+    await player.togglePlay();
+    expect(player.current?.id, 'pending');
+    expect(player.playing, isTrue);
   });
 
   test(
@@ -1402,9 +1472,12 @@ void main() {
       final target = _playbackSong('1', const Duration(minutes: 3),
           name: '晴天', artist: '周杰伦');
       final candidates = [
-        _playbackSong('9', const Duration(minutes: 3), name: '稻香', artist: '周杰伦'),
-        _playbackSong('8', const Duration(minutes: 3), name: '晴天', artist: '周杰伦'),
-        _playbackSong('7', const Duration(minutes: 5), name: '彩虹', artist: '五月天'),
+        _playbackSong('9', const Duration(minutes: 3),
+            name: '稻香', artist: '周杰伦'),
+        _playbackSong('8', const Duration(minutes: 3),
+            name: '晴天', artist: '周杰伦'),
+        _playbackSong('7', const Duration(minutes: 5),
+            name: '彩虹', artist: '五月天'),
       ];
       final best = resolver.bestCandidateOrNull(target, candidates);
       expect(best?.id, '8');
@@ -1466,6 +1539,46 @@ void main() {
     expect(player.current!.id, 'local-id');
   });
 
+  for (final autoFallback in [true, false]) {
+    test('stream load failure respects automatic source fallback=$autoFallback',
+        () async {
+      final settings = SettingsController();
+      await settings.setAutoSourceFallback(autoFallback);
+      await settings.setAutomaticAudioCache(false);
+      await settings.setQualityForSource('qq', 'lossless');
+      final api = _FallbackMusicApi(searchResults: {
+        'netease': [
+          _playbackSong('matched', const Duration(minutes: 3),
+              source: 'netease', name: '燕子', artist: '徐佳莹'),
+        ],
+      });
+      final native = _ControllableAudioPlayer()
+        ..rejectSource = (source) =>
+            source is UriAudioSource && source.uri.path.contains('/qq/');
+      final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: api,
+        localFileFor: (_) async => null,
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: _MemoryLastPlaybackStore(),
+        enablePrefetch: false,
+        enableAutoSkip: false,
+      );
+      addTearDown(player.dispose);
+      addTearDown(settings.dispose);
+      await player.playQueue([
+        _playbackSong('original', const Duration(minutes: 3),
+            source: 'qq', name: '燕子', artist: '徐佳莹'),
+      ]);
+      expect(player.current?.id, 'original');
+      expect(native.loadCount, autoFallback ? 3 : 2);
+      expect(player.playing, autoFallback);
+      expect(api.searchQueries, autoFallback ? isNotEmpty : isEmpty);
+      expect(player.error, autoFallback ? isNull : isNotNull);
+    });
+  }
+
   testWidgets('关闭自动换源后不会搜索备用源', (tester) async {
     final settings = SettingsController();
     await settings.setAutomaticAudioCache(false);
@@ -1514,9 +1627,8 @@ void main() {
     final api = _ScriptedMusicApi();
     final warmed = <Uri>[];
     final colorService = ArtworkColorService.forTesting(
-      (uri) => uri.toString().contains('cover-a')
-          ? const Color(0xff112233)
-          : null,
+      (uri) =>
+          uri.toString().contains('cover-a') ? const Color(0xff112233) : null,
     );
     final player = PlayerController(
       settings: settings,
@@ -1586,8 +1698,7 @@ void main() {
 
     expect(player.current!.id, 'b');
     // 至少出现一次淡出到接近 0，以及淡入回接近 1。
-    expect(native.volumeChanges.any((v) => v < 0.3), isTrue,
-        reason: '应包含淡出');
+    expect(native.volumeChanges.any((v) => v < 0.3), isTrue, reason: '应包含淡出');
     expect(native.volumeChanges.last, greaterThan(0.9), reason: '应淡入回原音量');
   });
 }
@@ -1608,6 +1719,33 @@ Song _playbackSong(
       album: Album(id: 1, name: '测试专辑', picUrl: picUrl),
       durationMs: duration.inMilliseconds,
     );
+
+class _QualityRecoveryApi extends _FakePlaybackMusicApi {
+  _QualityRecoveryApi(this.failure);
+
+  final String failure;
+  final qualities = <String>[];
+
+  @override
+  Future<PlaybackInfo> getPlaybackInfo(
+    String id, {
+    String source = 'netease',
+    String quality = 'exhigh',
+    bool prefetch = false,
+  }) async {
+    qualities.add(quality);
+    if (quality == 'lossless' && failure == 'denied') {
+      throw ApiException('需要会员', statusCode: 403);
+    }
+    if (quality == 'lossless' && failure == 'not-found') {
+      throw ApiException('找不到对应音质', statusCode: 404);
+    }
+    return PlaybackInfo.fromJson({
+      if (quality != 'lossless' || failure != 'empty')
+        'playUrl': 'https://media.example.com/$quality.m4a',
+    }, id: id, source: source);
+  }
+}
 
 class _FakePlaybackMusicApi extends MusicApi {
   @override
@@ -1797,6 +1935,7 @@ class _ControllableAudioPlayer extends AudioPlayer {
   bool _restartClockOnNextPlay = false;
   Duration? nextSeekResult;
   Object? nextLoadError;
+  bool Function(AudioSource)? rejectSource;
   Object? nextPlayError;
   Completer<void>? pauseGate;
   LoopMode nativeLoop = LoopMode.off;
@@ -1897,6 +2036,9 @@ class _ControllableAudioPlayer extends AudioPlayer {
     final loadError = nextLoadError;
     nextLoadError = null;
     if (loadError != null) throw loadError;
+    if (rejectSource?.call(source) ?? false) {
+      throw PlayerException(0, 'Source error');
+    }
     final heldLoad = _heldLoad;
     if (heldLoad != null && !heldLoad.isCompleted) {
       _heldLoadStarted?.complete();

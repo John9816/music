@@ -28,7 +28,7 @@ function tuningFor(c) {
 function songContext(c) {
   const theme = { name: '', description: '', fontStyle: 'sans', fontWeight: 500,
     animationIntensity: 'normal', secondaryColor: '#b7b8d8', wordColors: [], lyricsIcons: [], ...c.theme };
-  const programKey=`${c.skin}:${c.songKey}:${c.skin==='lumiere'?tuningFor(c).seamlessTransitions:''}`;
+  const programKey=JSON.stringify([c.skin,c.songKey,c.song.duration,c.song.lines,c.skin==='lumiere'?tuningFor(c).seamlessTransitions:null]);
   if (preparedKey === programKey) return {song:{...preparedSong,theme},theme};
   const lines = c.song.lines.map(line => ({ ...line,
     // Preserve real line timing as one unit, never synthesize word timestamps.
@@ -70,7 +70,7 @@ async function apply() {
   if (!runtime) {
     const token = ++generation;
     controller?.abort(); controller = new AbortController();
-    const common = {host, song:input.song, currentTime:time, paused:true,
+    const common = {host, song:input.song, currentTime:time, paused:true, lyricInsets:c.insets,
       staticMode:!!clock?.reduceMotion, showText:true, renderScale:c.scale??1, antialias:false,
       signal:controller.signal, metadata:{title:c.song.title,artist:c.song.artist,album:''}};
     try {
@@ -107,7 +107,7 @@ async function apply() {
     runtime.setTuning(tuning);
     runtime.setRenderScale(c.scale??1);
   }
-  if ((c.skin==='lumiere'&&c.tuning?.seamlessTransitions!==applied?.tuning?.seamlessTransitions) || c.songKey !== applied?.songKey || JSON.stringify(c.theme) !== JSON.stringify(applied?.theme)) {
+  if ((c.skin==='lumiere'&&c.tuning?.seamlessTransitions!==applied?.tuning?.seamlessTransitions) || c.songKey !== applied?.songKey || JSON.stringify(c.song) !== JSON.stringify(applied?.song) || JSON.stringify(c.theme) !== JSON.stringify(applied?.theme)) {
     await runtime.swapSong(input.song); runtime.setSongMetadata({title:c.song.title,artist:c.song.artist,album:''});
   }
   if (destroyed || !runtime) return;

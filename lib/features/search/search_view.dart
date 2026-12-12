@@ -15,6 +15,7 @@ import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import '../../widgets/playlist_card.dart';
 import '../../widgets/song_row.dart';
+import '../../widgets/system_chrome.dart';
 import '../../core/utils/image_cache_manager.dart';
 import '../playlists/playlist_detail_view.dart';
 import 'artist_names_link.dart';
@@ -44,12 +45,17 @@ class _SearchViewState extends State<SearchView> {
   late String _lastSource;
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  // Keep the editable subtree mounted when the available height changes
+  // between a pinned header and ordinary scrolling content.
+  final GlobalKey _controlsKey = GlobalKey(debugLabel: 'search-controls');
   Timer? _debounce;
   List<Song> _results = [];
   List<SearchArtist> _artists = [];
   List<SearchAlbum> _albums = [];
   List<Playlist> _playlists = [];
   final List<_SearchBatch> _combinedBatches = [];
+  final _firstPageResults = <_SearchType, List<Object>>{};
+  final _firstPageFailures = <_SearchType>{};
   bool _searching = false;
   bool _hasNextPage = false;
   int _page = 1;
@@ -263,6 +269,7 @@ class _SearchViewState extends State<SearchView> {
     String keyword, {
     int page = 1,
     bool clearResults = false,
+    bool retryCategories = false,
   }) async {
     _debounce?.cancel();
     if (page > 1 && _searching) return;
@@ -275,6 +282,8 @@ class _SearchViewState extends State<SearchView> {
       _pageError = null;
       _retryPage = null;
       if (clearResults) {
+        _firstPageResults.clear();
+        _firstPageFailures.clear();
         _results = [];
         _artists = [];
         _albums = [];
@@ -289,6 +298,11 @@ class _SearchViewState extends State<SearchView> {
       // The scope belongs to the query. Resizing while loading, retrying or
       // paging must not change which result kinds the user requested.
       if (type == _SearchType.all) {
+        if (page == 1) {
+          await _loadFirstCombinedPage(keyword, requestVersion, source,
+              retryCategories: retryCategories);
+          return;
+        }
         final values = await Future.wait<dynamic>([
           _searchPlaylistsAll(
             keyword,
@@ -319,8 +333,7 @@ class _SearchViewState extends State<SearchView> {
         final artists = values[2] as List<SearchArtist>;
         final albums = values[3] as List<SearchAlbum>;
 
-        if (page > _page &&
-            playlists.isEmpty &&
+        if (playlists.isEmpty &&
             songs.isEmpty &&
             artists.isEmpty &&
             albums.isEmpty) {
@@ -337,25 +350,23 @@ class _SearchViewState extends State<SearchView> {
         ImageCacheManager.preloadCovers(coverUrls, limit: 15);
 
         setState(() {
-          if (page == 1) _combinedBatches.clear();
           _combinedBatches.add(_SearchBatch(
             playlists: playlists,
             songs: songs,
             artists: artists,
             albums: albums,
-            songOffset: page == 1 ? 0 : _results.length,
+            songOffset: _results.length,
           ));
-          _playlists = page == 1 ? playlists : [..._playlists, ...playlists];
-          _results = page == 1 ? songs : [..._results, ...songs];
-          _artists = page == 1 ? artists : [..._artists, ...artists];
-          _albums = page == 1 ? albums : [..._albums, ...albums];
+          _playlists = [..._playlists, ...playlists];
+          _results = [..._results, ...songs];
+          _artists = [..._artists, ...artists];
+          _albums = [..._albums, ...albums];
           _page = page;
           _hasNextPage = playlists.length >= _pageSize ||
               songs.length >= _pageSize ||
               artists.length >= _pageSize ||
               albums.length >= _pageSize;
         });
-        unawaited(_saveHistory(keyword));
         return;
       }
       switch (type) {
@@ -457,6 +468,71 @@ class _SearchViewState extends State<SearchView> {
     }
   }
 
+  Future<void> _loadFirstCombinedPage(
+    String keyword,
+    int requestVersion,
+    String source, {
+    required bool retryCategories,
+  }) async {
+    bool current() =>
+        _isCurrentRequest(requestVersion, keyword, _SearchType.all, source);
+
+    final requests = <_SearchType, Future<List<Object>> Function()>{
+      _SearchType.song: () =>
+          _searchSongsAll(keyword, offset: 0, limit: _pageSize),
+      _SearchType.artist: () =>
+          _searchArtistsAll(keyword, offset: 0, limit: _pageSize),
+      _SearchType.playlist: () =>
+          _searchPlaylistsAll(keyword, offset: 0, limit: _pageSize),
+      _SearchType.album: () =>
+          _searchAlbumsAll(keyword, offset: 0, limit: _pageSize),
+    };
+    final types = retryCategories
+        ? _firstPageFailures.toList(growable: false)
+        : requests.keys;
+    await Future.wait(types.map((type) async {
+      try {
+        final results = await requests[type]!();
+        if (!current()) return;
+        _firstPageResults[type] = results;
+        _firstPageFailures.remove(type);
+      } catch (_) {
+        if (!current()) return;
+        _firstPageFailures.add(type);
+      }
+      setState(() {
+        List<T> items<T>(_SearchType type) =>
+            _firstPageResults[type]?.cast<T>() ?? <T>[];
+        _results = items<Song>(_SearchType.song);
+        _artists = items<SearchArtist>(_SearchType.artist);
+        _playlists = items<Playlist>(_SearchType.playlist);
+        _albums = items<SearchAlbum>(_SearchType.album);
+        _combinedBatches
+          ..clear()
+          ..add(_SearchBatch(
+            songs: _results,
+            artists: _artists,
+            playlists: _playlists,
+            albums: _albums,
+            songOffset: 0,
+          ));
+      });
+    }));
+    if (!current()) return;
+    setState(() {
+      _hasNextPage = _firstPageFailures.isEmpty &&
+          _firstPageResults.values.any((items) => items.length >= _pageSize);
+      if (_currentResultsEmpty && _firstPageFailures.isNotEmpty) {
+        _pageError = '搜索失败，请重试';
+        _retryPage = 1;
+      }
+    });
+  }
+
+  void _retryCategories() {
+    unawaited(_search(_keyword, retryCategories: true));
+  }
+
   Future<void> _retrySearch() => _search(
         _keyword,
         page: _retryPage ?? _page,
@@ -492,11 +568,12 @@ class _SearchViewState extends State<SearchView> {
     ];
     return Container(
         key: const ValueKey('search-source-picker'),
-        margin: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-        padding: const EdgeInsets.all(3),
+        margin: const EdgeInsets.fromLTRB(20, 8, 20, 6),
+        padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
-            color: scheme.onSurface.withValues(alpha: .055),
-            borderRadius: BorderRadius.circular(14)),
+            color: scheme.surface.withValues(alpha: .52),
+            border: Border.all(color: scheme.surface.withValues(alpha: .8)),
+            borderRadius: BorderRadius.circular(999)),
         child: Row(children: [
           for (var i = 0; i < AppConfig.musicSources.length; i++)
             Expanded(child: Builder(builder: (context) {
@@ -512,12 +589,12 @@ class _SearchViewState extends State<SearchView> {
                       child: AnimatedContainer(
                           duration:
                               PlatformMotion.duration(context, Motion.fast),
-                          height: 42,
+                          constraints: const BoxConstraints(minHeight: 48),
                           decoration: BoxDecoration(
                               color: selected
-                                  ? scheme.onSurface.withValues(alpha: .12)
+                                  ? scheme.primaryContainer
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(11)),
+                              borderRadius: BorderRadius.circular(999)),
                           child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -537,6 +614,9 @@ class _SearchViewState extends State<SearchView> {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                             fontSize: 13,
+                                            color: selected
+                                                ? legibleAccent(context)
+                                                : scheme.onSurfaceVariant,
                                             fontWeight: selected
                                                 ? FontWeight.w600
                                                 : FontWeight.w400))),
@@ -635,7 +715,11 @@ class _SearchViewState extends State<SearchView> {
               : _SearchType.song;
           _initialScopeChosen = true;
         }
-        return _buildContent(context, wide: wide);
+        return _buildContent(context,
+            wide: wide,
+            // Let controls scroll away when a keyboard or landscape layout
+            // leaves too little room for the results below them.
+            pinControls: !wide && constraints.maxHeight >= 420);
       },
     );
   }
@@ -655,18 +739,17 @@ class _SearchViewState extends State<SearchView> {
     final scheme = Theme.of(context).colorScheme;
     final inset = wide || Theme.of(context).platform == TargetPlatform.macOS
         ? GToolbar.horizontalInset(context)
-        : 6.0;
+        : 20.0;
+    final mobileAndroid = !wide && PlatformMotion.isAndroid(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
           inset + macOSWindowControlsInset(context), 0, inset, 4),
       child: Row(children: [
         Expanded(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHigh.withValues(alpha: .7),
-              borderRadius: BorderRadius.circular(12),
-            ),
+          child: MusicGlassSurface(
+            blur: !mobileAndroid,
+            tint: mobileAndroid ? scheme.surfaceContainer : null,
+            radius: BorderRadius.circular(mobileAndroid ? 18 : 999),
             child: TextField(
               controller: _controller,
               focusNode: widget.focusNode,
@@ -713,7 +796,7 @@ class _SearchViewState extends State<SearchView> {
               widget.onCancel?.call();
             },
             style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFFFF2D55),
+                foregroundColor: legibleAccent(context),
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 8)),
             child: const Text('取消', style: TextStyle(fontSize: 16))),
@@ -721,61 +804,104 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  Widget _buildContent(BuildContext context, {required bool wide}) {
+  Widget _buildContent(BuildContext context,
+      {required bool wide, required bool pinControls}) {
+    final scheme = Theme.of(context).colorScheme;
+    final android = PlatformMotion.isAndroid(context);
+    final pinnedGlass = android && pinControls;
+    final top = android ? topSystemInset(context) : 0.0;
+    final controlsContent = Column(children: [
+      if (!wide &&
+          android &&
+          _keyword.isEmpty &&
+          MediaQuery.viewInsetsOf(context).bottom == 0 &&
+          MediaQuery.sizeOf(context).height >= 560)
+        Align(
+            alignment: Alignment.centerLeft,
+            child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: const GPageHeader(title: '搜索音乐'))),
+      KeyedSubtree(
+        key: const ValueKey('search-input-toolbar'),
+        child: _buildToolbar(wide: wide),
+      ),
+      _buildSourcePicker(showLabel: true),
+      if (_keyword.isNotEmpty)
+        Row(children: [
+          Expanded(child: _buildTypeTabs()),
+          if (wide && _resultCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(right: 24),
+              child: Text('$_resultCount 条结果',
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            ),
+        ]),
+    ]);
+    final controls = android
+        ? GSystemBarGlass(
+            key: _controlsKey,
+            background: scheme.surfaceContainerLowest,
+            child: Padding(
+              padding: EdgeInsets.only(top: pinnedGlass ? top : 0),
+              child: controlsContent,
+            ),
+          )
+        : DecoratedBox(
+            key: _controlsKey,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLowest,
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.circular(24)),
+            ),
+            child: controlsContent,
+          );
     return MusicPageBackground(
         child: Scaffold(
       backgroundColor: Colors.transparent,
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1320),
-          child: CustomScrollView(
-            key: const ValueKey('search-results-scroll'),
-            controller: _scrollController,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            slivers: [
-              SliverToBoxAdapter(
-                child: Column(children: [
-                  _buildToolbar(wide: wide),
-                  _buildSourcePicker(showLabel: true),
-                  if (_keyword.isNotEmpty)
-                    Row(children: [
-                      Expanded(child: _buildTypeTabs()),
-                      if (wide && _resultCount > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 24),
-                          child: Text('$_resultCount 条结果',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant)),
+      body: Padding(
+        padding: EdgeInsets.only(top: pinnedGlass ? 0 : top),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1320),
+            child: CustomScrollView(
+              key: const ValueKey('search-results-scroll'),
+              controller: _scrollController,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                if (pinControls)
+                  PinnedHeaderSliver(child: controls)
+                else
+                  SliverToBoxAdapter(child: controls),
+                if (_keyword.isEmpty)
+                  SliverToBoxAdapter(child: _buildHome(shrinkWrap: true))
+                else if (_searching && _currentResultsEmpty)
+                  SliverToBoxAdapter(
+                      child: Semantics(
+                    label: '正在搜索',
+                    liveRegion: true,
+                    child: const GSkeletonList(itemCount: 8),
+                  ))
+                else if (_pageError != null && _currentResultsEmpty)
+                  SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: GEmptyState(
+                          icon: Icons.error_outline_rounded,
+                          title: '搜索失败，请重试',
+                          text: '也可以在上方切换音源，再搜一次。',
+                          onRetry: _retrySearch,
                         ),
-                    ]),
-                ]),
-              ),
-              if (_keyword.isEmpty)
-                SliverToBoxAdapter(child: _buildHome(shrinkWrap: true))
-              else if (_searching && _currentResultsEmpty)
+                      ))
+                else
+                  ..._buildResultSlivers(compact: !wide),
                 SliverToBoxAdapter(
-                    child: Semantics(
-                  label: '正在搜索',
-                  liveRegion: true,
-                  child: const GSkeletonList(itemCount: 8),
-                ))
-              else if (_pageError != null && _currentResultsEmpty)
-                SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: GEmptyState(
-                      icon: Icons.error_outline_rounded,
-                      text: '搜索失败，请重试',
-                      onRetry: _retrySearch,
-                    ))
-              else
-                ..._buildResultSlivers(compact: !wide),
-              SliverToBoxAdapter(
-                  child:
-                      SizedBox(height: FloatingDockInsets.bottomOf(context))),
-            ],
+                    child:
+                        SizedBox(height: FloatingDockInsets.bottomOf(context))),
+              ],
+            ),
           ),
         ),
       ),
@@ -820,28 +946,33 @@ class _SearchViewState extends State<SearchView> {
         children: [
           for (var i = 0; i < labels.length; i++)
             Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(right: 4),
               child: Semantics(
                 selected: _type == types[i],
                 child: GPressScale(
                   onTap: () => _switchType(types[i]),
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 48),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 12),
                     decoration: BoxDecoration(
-                      color: _type == types[i]
-                          ? scheme.onSurface
-                          : scheme.onSurface.withValues(alpha: .06),
-                      borderRadius: BorderRadius.circular(RadiusToken.pill),
+                      border: Border(
+                          bottom: BorderSide(
+                        color: _type == types[i]
+                            ? legibleAccent(context)
+                            : Colors.transparent,
+                        width: 2,
+                      )),
                     ),
                     child: Text(labels[i],
                         style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: TypeScale.medium,
+                          fontSize: 14,
+                          fontWeight: _type == types[i]
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                           color: _type == types[i]
-                              ? scheme.surface
-                              : scheme.onSurface,
+                              ? legibleAccent(context)
+                              : scheme.onSurfaceVariant,
                         )),
                   ),
                 ),
@@ -867,6 +998,23 @@ class _SearchViewState extends State<SearchView> {
       ];
     }
     return [
+      if (_type == _SearchType.all &&
+          !_searching &&
+          _firstPageFailures.isNotEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const ValueKey('search-retry-categories'),
+                onPressed: _retryCategories,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('部分结果未加载，重试'),
+              ),
+            ),
+          ),
+        ),
       if (_type == _SearchType.all)
         ..._buildCombinedSlivers(compact: compact)
       else if (_type == _SearchType.song)
@@ -965,6 +1113,12 @@ class _SearchViewState extends State<SearchView> {
         ));
     return [
       for (final batch in _combinedBatches) ...[
+        if (compact &&
+            PlatformMotion.isAndroid(context) &&
+            batch.songs.isNotEmpty) ...[
+          heading('歌曲'),
+          _songSliver(songs: batch.songs, offset: batch.songOffset),
+        ],
         if (batch.artists.isNotEmpty) ...[
           heading('艺人'),
           if (compact)
@@ -984,7 +1138,8 @@ class _SearchViewState extends State<SearchView> {
               ),
             )),
         ],
-        if (batch.songs.isNotEmpty) ...[
+        if ((!compact || !PlatformMotion.isAndroid(context)) &&
+            batch.songs.isNotEmpty) ...[
           heading('歌曲'),
           _songSliver(songs: batch.songs, offset: batch.songOffset),
         ],
@@ -1065,6 +1220,8 @@ class _SearchViewState extends State<SearchView> {
             foregroundColor: scheme.onSurfaceVariant),
         child: const Text('继续下滑加载更多', style: TextStyle(fontSize: 13)),
       );
+    } else if (_type == _SearchType.all && _firstPageFailures.isNotEmpty) {
+      return const SizedBox.shrink();
     } else {
       child = Text('已显示全部结果',
           style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant));
@@ -1096,11 +1253,11 @@ class _SearchViewState extends State<SearchView> {
           if (_history.isNotEmpty) ...[
             Row(children: [
               const Text('最近搜索',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
               TextButton(
                   onPressed: _clearHistory,
                   style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFFF2D55)),
+                      foregroundColor: scheme.onSurfaceVariant),
                   child: const Text('清除')),
             ]),
             for (final keyword in _history)
@@ -1129,7 +1286,7 @@ class _SearchViewState extends State<SearchView> {
           const Padding(
               padding: EdgeInsets.only(bottom: 14),
               child: Text('搜索推荐',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
           LayoutBuilder(builder: (context, c) {
             final columns = c.maxWidth >= 720 ? 4 : 2;
             final width = (c.maxWidth - 12 * (columns - 1)) / columns;
@@ -1137,11 +1294,10 @@ class _SearchViewState extends State<SearchView> {
               for (var i = 0; i < _hotKeywords.length; i++)
                 SizedBox(
                     width: width,
-                    height: 112 +
-                        (MediaQuery.textScalerOf(context).scale(18) - 18) * 2,
+                    height: 64 +
+                        (MediaQuery.textScalerOf(context).scale(15) - 15) * 2,
                     child: _HotSearchCard(
                         label: _hotKeywords[i],
-                        index: i,
                         onTap: () => _submit(_hotKeywords[i]))),
             ]);
           }),
@@ -1335,51 +1491,41 @@ class _AlbumRow extends StatelessWidget {
 }
 
 class _HotSearchCard extends StatelessWidget {
-  const _HotSearchCard(
-      {required this.label, required this.index, required this.onTap});
+  const _HotSearchCard({required this.label, required this.onTap});
   final String label;
-  final int index;
   final VoidCallback onTap;
-  static const _colors = [
-    Color(0xffae3049),
-    Color(0xffe07e2e),
-    Color(0xff3e85c3),
-    Color(0xff754ac8),
-    Color(0xff249985),
-    Color(0xffc84e76),
-    Color(0xff7167af),
-    Color(0xff7c994b)
-  ];
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: GPressScale(
-          onTap: onTap,
-          child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Stack(fit: StackFit.expand, children: [
-                ColoredBox(color: _colors[index % _colors.length]),
-                Positioned(
-                    top: -12,
-                    right: 6,
-                    child: ExcludeSemantics(
-                        child: Text('${index + 1}',
-                            style: TextStyle(
-                                fontSize: 84,
-                                height: 1.2,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white.withValues(alpha: .15))))),
-                Positioned(
-                    left: 16,
-                    bottom: 16,
-                    right: 12,
-                    child: Text(label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700))),
-              ]))));
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(children: [
+            Expanded(
+                child: Text(label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: scheme.onSurface,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500))),
+            const SizedBox(width: 6),
+            Icon(Icons.north_west_rounded,
+                size: 16, color: scheme.onSurfaceVariant),
+          ]),
+        ),
+      ),
+    );
+  }
 }

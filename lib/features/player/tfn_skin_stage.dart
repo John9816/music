@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
+import '../../core/player/lrc_parser.dart';
 import '../../core/services/audio_spectrum_service.dart';
 import '../../core/services/skin_asset_server.dart';
 import '../../core/settings/player_appearance.dart';
@@ -64,13 +65,15 @@ class _TfnSkinStageState extends State<TfnSkinStage>
   bool _contentDirty = true, _sending = false, _pending = false;
   int _sequence = 0, _generation = 0;
   int _fontSize = 30;
+  int _fontWeight = 700;
   List<double> _bands = List.filled(32, 0);
   String _audioKey = '';
   int _durationMs = 0;
   SkinFrameRate _frameRate = SkinFrameRate.balanced;
 
   bool get _supported =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS) &&
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS) &&
       WebViewPlatform.instance != null;
   bool get _active => widget.visible && _foreground && _visible;
 
@@ -79,15 +82,22 @@ class _TfnSkinStageState extends State<TfnSkinStage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _frames = _spectrum.frames.listen((values) => _bands = values);
-    if (_supported) _bootstrapAndCreate();
+    if (_supported) {
+      _bootstrapAndCreate();
+    } else {
+      _failed = true;
+    }
   }
 
   Future<void> _bootstrapAndCreate() async {
     try {
       final origin = await SkinAssetServer.instance.start();
       if (!mounted) return;
-      setState(() => _origin = origin);
-      _createWebView();
+      setState(() {
+        _origin = origin;
+        _createWebView();
+      });
+      _sync();
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
@@ -171,10 +181,13 @@ class _TfnSkinStageState extends State<TfnSkinStage>
     _visible = TickerMode.valuesOf(context).enabled &&
         (ModalRoute.of(context)?.isCurrent ?? true);
     _reduced = MediaQuery.disableAnimationsOf(context);
-    final settings = context.read<SettingsController>();
-    if (_fontSize != settings.lyricFontSize ||
+    final settings = Provider.of<SettingsController>(context);
+    final weight = settings.lyricFontStyle.weight.value;
+    if (_fontWeight != weight ||
+        _fontSize != settings.lyricFontSize ||
         _frameRate != settings.skinFrameRate) {
       _fontSize = settings.lyricFontSize;
+      _fontWeight = weight;
       _frameRate = settings.skinFrameRate;
       _contentDirty = true;
     }
@@ -274,8 +287,8 @@ class _TfnSkinStageState extends State<TfnSkinStage>
           _contentDirty = false;
           packet['content'] = _buildContent(player);
         }
-        await web!.runJavaScript(
-            'window.TfnNebbia?.receive(${jsonEncode(packet)});');
+        await web!
+            .runJavaScript('window.TfnNebbia?.receive(${jsonEncode(packet)});');
       }
     } catch (_) {
       if (identical(web, _web)) _fail();
@@ -315,7 +328,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
         'name': '',
         'description': '',
         'fontStyle': 'sans',
-        'fontWeight': 500,
+        'fontWeight': _fontWeight,
         'animationIntensity': 'normal',
         'secondaryColor': '#b7b8d8',
         'backgroundColor': '#10121a',
@@ -339,8 +352,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
   }
 
   /// 稳定的曲目种子：歌词种子只依赖曲目身份，歌词晚到也不改。
-  int _seedFor(Song song) =>
-      '${song.source}:${song.id}'.hashCode & 0x7fffffff;
+  int _seedFor(Song song) => '${song.source}:${song.id}'.hashCode & 0x7fffffff;
 
   @override
   void dispose() {
@@ -352,7 +364,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
     _frames?.cancel();
     _session?.cancel();
     _position?.cancel();
-    unawaited(_spectrum.stop());
+    _spectrum.dispose();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_web
             ?.runJavaScript('window.TfnNebbia?.dispose();')
@@ -381,24 +393,55 @@ class _TfnSkinStageState extends State<TfnSkinStage>
           onTap: widget.onLyrics,
           behavior: HitTestBehavior.opaque,
           child: ColoredBox(
-              color: _failed ? const Color(0xff14141c) : Colors.transparent,
+            color: _failed ? const Color(0xff10121a) : Colors.transparent,
+            child: Padding(
+              padding: EdgeInsets.only(
+                  top: widget.topInset, bottom: widget.bottomInset),
               child: Center(
-                child: !_failed
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2))
-                    : Column(mainAxisSize: MainAxisSize.min, children: [
-                        const Text('当前设备暂时无法显示此皮肤',
-                            style: TextStyle(color: Colors.white60)),
-                        TextButton(
-                            onPressed: () {
-                              setState(() => _failed = false);
-                              _createWebView();
-                            },
-                            child: const Text('重新加载')),
-                      ]),
-              )),
+                child: SingleChildScrollView(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    StreamBuilder<Duration>(
+                      stream: _player?.positionStream,
+                      initialData: _player?.position,
+                      builder: (context, snapshot) {
+                        final position = snapshot.data ?? Duration.zero;
+                        final line = parseLrc(widget.lrc)
+                            .where((line) => line.time <= position)
+                            .lastOrNull;
+                        return Text(line?.text ?? widget.song.name,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: _fontSize.toDouble(),
+                                fontWeight: FontWeight.values[
+                                    ((_fontWeight ~/ 100) - 1).clamp(0, 8)],
+                                color: Colors.white,
+                                height: 1.4));
+                      },
+                    ),
+                    if (!_failed) ...[
+                      const SizedBox(height: 16),
+                      const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                    ],
+                    if (_failed && _supported) ...[
+                      const SizedBox(height: 16),
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _failed = false);
+                          unawaited(_bootstrapAndCreate());
+                        },
+                        child: const Text('重新加载'),
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
+            ),
+          ),
         ),
     ]);
   }

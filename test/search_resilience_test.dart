@@ -60,6 +60,57 @@ void main() {
         : _emptyResults();
   });
 
+  testWidgets('phone search keeps editing and source switching within reach',
+      (tester) async {
+    _respond = (request) async => request.source == 'qishui'
+        ? _songs(1, start: 90, source: 'qishui')
+        : _songs(30);
+    await _pumpSearch(tester,
+        size: const Size(390, 844), platform: TargetPlatform.android);
+
+    await tester.drag(find.byKey(const ValueKey('search-results-scroll')),
+        const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(_resultPosition(tester).pixels, greaterThan(200));
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    expect(find.text('歌曲').hitTestable(), findsOneWidget);
+    final source = find.byKey(const ValueKey('search_source_qishui'));
+    expect(source.hitTestable(), findsOneWidget);
+
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    expect(find.text('歌曲 90').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resizing search keeps the active query and keyboard focus',
+      (tester) async {
+    await _pumpSearch(tester,
+        size: const Size(390, 844),
+        initialQuery: '',
+        platform: TargetPlatform.android);
+    await tester.enterText(find.byType(TextField), '晚风');
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue);
+
+    tester.view.physicalSize = const Size(390, 350);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isTrue);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '晚风');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('black source includes artists and albums without changing home',
       (tester) async {
     SharedPreferences.setMockInitialValues(const {
@@ -266,6 +317,33 @@ void main() {
     await _scrollToTop(tester);
     expect(find.text('歌手 0'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('combined search shows songs while another category is pending',
+      (tester) async {
+    final playlists = Completer<http.Response>();
+    _respond = (request) async => switch (request.type) {
+          'SONG' => _songs(1),
+          'PLAYLIST' => await playlists.future,
+          _ => _emptyResults(),
+        };
+    await _pumpSearch(tester, settle: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    final songVisibleWhilePending = find.text('歌曲 0').evaluate().isNotEmpty;
+    playlists.complete(_unavailable());
+    await tester.pumpAndSettle();
+    expect(songVisibleWhilePending, isTrue);
+    expect(find.text('歌曲 0'), findsOneWidget);
+    expect(find.text('搜索失败，请重试'), findsNothing);
+    final retry = find.byKey(const ValueKey('search-retry-categories'));
+    await tester.ensureVisible(retry);
+    _respond = (_) async => _namedResults('PLAYLIST', 1);
+    _requests.clear();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(_requests.map((request) => request.type), ['PLAYLIST']);
+    expect(find.text('歌曲 0'), findsOneWidget);
+    expect(find.text('歌单 0'), findsOneWidget);
   });
 
   for (final kind in ['艺人', '专辑', '歌单']) {

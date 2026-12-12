@@ -13258,6 +13258,8 @@ var LumierePixiRuntime = class _LumierePixiRuntime extends TfnPixiSceneHandoff {
       runtime.destroy();
       throw new DOMException("Lumiere runtime creation was cancelled", "AbortError");
     }
+    // DuckMusic: native control insets must precede the first scene build.
+    runtime.setTfnInsets(options.lyricInsets?.top ?? 0, options.lyricInsets?.bottom ?? 0, false);
     await runtime.install();
     if (options.signal?.aborted) {
       runtime.destroy();
@@ -23152,7 +23154,10 @@ var buildHanabiSceneEntry = (pixi, context, index) => {
   const safeHeight = Math.max(1, height - top - Math.max(0, context.lyricInsets?.bottom ?? 0));
   const lyricProfile = (profile) => ({
     ...profile,
-    region: { ...profile.region, cy: (top + profile.region.cy * safeHeight) / height, h: profile.region.h * safeHeight / height }
+    region: { ...profile.region,
+      w: Math.min(.84, profile.region.w),
+      cx: Math.max(.08 + Math.min(.84, profile.region.w) / 2, Math.min(.92 - Math.min(.84, profile.region.w) / 2, profile.region.cx)),
+      cy: (top + profile.region.cy * safeHeight) / height, h: profile.region.h * safeHeight / height }
   });
   const paragraph = program.paragraphs[index];
   const lineMap = new Map(paragraph.lineIndices.map((lineIndex, k) => [lineIndex, paragraph.lines[k]]));
@@ -23667,6 +23672,8 @@ var HanabiPixiRuntime = class _HanabiPixiRuntime extends TfnPixiSceneHandoff {
       runtime.destroy();
       throw new DOMException("Hanabi runtime creation was cancelled", "AbortError");
     }
+    // DuckMusic: native control insets must precede the first scene build.
+    runtime.setTfnInsets(options.lyricInsets?.top ?? 0, options.lyricInsets?.bottom ?? 0, false);
     await runtime.install();
     if (options.signal?.aborted) {
       runtime.destroy();

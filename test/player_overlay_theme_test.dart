@@ -61,10 +61,9 @@ void main() {
       await _pumpLauncher(tester, themeId);
       await tester.tap(find.text('Open actions'));
       await tester.pumpAndSettle();
-      final icon = find.byIcon(Icons.skip_next_rounded);
-      final sheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
+      final icon = find.byIcon(Icons.playlist_play_rounded);
       final scheme = Theme.of(tester.element(icon)).colorScheme;
-      final background = sheet.backgroundColor ?? scheme.surfaceContainer;
+      final background = scheme.surfaceContainerHighest;
       final foreground = tester.widget<Icon>(icon).color!;
       expect(_contrast(foreground, background), greaterThanOrEqualTo(3));
       expect(_contrast(_textColor(tester, find.text('下一首播放')), background),

@@ -1,3 +1,4 @@
+import { lyricViewport, type LyricInsets } from '../lyricViewport';
 // Copyright (c) 2026 chthollyphile
 import type { MotionValue } from 'framer-motion';
 import type { Container } from 'pixi.js';
@@ -54,6 +55,7 @@ export interface HanabiSongContext {
 }
 
 export interface HanabiRuntimeOptions {
+    lyricInsets?: LyricInsets;
     host: HTMLDivElement;
     song: HanabiSongContext;
     tuning: HanabiTuning;
@@ -98,6 +100,14 @@ export class HanabiPixiRuntime {
         commit: (song, staged) => this.commitSong(song, staged),
         discard: entry => destroyHanabiSceneEntry(entry),
     });
+    private lyricInsets: LyricInsets = { top: 0, bottom: 0 };
+    setLyricInsets(top: number, bottom: number) {
+        if (top === this.lyricInsets.top && bottom === this.lyricInsets.bottom) return;
+        this.lyricInsets = { top, bottom };
+        this.rebuildDue = true;
+        this.credits?.invalidate();
+        this.renderOnce();
+    }
     private activeIndex = -1;
     private destroyed = false;
     private resizeObserver: ResizeObserver | null = null;
@@ -181,6 +191,7 @@ export class HanabiPixiRuntime {
             runtime.destroy();
             throw new DOMException('Hanabi runtime creation was cancelled', 'AbortError');
         }
+        runtime.setLyricInsets(options.lyricInsets?.top ?? 0, options.lyricInsets?.bottom ?? 0);
         await runtime.install();
         if (options.signal?.aborted) {
             runtime.destroy();
@@ -269,6 +280,7 @@ export class HanabiPixiRuntime {
 
     private buildEntry(song: HanabiSongContext, index: number) {
         return buildHanabiSceneEntry(this.pixi, {
+            lyricInsets: this.lyricInsets,
             width: this.width,
             height: this.height,
             resolution: this.renderResolution,
@@ -384,7 +396,9 @@ export class HanabiPixiRuntime {
                 rotation: layer.rotation * spinTurn,
             }, { width: this.width, height: this.height }, blurResolution);
         });
-        this.credits.update(time, creditsFrame, this.width, this.height);
+        const viewport = lyricViewport(this.height, this.lyricInsets);
+        this.credits.update(time, creditsFrame, this.width, viewport.height);
+        if (this.credits.holder.visible) this.credits.holder.y += viewport.top;
     };
 
     /** 缓存里的场景（当前段与预建好的下一段）谁有马上要出场的镜头就备一个；做了返回 true。 */
@@ -456,7 +470,7 @@ export class HanabiPixiRuntime {
     private creditBuildContext(theme: Theme) {
         return {
             width: this.width,
-            height: this.height,
+            height: lyricViewport(this.height, this.lyricInsets).height,
             resolution: this.renderResolution,
             theme: this.themeFor(theme),
             metadata: this.options.metadata,

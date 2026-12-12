@@ -2,6 +2,8 @@
 
 日期：2026-09-13。调查基线：`3c61cf5`，`1.1.46+57`，Flutter 3.44.8 / Dart 3.12.2。
 
+2026-11-06 补充：按用户限定仅复核已有开发包，DMG 完整性、应用与 helper 签名、27 个 Mach-O 的 arm64 架构及本机启动均通过。详见 [开发包复核记录](2026-11-06-macos-development-package-verification.md)。此次未重建或替换线上正式包。
+
 ## 已确认的直接原因
 
 正式 DMG 中应用的资源签名已失效。Xcode 在 Flutter 构建结束时为应用做了 ad-hoc 签名，CI 随后把 `duckmusic-ios-helper` 写入 `Contents/Resources`，没有再次签名便制作并发布 DMG。系统校验看到的应用内容与签名封存内容不一致。

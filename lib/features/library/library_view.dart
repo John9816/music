@@ -54,6 +54,7 @@ class _LibraryViewState extends State<LibraryView> {
   int _requestVersion = 0;
   bool _downloadsReady = false;
   bool _creating = false;
+
   /// 页面主滚动容器；悬浮顶栏按它的偏移决定底色与标题的显隐。
   final ScrollController _pageScroll = ScrollController();
 
@@ -289,8 +290,9 @@ class _LibraryViewState extends State<LibraryView> {
                               onPlaylists: _openUserPlaylists,
                               onFavoritePlaylists: () => _openUserPlaylists(
                                   filter: UserPlaylistFilter.favorites),
-                              onLocal: () => Navigator.of(context).push(buildAppRoute(
-                                  context, (_) => const LocalMusicView())),
+                              onLocal: () => Navigator.of(context).push(
+                                  buildAppRoute(
+                                      context, (_) => const LocalMusicView())),
                               onDownloads: () => Navigator.of(context).push(
                                 MaterialPageRoute(
                                     builder: (_) => const DownloadsView()),
@@ -304,12 +306,18 @@ class _LibraryViewState extends State<LibraryView> {
                                 ? EdgeInsets.zero
                                 : EdgeInsets.fromLTRB(padding, 28, padding, 14),
                             child: mobile
-                                ? const Padding(
-                                    padding: EdgeInsets.fromLTRB(20, 32, 20, 14),
-                                    child: Text('最近添加',
+                                ? Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                        20,
+                                        platform == TargetPlatform.android
+                                            ? 24
+                                            : 32,
+                                        20,
+                                        14),
+                                    child: const Text('最近添加',
                                         style: TextStyle(
-                                            fontSize: 24,
-                                            fontWeight: FontWeight.w700)),
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w600)),
                                   )
                                 : SectionHeader(
                                     '最近添加',
@@ -327,11 +335,13 @@ class _LibraryViewState extends State<LibraryView> {
                         if (hasError)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: EdgeInsets.fromLTRB(padding, 0, padding, 16),
+                              padding:
+                                  EdgeInsets.fromLTRB(padding, 0, padding, 16),
                               child: _LibraryNotice(
                                 title: '资料库加载失败',
-                                detail:
-                                    data == null ? '请检查网络连接后重试' : '已保留上次加载的内容，请重试更新',
+                                detail: data == null
+                                    ? '请检查网络连接后重试'
+                                    : '已保留上次加载的内容，请重试更新',
                                 action: '重试',
                                 onTap: _refresh,
                               ),
@@ -340,7 +350,8 @@ class _LibraryViewState extends State<LibraryView> {
                         if (!_auth.isLoggedIn)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: EdgeInsets.symmetric(horizontal: padding),
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: padding),
                               child: _LibraryNotice(
                                 title: '登录后同步你的音乐',
                                 detail: '在不同设备上查看收藏、歌单与播放历史',
@@ -367,9 +378,10 @@ class _LibraryViewState extends State<LibraryView> {
                                                   textScaler.scale(15) > 22.5
                                               ? 1
                                               : 2;
-                                      final coverSize = (constraints.crossAxisExtent -
-                                              16 * (columns - 1)) /
-                                          columns;
+                                      final coverSize =
+                                          (constraints.crossAxisExtent -
+                                                  16 * (columns - 1)) /
+                                              columns;
                                       final cardHeight = coverSize +
                                           10 +
                                           textScaler.scale(15) * 1.25 * 2 +
@@ -390,7 +402,8 @@ class _LibraryViewState extends State<LibraryView> {
                                           return _OwnedPlaylistRow(
                                             playlist: playlist,
                                             artworkFirst: true,
-                                            onTap: () => _openPlaylist(playlist),
+                                            onTap: () =>
+                                                _openPlaylist(playlist),
                                           );
                                         },
                                       );
@@ -412,16 +425,18 @@ class _LibraryViewState extends State<LibraryView> {
                         else if (!hasError)
                           SliverToBoxAdapter(
                             child: Padding(
-                              padding: EdgeInsets.symmetric(horizontal: padding),
-                              child: _PlaylistCallout(onCreate: _openCreatePlaylist),
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: padding),
+                              child: _PlaylistCallout(
+                                  onCreate: _openCreatePlaylist),
                             ),
                           ),
                         SliverToBoxAdapter(
                             child: SizedBox(
-                                height: 32 + FloatingDockInsets.bottomOf(context))),
+                                height:
+                                    32 + FloatingDockInsets.bottomOf(context))),
                       ],
                     ),
-
                   ),
                   Positioned(
                     top: 0,
@@ -455,10 +470,10 @@ class _LibraryHeader extends StatelessWidget {
   final bool compact;
   @override
   Widget build(BuildContext context) => compact
-      ? GToolbar(title: const Text('资料库'), includeTopInset: true, actions: [
+      ? GPageHeader(title: '资料库', inlineActions: true, actions: [
           PopupMenuButton<String>(
             tooltip: '添加到资料库',
-            icon: const Icon(CupertinoIcons.add, size: 25),
+            icon: const Icon(Icons.add_rounded, size: 25),
             onSelected: (action) =>
                 action == 'create' ? onCreate() : onImport(),
             itemBuilder: (_) => const [
@@ -562,49 +577,216 @@ class _LibraryGrid extends StatelessWidget {
         (CupertinoIcons.clock_fill, '播放历史', onHistory),
         (CupertinoIcons.arrow_down_circle_fill, '下载的音乐', onDownloads),
       ];
-      return Column(children: [
-        for (var i = 0; i < rows.length; i++) ...[
-          Semantics(
-              button: true,
-              label: rows[i].$2,
-              excludeSemantics: true,
-              onTap: rows[i].$3,
-              child: GPressScale(
-                  onTap: rows[i].$3,
-                  child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 54),
-                      child: Row(children: [
-                        SizedBox(
-                            width: 28,
-                            child: Icon(rows[i].$1,
-                                color: i == 3
-                                    ? AppBrand.favoriteRed
-                                    : const Color(0xFFFF2D55),
-                                size: 25)),
-                        const SizedBox(width: 16),
-                        Expanded(
-                            child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                                child: Text(rows[i].$2,
-                                    style: const TextStyle(fontSize: 20)))),
-                        Icon(CupertinoIcons.chevron_right,
-                            size: 15,
+      final scheme = Theme.of(context).colorScheme;
+      if (Theme.of(context).platform == TargetPlatform.android) {
+        final counts = [
+          '本地',
+          '收藏',
+          playlistCount == null ? '歌单' : '$playlistCount 个',
+          !signedIn
+              ? '登录查看'
+              : favoriteCount == null
+                  ? '收藏'
+                  : '$favoriteCount 首',
+          '最近',
+          downloadingCount > 0
+              ? '$downloadingCount 首下载中'
+              : downloadCount == null
+                  ? '离线'
+                  : '$downloadCount 首',
+        ];
+        Widget destination(int index, {required bool featured}) {
+          final (icon, label, action) = rows[index];
+          final tint =
+              index == 3 ? AppBrand.favoriteRed : legibleAccent(context);
+          final badge = DecoratedBox(
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: SizedBox.square(
+                dimension: 38, child: Icon(icon, size: 19, color: tint)),
+          );
+          final title = Text(label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: featured ? 16 : 14,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface));
+          final status = Text(counts[index],
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant));
+          return Semantics(
+            button: true,
+            label: '$label，${counts[index]}',
+            excludeSemantics: true,
+            onTap: action,
+            child: GPressScale(
+              onTap: action,
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 53),
+                padding: EdgeInsets.symmetric(
+                    horizontal: 12, vertical: featured ? 12 : 7),
+                decoration: featured
+                    ? BoxDecoration(
+                        color: Color.alphaBlend(tint.withValues(alpha: .07),
+                            scheme.surfaceContainer),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: tint.withValues(alpha: .16)),
+                      )
+                    : null,
+                child: featured
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  badge,
+                                  Icon(Icons.arrow_outward_rounded,
+                                      size: 16, color: tint),
+                                ]),
+                            const SizedBox(height: 10),
+                            title,
+                            const SizedBox(height: 2),
+                            status,
+                          ])
+                    : Row(children: [
+                        badge,
+                        const SizedBox(width: 11),
+                        Expanded(child: title),
+                        const SizedBox(width: 6),
+                        Flexible(child: status),
+                        const SizedBox(width: 7),
+                        Icon(Icons.chevron_right_rounded,
+                            size: 19, color: scheme.outline),
+                      ]),
+              ),
+            ),
+          );
+        }
+
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              IntrinsicHeight(
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                    Expanded(child: destination(3, featured: true)),
+                    const SizedBox(width: 10),
+                    Expanded(child: destination(4, featured: true)),
+                  ])),
+              const SizedBox(height: 12),
+              DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: .28)),
+                  ),
+                  child: Column(children: [
+                    for (final index in [2, 1, 5, 0]) ...[
+                      if (index != 2)
+                        Divider(
+                            height: 1,
+                            indent: 61,
+                            endIndent: 12,
                             color:
-                                Theme.of(context).colorScheme.onSurfaceVariant),
-                      ])))),
-          if (i < rows.length - 1)
-            Padding(
-                padding: const EdgeInsets.only(left: 44),
-                child: Divider(
-                    height: 1,
-                    thickness: .5,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .onSurface
-                        .withValues(alpha: .12))),
-        ],
-      ]);
+                                scheme.outlineVariant.withValues(alpha: .25)),
+                      destination(index, featured: false),
+                    ],
+                  ])),
+            ]);
+      }
+      final subtitles = [
+        '手机中的音乐',
+        '收藏的精选合集',
+        playlistCount == null ? '整理你的音乐' : '$playlistCount 个歌单',
+        !signedIn
+            ? '登录后查看'
+            : favoriteCount == null
+                ? '收藏的每一首'
+                : '$favoriteCount 首歌曲',
+        '找回最近听过的歌',
+        downloadCount == null ? '随时离线收听' : '$downloadCount 首已下载',
+      ];
+      return MusicGlassSurface(
+        radius: BorderRadius.circular(26),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              Semantics(
+                button: true,
+                label: rows[i].$2,
+                excludeSemantics: true,
+                onTap: rows[i].$3,
+                child: GPressScale(
+                  onTap: rows[i].$3,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Row(children: [
+                      Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: i == 3
+                                      ? [
+                                          AppBrand.favoriteRed
+                                              .withValues(alpha: .14),
+                                          AppBrand.favoriteRed
+                                              .withValues(alpha: .04)
+                                        ]
+                                      : [
+                                          scheme.primary.withValues(alpha: .16),
+                                          scheme.primary.withValues(alpha: .05)
+                                        ]),
+                              borderRadius: BorderRadius.circular(11)),
+                          child: Icon(rows[i].$1,
+                              size: 19,
+                              color: i == 3
+                                  ? AppBrand.favoriteRed
+                                  : scheme.onPrimaryContainer)),
+                      const SizedBox(width: 14),
+                      Expanded(
+                          child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(rows[i].$2,
+                              style: const TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 3),
+                          Text(subtitles[i],
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant)),
+                        ],
+                      )),
+                      const SizedBox(width: 8),
+                      Icon(CupertinoIcons.chevron_right,
+                          size: 13, color: scheme.onSurfaceVariant),
+                    ]),
+                  ),
+                ),
+              ),
+              if (i < rows.length - 1)
+                Padding(
+                    padding: const EdgeInsets.only(left: 52),
+                    child: Divider(
+                        height: 1,
+                        color: scheme.onSurface.withValues(alpha: .08))),
+            ],
+          ]),
+        ),
+      );
     }
 
     final largeText = MediaQuery.textScalerOf(context).scale(15) > 21;

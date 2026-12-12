@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -48,10 +50,13 @@ class _QueueSheet extends StatelessWidget {
     final queueIndex =
         context.select<PlayerController, int>((p) => p.queueIndex);
     final scheme = Theme.of(context).colorScheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    final headerHeight = 37.0 +
+        math.max(48.0, scaler.scale(18) * 1.2 + 4 + scaler.scale(13) * 1.3);
     return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       child: ColoredBox(
-        color: scheme.surfaceContainerLow,
+        color: scheme.surface,
         child: SafeArea(
           top: false,
           child: CustomScrollView(
@@ -62,17 +67,27 @@ class _QueueSheet extends StatelessWidget {
             slivers: [
               SliverPersistentHeader(
                 pinned: true,
-                delegate: _QueueHeader(count: queue.length),
+                delegate:
+                    _QueueHeader(count: queue.length, height: headerHeight),
               ),
               if (queue.isEmpty)
                 const SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Center(child: Text('播放队列为空')),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.queue_music_rounded, size: 40),
+                      SizedBox(height: 12),
+                      Text('播放队列为空'),
+                      SizedBox(height: 6),
+                      Text('播放一首歌曲，音乐就会出现在这里'),
+                    ],
+                  ),
                 )
               else
                 SliverPadding(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   sliver: SliverList.builder(
                     itemCount: queue.length,
                     itemBuilder: (context, i) {
@@ -88,6 +103,8 @@ class _QueueSheet extends StatelessWidget {
                         ),
                         title: Text(
                           song.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: scheme.onSurface,
                             fontSize: 15,
@@ -98,6 +115,8 @@ class _QueueSheet extends StatelessWidget {
                         subtitle: ArtistNamesLink(
                           artists: song.artists,
                           source: song.source,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: scheme.onSurface.withValues(alpha: 0.72),
                           ),
@@ -130,45 +149,43 @@ class _QueueSheet extends StatelessWidget {
 }
 
 class _QueueHeader extends SliverPersistentHeaderDelegate {
-  const _QueueHeader({required this.count});
+  const _QueueHeader({required this.count, required this.height});
 
   final int count;
+  final double height;
 
   @override
-  double get minExtent => 83;
+  double get minExtent => height;
 
   @override
-  double get maxExtent => 83;
+  double get maxExtent => height;
 
   @override
   Widget build(
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     final scheme = Theme.of(context).colorScheme;
     return ColoredBox(
-      color: scheme.surfaceContainerLow,
+      color: scheme.surface,
       child: Column(
         children: [
           Container(
             width: 36,
             height: 4,
-            margin: const EdgeInsets.only(top: 10, bottom: 4),
+            margin: const EdgeInsets.only(top: 10, bottom: 6),
             decoration: BoxDecoration(
               color: scheme.outlineVariant,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
-          GWindowControlsSafeRegion(
-              child: GToolbar(
-            centerTitle: false,
-            title: Text('播放队列 ($count)'),
-            actions: [
-              GToolbarButton(
-                icon: Icons.close_rounded,
-                tooltip: '关闭播放队列',
-                onTap: () => Navigator.of(context).maybePop(),
+          Expanded(
+            child: Center(
+              child: MusicSheetHeader(
+                title: '播放队列',
+                subtitle: '$count 首歌曲',
+                closeLabel: '关闭播放队列',
               ),
-            ],
-          )),
+            ),
+          ),
           const Divider(height: 1),
         ],
       ),
@@ -177,7 +194,7 @@ class _QueueHeader extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant _QueueHeader oldDelegate) =>
-      count != oldDelegate.count;
+      count != oldDelegate.count || height != oldDelegate.height;
 }
 
 /// 当前播放动效均衡器（网易云风格：4 根红色音柱跳动）

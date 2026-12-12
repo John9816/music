@@ -26,12 +26,14 @@ class MiniPlayer extends StatefulWidget {
     this.collapsed = false,
     this.panel,
     this.onPanelChanged,
+    this.integrated = false,
   });
 
   final double? sidebarWidth;
   final bool collapsed;
   final MiniPlayerPanel? panel;
   final ValueChanged<MiniPlayerPanel?>? onPanelChanged;
+  final bool integrated;
 
   static double mobileHeight(BuildContext context) {
     final textScaler = MediaQuery.textScalerOf(context);
@@ -39,6 +41,13 @@ class MiniPlayer extends StatefulWidget {
       64.0,
       textScaler.scale(15.5) * 1.2 + textScaler.scale(12.5) * 1.2 + 16,
     );
+  }
+
+  static double compactDockHeight(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    return 48 +
+        math.max(
+            50, (textScaler.scale(15.5) + textScaler.scale(12.5)) * 1.2 + 10);
   }
 
   /// Shared with the shell so docked panels clear the entire playback bar.
@@ -63,6 +72,7 @@ class MiniPlayer extends StatefulWidget {
 class _MiniPlayerState extends State<MiniPlayer> {
   bool _favoriteBusy = false;
   bool _playerOpen = false;
+  bool _queueOpen = false;
 
   Future<void> _openPlayer() async {
     if (_playerOpen) return;
@@ -78,6 +88,16 @@ class _MiniPlayerState extends State<MiniPlayer> {
     }
   }
 
+  Future<void> _openQueue() async {
+    if (_queueOpen) return;
+    _queueOpen = true;
+    try {
+      await showQueueSheet(context);
+    } finally {
+      _queueOpen = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = context.select<PlayerController, Song?>((p) => p.current);
@@ -90,7 +110,9 @@ class _MiniPlayerState extends State<MiniPlayer> {
             ? 60.0
             : desktop
                 ? MiniPlayer.desktopHeight(context)
-                : MiniPlayer.mobileHeight(context);
+                : widget.integrated
+                    ? MiniPlayer.compactDockHeight(context)
+                    : MiniPlayer.mobileHeight(context);
         final content = current == null
             ? const SizedBox.shrink(key: ValueKey('mini-player-empty'))
             : KeyedSubtree(
@@ -155,6 +177,23 @@ class _MiniPlayerState extends State<MiniPlayer> {
       );
     }
     if (!desktop) {
+      if (widget.integrated) {
+        return SizedBox(
+          key: const ValueKey('mobile-mini-player-surface'),
+          height: height,
+          child: Column(children: [
+            Expanded(child: _compactBar(context, current)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: _PlaybackTimeline(
+                key: ValueKey((current.source, current.id)),
+                showTimes: true,
+                compact: true,
+              ),
+            ),
+          ]),
+        );
+      }
       return FloatingDockSurface(
         surfaceKey: const ValueKey('mobile-mini-player-surface'),
         radius: BorderRadius.circular(18),
@@ -404,7 +443,10 @@ class _MiniPlayerState extends State<MiniPlayer> {
         child: Row(
           children: [
             Expanded(
-              child: _CompactTrackIdentity(song: current, onTap: _openPlayer),
+              child: _CompactTrackIdentity(
+                  song: current,
+                  onTap: _openPlayer,
+                  coverSize: widget.integrated ? 42 : 48),
             ),
             const SizedBox(width: 2),
             if (!touch && constraints.maxWidth >= 500)
@@ -416,7 +458,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
                 onTap: player.previous,
               ),
             _PlayButton(player: player, size: 28),
-            if (touch || constraints.maxWidth >= 380)
+            if ((!widget.integrated && touch) ||
+                constraints.maxWidth >= (widget.integrated ? 326 : 380))
               _PlayerIconButton(
                 icon: CupertinoIcons.forward_end_fill,
                 size: 21,
@@ -424,14 +467,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
                 tooltip: '下一首',
                 onTap: player.next,
               ),
-            if (!touch)
-              _PlayerIconButton(
-                icon: CupertinoIcons.list_bullet,
-                size: 20,
-                padding: 7,
-                tooltip: '播放队列',
-                onTap: () => showQueueSheet(context),
-              ),
+            _PlayerIconButton(
+              icon: CupertinoIcons.list_bullet,
+              size: 20,
+              padding: 7,
+              tooltip: '播放队列',
+              onTap: _openQueue,
+            ),
           ],
         ),
       ),
@@ -529,7 +571,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
               selected: widget.panel == MiniPlayerPanel.queue,
               onTap: () => _togglePanel(
                 MiniPlayerPanel.queue,
-                () => showQueueSheet(context),
+                _openQueue,
               ),
             ),
           ],
@@ -791,10 +833,12 @@ class _TrackIdentity extends StatelessWidget {
 }
 
 class _CompactTrackIdentity extends StatelessWidget {
-  const _CompactTrackIdentity({required this.song, required this.onTap});
+  const _CompactTrackIdentity(
+      {required this.song, required this.onTap, required this.coverSize});
 
   final Song song;
   final VoidCallback onTap;
+  final double coverSize;
 
   @override
   Widget build(BuildContext context) {
@@ -814,7 +858,7 @@ class _CompactTrackIdentity extends StatelessWidget {
             AsyncCover(
               key: const ValueKey('mobile-mini-player-artwork'),
               url: song.album.picUrl,
-              size: 48,
+              size: coverSize,
               radius: 9,
             ),
             const SizedBox(width: 8),
@@ -889,23 +933,18 @@ class _PlayButton extends StatelessWidget {
     final targetSize = filled ? 48.0 : math.max(size, minimumTargetSize);
     final foreground = filled ? const Color(0xFF182A38) : scheme.onSurface;
     final label = loading
-        ? '正在加载'
+        ? '取消加载'
         : hasError
             ? '重试'
             : playing
                 ? '暂停'
                 : '播放';
-    final VoidCallback? onTap = loading
-        ? null
-        : hasError
-            ? player.retry
-            : player.togglePlay;
+    final VoidCallback onTap = hasError ? player.retry : player.togglePlay;
     return Tooltip(
       message: label,
       child: Semantics(
         label: label,
         button: true,
-        enabled: !loading,
         onTap: onTap,
         excludeSemantics: true,
         child: GPressScale(
@@ -940,13 +979,20 @@ class _PlayButton extends StatelessWidget {
                     ),
                   ),
                   child: loading
-                      ? Padding(
+                      ? Stack(
                           key: const ValueKey('mini-player-loading'),
-                          padding: EdgeInsets.all(size * 0.28),
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: foreground,
-                          ),
+                          alignment: Alignment.center,
+                          children: [
+                            SizedBox.square(
+                              dimension: size * .7,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: foreground,
+                              ),
+                            ),
+                            Icon(Icons.stop_rounded,
+                                size: size * .42, color: foreground),
+                          ],
                         )
                       : Icon(
                           hasError
@@ -973,9 +1019,14 @@ class _PlayButton extends StatelessWidget {
 }
 
 class _PlaybackTimeline extends StatefulWidget {
-  const _PlaybackTimeline({super.key, required this.showTimes});
+  const _PlaybackTimeline({
+    super.key,
+    required this.showTimes,
+    this.compact = false,
+  });
 
   final bool showTimes;
+  final bool compact;
 
   @override
   State<_PlaybackTimeline> createState() => _PlaybackTimelineState();
@@ -1006,27 +1057,42 @@ class _PlaybackTimelineState extends State<_PlaybackTimeline> {
           onSeek: player.seek,
           onPreviewChanged: (value) => setState(() => _previewPosition = value),
           height: widget.showTimes ? 4 : 3,
-          showThumb: false,
-          activeColor: scheme.onSurface.withValues(alpha: 0.88),
+          showThumb: widget.compact,
+          touchTargetHeight: widget.compact ? 48 : null,
+          trackColor:
+              widget.compact ? scheme.onSurface.withValues(alpha: .24) : null,
+          thumbColor: widget.compact ? legibleAccent(context) : null,
+          activeColor: widget.compact
+              ? legibleAccent(context)
+              : scheme.onSurface.withValues(alpha: 0.88),
         );
 
         if (!widget.showTimes) return bar;
         final timeStyle = TextStyle(
-          fontSize: 10.5,
+          fontSize: widget.compact ? 12 : 10.5,
+          fontWeight: widget.compact ? TypeScale.semibold : null,
           fontFeatures: const [FontFeature.tabularFigures()],
-          color: scheme.onSurfaceVariant,
+          color: widget.compact
+              ? scheme.onSurface.withValues(alpha: .80)
+              : scheme.onSurfaceVariant,
         );
         return Row(
           children: [
-            Text(time.elapsed, style: timeStyle, maxLines: 1),
+            ExcludeSemantics(
+              excluding: widget.compact && duration > Duration.zero,
+              child: Text(time.elapsed, style: timeStyle, maxLines: 1),
+            ),
             const SizedBox(width: 10),
             Expanded(child: bar),
             const SizedBox(width: 10),
-            Text(
-              time.remaining,
-              maxLines: 1,
-              textAlign: TextAlign.end,
-              style: timeStyle,
+            ExcludeSemantics(
+              excluding: widget.compact,
+              child: Text(
+                widget.compact ? time.total : time.remaining,
+                maxLines: 1,
+                textAlign: TextAlign.end,
+                style: timeStyle,
+              ),
             ),
           ],
         );

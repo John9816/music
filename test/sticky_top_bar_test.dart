@@ -1,15 +1,156 @@
+import 'dart:ui' as ui;
+
 import 'package:duck_music/widgets/sticky_top_bar.dart';
+import 'package:duck_music/widgets/glass.dart';
 import 'package:duck_music/widgets/system_chrome.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 顶部从「滚动内容里的大标题」过渡到「固定的居中标题」，靠的是同一个滚动
 /// 进度驱动三条曲线。这里锁定三件事：进度为 0 时完全透明且不吃手势、进度到顶
 /// 时标题完全显形、底色 alpha 单调递增。
 void main() {
+  testWidgets('hidden sticky actions cannot receive focus or duplicate labels',
+      (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Stack(children: [
+          ListView.builder(
+            controller: controller,
+            itemCount: 40,
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('$i')),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: GStickyTopBar(
+              controller: controller,
+              title: '探索',
+              actions: [
+                GToolbarButton(
+                  icon: Icons.search,
+                  tooltip: '搜索',
+                  onTap: () => taps++,
+                )
+              ],
+            ),
+          ),
+        ]),
+      ),
+    ));
+    expect(find.byTooltip('搜索'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(taps, 0);
+    controller.jumpTo(160);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('搜索'), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索'));
+    expect(taps, 1);
+    controller.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('搜索'), findsNothing);
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets(
+        'Android status bar and header share the scroll backdrop dark=$dark',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      const capture = ValueKey('status-band-capture');
+      final background = dark ? const Color(0xff16191e) : Colors.white;
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(
+          platform: TargetPlatform.android,
+          brightness: dark ? Brightness.dark : Brightness.light,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: Colors.blue,
+            brightness: dark ? Brightness.dark : Brightness.light,
+          ).copyWith(surfaceContainerLowest: background),
+        ),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(390, 844),
+            padding: EdgeInsets.only(top: 44),
+            viewPadding: EdgeInsets.only(top: 44),
+          ),
+          child: RepaintBoundary(
+            key: capture,
+            child: Stack(children: [
+              ListView.builder(
+                controller: controller,
+                padding: EdgeInsets.zero,
+                itemCount: 50,
+                itemBuilder: (_, i) => const SizedBox(
+                  height: 60,
+                  child: ColoredBox(color: Colors.red),
+                ),
+              ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: GStickyTopBar(controller: controller, title: '探索'),
+              ),
+            ]),
+          ),
+        ),
+      ));
+      for (final offset in [0.0, 12.0, 60.0, 160.0]) {
+        controller.jumpTo(offset);
+        await tester.pump();
+        final boundary =
+            tester.renderObject<RenderRepaintBoundary>(find.byKey(capture));
+        final pixels = await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1);
+          final bytes =
+              (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          Color pixelAt(int y) {
+            final index = (y * image.width + 100) * 4;
+            return Color.fromARGB(
+              bytes.getUint8(index + 3),
+              bytes.getUint8(index),
+              bytes.getUint8(index + 1),
+              bytes.getUint8(index + 2),
+            );
+          }
+
+          final pixels = (pixelAt(20), pixelAt(52));
+          image.dispose();
+          return pixels;
+        });
+        final (status, toolbar) = pixels!;
+        final luminance = status.computeLuminance();
+        final contrast =
+            dark ? 1.05 / (luminance + .05) : (luminance + .05) / .05;
+        expect(contrast, greaterThanOrEqualTo(4.5));
+        if (offset <= 12) expect(status, background);
+        if (offset == 160) {
+          expect(status, isNot(background),
+              reason: 'Scrolling artwork tints the status bar.');
+          expect(status, toolbar,
+              reason: 'The background continues below the system bar.');
+        }
+      }
+      expect(tester.getTopLeft(find.text('探索')).dy, greaterThanOrEqualTo(44));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   Widget harness(ScrollController controller) {
     return MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.iOS),
       home: Scaffold(
         body: Stack(
           children: [
@@ -118,10 +259,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Builder(builder: (context) {
         // 明确给出底色，不依赖各版本 ThemeData 的默认 surface 取值。
-        onDark = systemOverlayStyleFor(context,
-            background: const Color(0xFF0A0A0B));
-        onLight = systemOverlayStyleFor(context,
-            background: const Color(0xFFF7F8FA));
+        onDark =
+            systemOverlayStyleFor(context, background: const Color(0xFF0A0A0B));
+        onLight =
+            systemOverlayStyleFor(context, background: const Color(0xFFF7F8FA));
         return const SizedBox.shrink();
       }),
     ));

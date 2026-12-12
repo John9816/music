@@ -43,11 +43,12 @@ void main() {
     await tester.pumpWidget(_app(GButton(label: 'Play', onTap: () => calls++)));
     await tester.tap(find.byType(GButton));
     await tester.pump();
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale,
-        lessThan(1));
+    expect(_pressWidth(tester),
+        lessThan(tester.getSize(find.byType(GButton)).width));
     expect(calls, 1);
     await tester.pumpAndSettle();
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1);
+    expect(_pressWidth(tester),
+        closeTo(tester.getSize(find.byType(GButton)).width, .01));
     expect(calls, 1);
   });
 
@@ -61,7 +62,57 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(calls, 0);
-    expect(tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale, 1);
+    expect(_pressWidth(tester),
+        closeTo(tester.getSize(find.byType(GButton)).width, .01));
+  });
+
+  testWidgets('press feedback starts in the first frame before tap recognition',
+      (tester) async {
+    await tester.pumpWidget(_app(GButton(label: 'Play', onTap: () {})));
+    final normal = _pressWidth(tester);
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.byType(GButton)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_pressWidth(tester), lessThan(normal - .05));
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a held press starts recovering as soon as the finger lifts',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(_app(GButton(label: 'Play', onTap: () => calls++)));
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.byType(GButton)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 240));
+    final held = _pressWidth(tester);
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(_pressWidth(tester), greaterThan(held));
+    expect(calls, 1);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('scrolling cancels immediate feedback without activating the row',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(_app(SizedBox(
+        height: 200,
+        child: ListView(children: [
+          GButton(label: 'Play', onTap: () => calls++),
+          const SizedBox(height: 1000),
+        ]))));
+    final gesture =
+        await tester.startGesture(tester.getCenter(find.byType(GButton)));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(0, -100));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('disabled controls are visually distinct and cannot activate',
@@ -208,6 +259,16 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
   });
+}
+
+double _pressWidth(WidgetTester tester) {
+  final target = find
+      .descendant(
+          of: find.byType(GPressScale).first, matching: find.byType(Transform))
+      .last;
+  final box = tester.renderObject<RenderBox>(target);
+  final transform = tester.widget<Transform>(target).transform;
+  return MatrixUtils.transformRect(transform, Offset.zero & box.size).width;
 }
 
 Widget _app(Widget child, {double scale = 1}) => MaterialApp(

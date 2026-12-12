@@ -52,7 +52,8 @@ function song(c) {
 async function apply() {
   const c=content;
   if(!c || dead) return;
-  const input=song(c);
+  const contentChanged = !applied || JSON.stringify([c.songKey,c.lines,c.durationMs,c.fontScale,c.fontWeight]) !== JSON.stringify([applied.songKey,applied.lines,applied.durationMs,applied.fontScale,applied.fontWeight]);
+  const input = contentChanged ? song(c) : null;
   if(!renderer) {
     abort=new AbortController();
     if(c.skin==='mist') {
@@ -61,9 +62,10 @@ async function apply() {
         currentTime:time,vocal:bands.vocal,onFirstFrame:()=>send('ready'),
         onFailed:()=>send('failed','WebGL context lost'),onRestored:()=>send('failed','WebGL context restored')},
         input.theme,tuning,1);
+      renderer.setLyricInsets(c.insets?.top ?? 0,c.insets?.bottom ?? 0);
       renderer.setSong(input);renderer.setFontScale(c.fontScale ?? 1);
     } else {
-      const common={host,song:input,currentTime:time,paused:true,staticMode:false,
+      const common={host,song:input,currentTime:time,paused:true,staticMode:false,lyricInsets:c.insets,
         showText:true,renderScale:1,antialias:false,signal:abort.signal,
         metadata:{title:c.title,artist:c.artist,album:''}};
       renderer=c.skin==='light'
@@ -75,10 +77,11 @@ async function apply() {
       renderer.renderOnce();send('ready');
     }
     host.querySelector('canvas')?.addEventListener('webglcontextlost',()=>send('failed','WebGL context lost'),{once:true});
-  } else if(c!==applied) {
+  } else if(contentChanged) {
     if(c.skin==='mist') {renderer.setTheme(input.theme);renderer.setTuning(mistTuning(c));renderer.setSong(input);renderer.setFontScale(c.fontScale ?? 1);}
     else {await renderer.swapSong(input);renderer.setSongMetadata({title:c.title,artist:c.artist,album:''});}
   }
+  renderer.setLyricInsets(c.insets?.top ?? 0,c.insets?.bottom ?? 0);
   applied=c;playback(true);
 }
 async function update() {

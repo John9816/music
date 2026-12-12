@@ -1,4 +1,5 @@
 import '../car/car_home_view.dart';
+import 'mobile_navigation.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -16,6 +17,7 @@ import '../../core/services/user_playlist_library.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../core/utils/toast_helper.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/system_chrome.dart';
 import '../../widgets/user_avatar.dart';
 import '../discover/discover_view.dart';
 import '../playlists/playlists_view.dart';
@@ -56,6 +58,10 @@ class _HomeShellState extends State<HomeShell> {
     _profileIndex,
     _libraryIndex,
   };
+
+  // These scroll views reserve room for the overlay at the end of their
+  // content. Other routes keep a protected viewport for their own controls.
+  static const _scrollBehindDockPages = {..._edgeToEdgeTopPages, 1};
 
   int _index = 0;
   String? _pendingSearchQuery;
@@ -311,6 +317,8 @@ class _HomeShellState extends State<HomeShell> {
     final scheme = Theme.of(context).colorScheme;
     final macOS = Theme.of(context).platform == TargetPlatform.macOS;
     final wide = windowWidth >= GBreakpoints.sidebar;
+    final androidPhone =
+        !wide && Theme.of(context).platform == TargetPlatform.android;
     final sidebarWidth = (windowWidth * 0.205).clamp(224.0, 264.0);
     final hasCurrentSong =
         context.select<PlayerController, bool>((p) => p.current != null);
@@ -521,35 +529,63 @@ class _HomeShellState extends State<HomeShell> {
                                           valueListenable: canPopTab,
                                           builder:
                                               (context, nestedCanPop, child) {
+                                            final scrollBehindDock =
+                                                androidPhone &&
+                                                    !nestedCanPop &&
+                                                    _scrollBehindDockPages
+                                                        .contains(_index);
+                                            final androidDockHeight = nestedCanPop
+                                                ? (hasCurrentSong
+                                                    ? MiniPlayer
+                                                            .compactDockHeight(
+                                                                context) +
+                                                        _BottomNav.chromePadding
+                                                            .vertical
+                                                    : 0.0)
+                                                : _BottomNav.androidHeight(
+                                                        context,
+                                                        hasCurrentSong) +
+                                                    _BottomNav
+                                                        .chromePadding.vertical;
                                             final dockInset = wide ||
                                                     keyboardOpen
                                                 ? 0.0
-                                                : nestedCanPop
-                                                    ? hasCurrentSong
-                                                        ? MiniPlayer
-                                                                .mobileHeight(
-                                                                    context) +
-                                                            20 +
-                                                            bottomSystemInset
-                                                        : bottomSystemInset
-                                                    : 84.0 +
-                                                        (hasCurrentSong
+                                                : androidPhone
+                                                    ? bottomSystemInset +
+                                                        androidDockHeight +
+                                                        (androidDockHeight > 0
+                                                            ? 2
+                                                            : 0)
+                                                    : nestedCanPop
+                                                        ? hasCurrentSong
                                                             ? MiniPlayer
                                                                     .mobileHeight(
                                                                         context) +
-                                                                8
-                                                            : 0) +
-                                                        bottomSystemInset;
+                                                                20 +
+                                                                bottomSystemInset
+                                                            : bottomSystemInset
+                                                        : 84.0 +
+                                                            (hasCurrentSong
+                                                                ? MiniPlayer.mobileHeight(
+                                                                        context) +
+                                                                    8
+                                                                : 0) +
+                                                            bottomSystemInset;
                                             return FloatingDockInsets(
-                                              bottom:
-                                                  nestedCanPop ? 0 : dockInset,
+                                              bottom: scrollBehindDock ||
+                                                      (!nestedCanPop &&
+                                                          !androidPhone)
+                                                  ? dockInset
+                                                  : 0,
                                               child: AnimatedPadding(
                                                 duration:
                                                     PlatformMotion.duration(
                                                         context, Motion.normal),
                                                 curve: Motion.standard,
                                                 padding: EdgeInsets.only(
-                                                  bottom: nestedCanPop
+                                                  bottom: nestedCanPop ||
+                                                          (androidPhone &&
+                                                              !scrollBehindDock)
                                                       ? dockInset
                                                       : 0,
                                                 ),
@@ -574,7 +610,11 @@ class _HomeShellState extends State<HomeShell> {
                                                       _tabCanPop[i],
                                                   edgeToEdgeTop:
                                                       _edgeToEdgeTopPages
-                                                          .contains(i),
+                                                              .contains(i) ||
+                                                          (i == 1 &&
+                                                              PlatformMotion
+                                                                  .isAndroid(
+                                                                      context)),
                                                   child: pages[i],
                                                 ),
                                             ],
@@ -606,6 +646,37 @@ class _HomeShellState extends State<HomeShell> {
                       builder: (context, tabCanPop, child) {
                         if (keyboardOpen || (tabCanPop && !hasCurrentSong)) {
                           return const SizedBox.shrink();
+                        }
+                        if (androidPhone) {
+                          return Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: GSystemBarGlass(
+                              key: const ValueKey('android-navigation-rail'),
+                              background: scheme.surfaceContainerLowest,
+                              bottom: true,
+                              child: SafeArea(
+                                top: false,
+                                child: Padding(
+                                  padding: _BottomNav.chromePadding,
+                                  child: Align(
+                                    heightFactor: 1,
+                                    child: ConstrainedBox(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 720),
+                                      child: tabCanPop
+                                          ? const MiniPlayer(integrated: true)
+                                          : _BottomNav(
+                                              selected: _index,
+                                              onSelect: _selectPage,
+                                              hasCurrentSong: hasCurrentSong),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
                         }
                         final horizontalInset = windowWidth < 360 ? 8.0 : 16.0;
                         return Positioned(
@@ -673,7 +744,7 @@ class _HomeShellState extends State<HomeShell> {
         return DiscoverView(
           key: ValueKey('home_$_sourceVersion'),
           title: '首页',
-          onSearch: () => _selectPage(1),
+          onSearch: _focusSearch,
           onBrowse: () => _selectPage(_discoverIndex),
         );
       case 1:
@@ -733,9 +804,10 @@ class _HomeShellState extends State<HomeShell> {
           },
         );
       case _profileIndex:
-        return const ProfileView(
-          key: ValueKey('profile'),
+        return ProfileView(
+          key: const ValueKey('profile'),
           embedded: true,
+          onOpenLibrary: () => switchTo(_libraryIndex),
         );
       default:
         return const SizedBox.shrink();
@@ -837,33 +909,63 @@ class _AnimatedTabStack extends StatefulWidget {
 class _AnimatedTabStackState extends State<_AnimatedTabStack>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-
-  /// 正在淡出的旧 Tab。过渡期间它必须保持可见，否则会看到闪白。
-  int? _outgoing;
-  double _direction = 1;
+  late List<double> _fromOpacity;
+  late List<double> _toOpacity;
+  late List<double> _fromOffset;
+  late List<double> _toOffset;
+  late final List<int> _paintOrder;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: Motion.normal,
-      value: 1,
-    )..addStatusListener(_onAnimationStatus);
+    _fromOpacity =
+        List.generate(widget.children.length, (i) => i == widget.index ? 1 : 0);
+    _toOpacity = List.of(_fromOpacity);
+    _fromOffset = List.filled(widget.children.length, 0);
+    _toOffset = List.of(_fromOffset);
+    _paintOrder = List.generate(widget.children.length, (i) => i);
+    _controller =
+        AnimationController(vsync: this, duration: Motion.tab, value: 1)
+          ..addStatusListener(_onAnimationStatus);
+  }
+
+  double _value(List<double> from, List<double> to, int index) {
+    final t = Motion.responsive.transform(_controller.value);
+    return from[index] + (to[index] - from[index]) * t;
   }
 
   void _onAnimationStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _outgoing != null) {
-      setState(() => _outgoing = null);
+    if (status == AnimationStatus.completed) {
+      setState(() {
+        for (var i = 0; i < _toOpacity.length; i++) {
+          _fromOpacity[i] = _toOpacity[i] = i == widget.index ? 1 : 0;
+          _fromOffset[i] = _toOffset[i] = 0;
+        }
+      });
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _outgoing = null;
-      _controller.value = 1;
+    final android = _androidPhone;
+    if (android != _wasAndroidPhone ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _settleSelection();
+    }
+    _wasAndroidPhone = android;
+  }
+
+  bool _wasAndroidPhone = false;
+  bool get _androidPhone =>
+      Theme.of(context).platform == TargetPlatform.android &&
+      MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+
+  void _settleSelection() {
+    _controller.stop();
+    for (var i = 0; i < widget.children.length; i++) {
+      _fromOpacity[i] = _toOpacity[i] = i == widget.index ? 1 : 0;
+      _fromOffset[i] = _toOffset[i] = 0;
     }
   }
 
@@ -872,12 +974,49 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.index == widget.index) return;
     if (MediaQuery.disableAnimationsOf(context)) {
-      _outgoing = null;
-      _controller.value = 1;
+      _settleSelection();
       return;
     }
-    _direction = widget.index > oldWidget.index ? 1 : -1;
-    _outgoing = oldWidget.index;
+    if (_androidPhone) {
+      // Keep the incoming page interactive and the status area in place.
+      // Avoid compositing two scroll views through the entire transition.
+      _settleSelection();
+      _fromOpacity[widget.index] = .68;
+      _controller.duration = const Duration(milliseconds: 180);
+      _controller.forward(from: 0);
+      return;
+    }
+    final mobile = MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+    // The library's storage index is 6, but it sits before profile (5) in the
+    // mobile dock. Motion follows the visible order rather than internal ids.
+    double order(int index) => mobile
+        ? switch (index) { 0 => 0, 1 || 2 => .5, 3 || 4 || 6 => 1, _ => 2 }
+        : index.toDouble();
+    final direction =
+        order(widget.index) >= order(oldWidget.index) ? 1.0 : -1.0;
+    final opacity = List.generate(
+        widget.children.length, (i) => _value(_fromOpacity, _toOpacity, i));
+    final offsets = List.generate(
+        widget.children.length, (i) => _value(_fromOffset, _toOffset, i));
+    _controller.stop();
+    if (opacity[widget.index] <= .001) {
+      _paintOrder.remove(widget.index);
+      _paintOrder.add(widget.index);
+      offsets[widget.index] = direction * 18;
+    }
+    final destinationLayer = _paintOrder.indexOf(widget.index);
+    _fromOpacity = opacity;
+    _fromOffset = offsets;
+    _toOpacity = List.generate(
+        widget.children.length,
+        (i) => i == widget.index
+            ? 1
+            : _paintOrder.indexOf(i) > destinationLayer
+                ? 0
+                : opacity[i]);
+    _toOffset = List.generate(
+        widget.children.length, (i) => i == widget.index ? 0 : -direction * 12);
+    _controller.duration = Motion.tab;
     _controller.forward(from: 0);
   }
 
@@ -889,26 +1028,23 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    return ClipRect(
+        child: Stack(
       fit: StackFit.expand,
       children: [
-        for (var i = 0; i < widget.children.length; i++)
+        ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerLowest),
+        for (final i in _paintOrder)
           Positioned.fill(
+            key: ValueKey(i),
             child: AnimatedBuilder(
               animation: _controller,
-              // 子树在这里提升，不随动画帧重建；每个 Tab 的 Navigator 状态得以保留。
               child: RepaintBoundary(child: widget.children[i]),
               builder: (context, child) {
                 final active = i == widget.index;
-                final leaving = i == _outgoing;
-                final progress = Motion.standard.transform(_controller.value);
-                final opacity = active
-                    ? progress
-                    : leaving
-                        ? 1 - progress
-                        : 0.0;
+                final opacity =
+                    _value(_fromOpacity, _toOpacity, i).clamp(0.0, 1.0);
                 return Offstage(
-                  offstage: !active && !leaving,
+                  offstage: !active && opacity <= .001,
                   child: ExcludeSemantics(
                     excluding: !active,
                     child: IgnorePointer(
@@ -918,14 +1054,10 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
                         child: TickerMode(
                           enabled: active,
                           child: Opacity(
-                            opacity: opacity.clamp(0.0, 1.0),
+                            opacity: opacity,
                             child: Transform.translate(
-                              offset: Offset(
-                                _direction *
-                                    22 *
-                                    (active ? 1 - progress : -progress),
-                                0,
-                              ),
+                              offset:
+                                  Offset(_value(_fromOffset, _toOffset, i), 0),
                               child: child,
                             ),
                           ),
@@ -938,7 +1070,7 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
             ),
           ),
       ],
-    );
+    ));
   }
 }
 
@@ -1587,7 +1719,7 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-/// A floating icon pill with a separate, persistent now-playing disc.
+/// Mobile playback controls and primary navigation.
 class _BottomNav extends StatelessWidget {
   const _BottomNav(
       {required this.selected,
@@ -1596,6 +1728,24 @@ class _BottomNav extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
   final bool hasCurrentSong;
+  static const chromePadding = EdgeInsets.fromLTRB(14, 4, 14, 4);
+  static const double _androidGap = 4;
+  static bool _compactLandscape(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width >= 600 &&
+        size.height < 480 &&
+        MediaQuery.textScalerOf(context).scale(11) <= 15.4;
+  }
+
+  static double androidHeight(BuildContext context, bool hasSong) {
+    final navHeight = MobileNavigation.heightOf(context);
+    if (!hasSong) return navHeight;
+    final miniHeight = MiniPlayer.compactDockHeight(context);
+    return _compactLandscape(context)
+        ? miniHeight.clamp(navHeight, double.infinity).toDouble()
+        : miniHeight + navHeight + _androidGap;
+  }
+
   @override
   Widget build(BuildContext context) {
     final glass =
@@ -1608,6 +1758,45 @@ class _BottomNav extends StatelessWidget {
             ? 1
             : 0;
     final reduced = MediaQuery.disableAnimationsOf(context);
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      const destinations = [
+        0,
+        1,
+        _HomeShellState._libraryIndex,
+        _HomeShellState._profileIndex
+      ];
+      final navigation = MobileNavigation(
+        selected: selected == 1
+            ? 1
+            : tab == 0
+                ? 0
+                : tab + 1,
+        onSelect: (index) => onSelect(destinations[index]),
+      );
+      return KeyedSubtree(
+        key: const ValueKey('android-music-dock'),
+        child: _compactLandscape(context) && hasCurrentSong
+            ? SizedBox(
+                height: androidHeight(context, hasCurrentSong),
+                child: Row(children: [
+                  const Expanded(child: MiniPlayer(integrated: true)),
+                  const SizedBox(width: _androidGap),
+                  SizedBox(width: 252, child: navigation),
+                ]),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (hasCurrentSong) ...[
+                    const MiniPlayer(integrated: true),
+                    const SizedBox(height: _androidGap),
+                  ],
+                  navigation,
+                ],
+              ),
+      );
+    }
     return Column(mainAxisSize: MainAxisSize.min, children: [
       if (hasCurrentSong) ...[const MiniPlayer(), const SizedBox(height: 8)],
       liquid.GlassTabBar.bottom(
@@ -1637,8 +1826,8 @@ class _BottomNav extends StatelessWidget {
           saturation: 1.05,
           chromaticAberration: .005,
         ),
-        selectedIconColor: const Color(0xFFFF2D55),
-        selectedLabelColor: const Color(0xFFFF2D55),
+        selectedIconColor: scheme.primary,
+        selectedLabelColor: legibleAccent(context),
         unselectedIconColor: scheme.onSurfaceVariant,
         unselectedLabelColor: scheme.onSurfaceVariant,
         glowDuration:

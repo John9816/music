@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/design_tokens.dart';
 import 'glass.dart' show glassHairline, topSystemInset;
+import 'system_chrome.dart';
 
 /// 悬浮顶栏里标题的 [Opacity]，测试据此校验淡入时机。
 @visibleForTesting
@@ -88,12 +89,12 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
     final eased = Curves.easeOutCubic.transform(progress.clamp(0.0, 1.0));
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final android = Theme.of(context).platform == TargetPlatform.android;
     final inset = topSystemInset(context);
     final titleOpacity = ((eased - 0.55) / 0.45).clamp(0.0, 1.0);
     final actions = widget.actions ?? const <Widget>[];
     final hasActions = actions.isNotEmpty;
-    // 底色调到半透明，留一点内容透出来，接近毛玻璃的手感。
-    final fillAlpha = eased * (dark ? 0.88 : 0.86);
+    final fillAlpha = android ? 0.0 : eased * (dark ? 0.88 : 0.86);
     final scrimColor = dark ? Colors.black : scheme.surfaceContainerLowest;
 
     Widget bar = Container(
@@ -103,13 +104,26 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
         color: scheme.surfaceContainerLowest.withValues(alpha: fillAlpha),
         border: Border(
           bottom: BorderSide(
-            color: glassHairline(context).withValues(alpha: 0.9 * eased),
+            color: android
+                ? scheme.onSurface.withValues(alpha: 0.06 * eased)
+                : glassHairline(context).withValues(alpha: 0.9 * eased),
             width: 0.6,
           ),
         ),
       ),
       child: Stack(
         children: [
+          if (android && (inset > 0 || eased > 0))
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: GStatusBarBackdrop(
+                background: scheme.surfaceContainerLowest,
+                height: inset + widget.height * eased,
+                artwork: eased,
+              ),
+            ),
           Padding(
             padding: EdgeInsets.only(top: inset),
             child: Stack(
@@ -141,16 +155,22 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
                       ),
                     ),
                   ),
-                if (hasActions)
+                if (hasActions && titleOpacity > 0.02)
                   Positioned(
                     right: 6,
                     top: 0,
                     bottom: 0,
-                    child: Opacity(
-                      opacity: titleOpacity,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: actions,
+                    child: IgnorePointer(
+                      ignoring: titleOpacity <= 0.02,
+                      child: ExcludeSemantics(
+                        excluding: titleOpacity <= 0.02,
+                        child: Opacity(
+                          opacity: titleOpacity,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: actions,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -158,7 +178,7 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
             ),
           ),
           // scrim 只覆盖状态栏那一条：进度越低越浓，进度到顶后完全让位给底色。
-          if (inset > 0 && eased < 0.999)
+          if (!android && inset > 0 && eased < 0.999)
             Positioned(
               top: 0,
               left: 0,
@@ -184,7 +204,7 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
     );
 
     // 高对比度模式与进度极低时不挂模糊，省掉一层全屏读写。
-    if (eased > 0.04 && !MediaQuery.highContrastOf(context)) {
+    if (!android && eased > 0.04 && !MediaQuery.highContrastOf(context)) {
       bar = ClipRect(
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(

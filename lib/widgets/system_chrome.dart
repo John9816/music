@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -19,17 +21,109 @@ SystemUiOverlayStyle systemOverlayStyleFor(
       ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
   return SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
-    statusBarIconBrightness:
-        lightIcons ? Brightness.light : Brightness.dark,
+    systemStatusBarContrastEnforced: false,
+    statusBarIconBrightness: lightIcons ? Brightness.light : Brightness.dark,
     // iOS 语义相反：dark 表示「深色背景」，即白字。
-    statusBarBrightness:
-        lightIcons ? Brightness.dark : Brightness.light,
+    statusBarBrightness: lightIcons ? Brightness.dark : Brightness.light,
     systemNavigationBarColor: Colors.transparent,
     systemNavigationBarDividerColor: Colors.transparent,
     systemNavigationBarIconBrightness:
         lightIcons ? Brightness.light : Brightness.dark,
     systemNavigationBarContrastEnforced: false,
   );
+}
+
+/// One surface behind the system status bar and the app's top controls.
+class GStatusBarBackdrop extends StatelessWidget {
+  const GStatusBarBackdrop({
+    super.key,
+    required this.background,
+    required this.height,
+    this.artwork = 0,
+    this.blur = true,
+    this.fade = 0,
+  });
+
+  final Color background;
+  final double height;
+
+  /// How much of the view below the backdrop should show through.
+  final double artwork;
+  final double fade;
+  final bool blur;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: SizedBox(
+        height: height + fade,
+        child: GSystemBarGlass(
+          background: background,
+          artwork: artwork,
+          blur: blur,
+          fadeStart: fade > 0 ? height / (height + fade) : .76,
+          edgeAlpha: fade > 0 ? 0 : .16,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+}
+
+/// Frosts the page behind the controls and continues into the system inset.
+class GSystemBarGlass extends StatelessWidget {
+  const GSystemBarGlass({
+    super.key,
+    required this.background,
+    required this.child,
+    this.bottom = false,
+    this.artwork = 1,
+    this.blur = true,
+    this.fadeStart = .72,
+    this.edgeAlpha = .16,
+  });
+
+  final Color background;
+  final Widget child;
+  final bool bottom;
+  final double artwork;
+  final bool blur;
+  final double fadeStart;
+  final double edgeAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    final dark =
+        ThemeData.estimateBrightnessForColor(background) == Brightness.dark;
+    final tint = 1 - (dark ? .43 : .41) * (highContrast ? 0 : artwork);
+    final paint = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
+          end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
+          stops: [0, fadeStart, 1],
+          colors: [
+            background.withValues(alpha: tint),
+            background.withValues(alpha: tint),
+            background.withValues(alpha: highContrast ? 1 : edgeAlpha),
+          ],
+        ),
+      ),
+      child: child,
+    );
+    return GStatusBarRegion(
+      background: background,
+      child: blur && !highContrast && artwork > 0
+          ? ClipRect(
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: paint,
+              ),
+            )
+          : paint,
+    );
+  }
 }
 
 /// 让子树的系统栏图标颜色跟随底色。

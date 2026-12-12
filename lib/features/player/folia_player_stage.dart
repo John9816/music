@@ -20,12 +20,15 @@ class FoliaPlayerStage extends StatefulWidget {
       required this.skin,
       required this.lrc,
       required this.visible,
-      required this.onLyrics});
+      required this.onLyrics,
+      this.topInset = 0,
+      this.bottomInset = 0});
   final Song song;
   final PlayerSkin skin;
   final String lrc;
   final bool visible;
   final VoidCallback onLyrics;
+  final double topInset, bottomInset;
   @override
   State<FoliaPlayerStage> createState() => _FoliaPlayerStageState();
 }
@@ -56,7 +59,11 @@ class _FoliaPlayerStageState extends State<FoliaPlayerStage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _frames = _spectrum.frames.listen((values) => _bands = values);
-    if (_supported) _createWebView();
+    if (_supported) {
+      _createWebView();
+    } else {
+      _failed = true;
+    }
   }
 
   void _createWebView() {
@@ -162,7 +169,9 @@ class _FoliaPlayerStageState extends State<FoliaPlayerStage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.song.id != widget.song.id ||
         oldWidget.song.source != widget.song.source ||
-        oldWidget.lrc != widget.lrc) {
+        oldWidget.lrc != widget.lrc ||
+        oldWidget.topInset != widget.topInset ||
+        oldWidget.bottomInset != widget.bottomInset) {
       _contentDirty = true;
     }
     _sync();
@@ -237,6 +246,7 @@ class _FoliaPlayerStageState extends State<FoliaPlayerStage>
             'durationMs': player.duration?.inMilliseconds ?? 0,
             'fontScale': _fontSize / 30,
             'fontWeight': _fontWeight,
+            'insets': {'top': widget.topInset, 'bottom': widget.bottomInset},
             'lines':
                 foliaTimeline(widget.lrc, player.duration ?? Duration.zero),
           };
@@ -302,39 +312,49 @@ class _FoliaPlayerStageState extends State<FoliaPlayerStage>
             child: ColoredBox(
                 color: _failed ? const Color(0xff14141c) : Colors.transparent,
                 child: Center(
-                  child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(28),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        if (_web != null && !_failed) ...[
-                          const SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2)),
-                          const SizedBox(height: 20),
-                        ],
-                        StreamBuilder<Duration>(
-                            stream: _player?.positionStream,
-                            initialData: _player?.position,
-                            builder: (context, snapshot) {
-                              final position = snapshot.data ?? Duration.zero;
-                              final current = parseLrc(widget.lrc)
-                                  .where((l) => l.time <= position)
-                                  .lastOrNull;
-                              return Text(current?.text ?? widget.song.name,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                      fontSize: _fontSize.toDouble(),
-                                      color: Colors.white,
-                                      height: 1.4));
-                            }),
-                        if (_failed) ...[
-                          const SizedBox(height: 16),
-                          const Text('当前设备暂时无法显示此皮肤',
-                              style: TextStyle(color: Colors.white60)),
-                          TextButton(
-                              onPressed: _retry, child: const Text('重新加载')),
-                        ],
-                      ])),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                        top: widget.topInset, bottom: widget.bottomInset),
+                    child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 28, vertical: 12),
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          if (_web != null && !_failed) ...[
+                            const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2)),
+                            const SizedBox(height: 20),
+                          ],
+                          StreamBuilder<Duration>(
+                              stream: _player?.positionStream,
+                              initialData: _player?.position,
+                              builder: (context, snapshot) {
+                                final position = snapshot.data ?? Duration.zero;
+                                final current = parseLrc(widget.lrc)
+                                    .where((l) => l.time <= position)
+                                    .lastOrNull;
+                                return Text(current?.text ?? widget.song.name,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: _fontSize.toDouble(),
+                                        fontWeight: FontWeight.values[
+                                            ((_fontWeight ~/ 100) - 1)
+                                                .clamp(0, 8)],
+                                        color: Colors.white,
+                                        height: 1.4));
+                              }),
+                          if (_failed) ...[
+                            const SizedBox(height: 16),
+                            const Text('当前设备暂时无法显示此皮肤',
+                                style: TextStyle(color: Colors.white60)),
+                            TextButton(
+                                onPressed: _retry, child: const Text('重新加载')),
+                          ],
+                        ])),
+                  ),
                 ))),
     ]);
   }

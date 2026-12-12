@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../api/api_client.dart';
 import '../api/music_api.dart';
+import '../config/audio_quality_policy.dart';
 import '../models/song.dart';
 import '../models/playback_info.dart';
 import '../network/image_request_policy.dart';
@@ -194,10 +195,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   // --- 断网恢复：网络中断时记录进度并等待恢复，联网后自动续播 ---
   /// 正在等待网络恢复（供 UI 显示"等待联网后自动继续"）。
   bool _awaitingNetwork = false;
+
   /// 断网瞬间的播放进度，联网后从该位置续播。
   Duration? _networkResumePosition;
+
   /// 一次性续播位置：由网络恢复流程设置，下一次 playAt 消费后清空。
   Duration? _pendingResumePosition;
+
   /// 网络等待的订阅，手动切歌/暂停/dispose 时取消，避免串台。
   StreamSubscription<bool>? _networkSub;
 
@@ -572,41 +576,35 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         downloaded = await _localAudioFor(song);
       }
       if (seq != _playSeq) return; // 已被更新的操作取代
-      late AudioIdentity identity;
-      late Uri audioUri;
-      File? cacheFile;
-      if (localUri != null) {
-        identity = const AudioIdentity(source: 'local');
-        audioUri = localUri;
-        _effectiveQuality = 'local';
-      } else if (downloaded != null) {
-        identity = downloaded.identity;
-        audioUri = downloaded.file.uri;
-        _effectiveQuality = downloaded.quality;
-      } else {
-        // 命中预取：切歌时直接使用上一首播放期间已解析好的地址，零网络等待。
-        // 地址带时效签名，超过 TTL 视为失效并退回正常解析。
-        final key = _songKey(song);
-        final prefetched = _prefetched.remove(key);
-        final bool prefetchedFresh = prefetched != null &&
-            DateTime.now().difference(prefetched.resolvedAt) < _prefetchTtl;
-        final ResolvedPlaybackInfo resolved = prefetchedFresh
-            ? prefetched.resolved
-            : await _resolveAudioUrl(song);
-        if (seq != _playSeq) return;
-        identity = resolved.info.audioIdentity;
-        audioUri = Uri.parse(resolved.url);
-        _effectiveQuality = resolved.quality;
-        if (_settings.automaticAudioCache &&
+      final artworkUrl = normalizeRemoteImageUrl(song.album.picUrl);
+      _updateArtworkColor(seq, artworkUrl);
+      final fromNetwork = localUri == null && downloaded == null;
+      final prefetched =
+          fromNetwork ? _prefetched.remove(_songKey(song)) : null;
+      final fresh = prefetched != null &&
+          DateTime.now().difference(prefetched.resolvedAt) < _prefetchTtl;
+      var resolved = fromNetwork
+          ? (fresh ? prefetched.resolved : await _resolveAudioUrl(song))
+          : null;
+      if (seq != _playSeq) return;
+
+      Future<AudioIdentity> load({required bool useCache}) async {
+        final remote = resolved;
+        var identity = remote?.info.audioIdentity ??
+            downloaded?.identity ??
+            const AudioIdentity(source: 'local');
+        final audioUri = remote == null
+            ? localUri ?? downloaded!.file.uri
+            : Uri.parse(remote.url);
+        File? cacheFile;
+        if (remote != null &&
+            useCache &&
+            _settings.automaticAudioCache &&
             CacheService.supportsAutomaticAudioCache(identity.source)) {
-          final file = await _cacheService.audioFileFor(
-            song,
-            resolved.quality,
-            identity: identity,
-          );
+          final file = await _cacheService.audioFileFor(song, remote.quality,
+              identity: identity);
           if (await file.exists() && await file.length() > 0) {
-            // The cached bytes determine their lyric identity, even if a new
-            // play response now resolves to another recording.
+            // Cached bytes may have a different recording identity.
             identity = await _cacheService.audioIdentityFor(file) ??
                 AudioIdentity(source: identity.source);
             cacheFile = file;
@@ -615,57 +613,93 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
               await _cacheService.saveAudioIdentity(file, identity);
               cacheFile = file;
             } catch (_) {
-              // Streaming can proceed when persistence is unavailable.
+              // Playback can proceed without caching.
             }
           }
+        }
+        if (seq != _playSeq) return identity;
+        final artworkHeaders = imageRequestHeaders(artworkUrl);
+        final durationMs =
+            identity.durationMs > 0 ? identity.durationMs : song.durationMs;
+        final mediaItem = MediaItem(
+          id: song.id,
+          title: song.name,
+          artist: song.artistNames,
+          album: song.album.name,
+          artUri: artworkUrl == null ? null : Uri.tryParse(artworkUrl),
+          artHeaders: artworkHeaders.isEmpty ? null : artworkHeaders,
+          duration: durationMs > 0 ? Duration(milliseconds: durationMs) : null,
+        );
+        final headers = audioHeadersFor(identity.source);
+        final source = cacheFile != null
+            // ignore: experimental_member_use
+            ? LockCachingAudioSource(audioUri,
+                cacheFile: cacheFile, headers: headers, tag: mediaItem)
+            : AudioSource.uri(audioUri,
+                headers: audioUri.scheme == 'http' || audioUri.scheme == 'https'
+                    ? headers
+                    : null,
+                tag: mediaItem);
+        await _player.setAudioSource(source).timeout(Duration(
+            seconds: identity.source == 'qishui' && audioUri.scheme != 'file'
+                ? 90
+                : 20));
+        return identity;
+      }
+
+      AudioIdentity? identity;
+      try {
+        identity = await load(useCache: true);
+      } on PlayerException catch (initialError) {
+        if (seq != _playSeq) return;
+        if (!fromNetwork) rethrow;
+        // Resolve a fresh ticket after rejecting prefetched audio. For other
+        // failed remote loads, try standard quality and bypass automatic cache.
+        final previousQuality = resolved!.quality;
+        var loadError = initialError;
+        if (fresh ||
+            previousQuality != 'standard' ||
+            _settings.automaticAudioCache) {
+          final recovery = await _resolvePreferredAudio(
+              song, fresh ? previousQuality : 'standard');
+          if (seq != _playSeq) return;
+          if (recovery != null) {
+            resolved = recovery;
+            try {
+              identity = await load(useCache: false);
+            } on PlayerException catch (error) {
+              loadError = error;
+            }
+          }
+        }
+        if (seq != _playSeq) return;
+        if (identity == null) {
+          final upstreamSource = resolved.info.audioIdentity.source;
+          final sourceError =
+              loadError.message?.trim().toLowerCase() == 'source error';
+          if (!_canUseSourceFallback ||
+              !sourceError ||
+              upstreamSource != song.source.toLowerCase()) {
+            throw loadError;
+          }
+          var searchExpired = false;
+          final alternative = await _tryFallbackSource(
+            song,
+            minimumMatch: .9,
+            stillCurrent: () => seq == _playSeq && !searchExpired,
+          ).timeout(const Duration(seconds: 8), onTimeout: () {
+            searchExpired = true;
+            return null;
+          });
+          if (seq != _playSeq) return;
+          if (alternative == null) throw loadError;
+          resolved = alternative;
+          identity = await load(useCache: false);
         }
       }
       if (seq != _playSeq) return;
       _audioIdentity = identity;
-      final artworkUrl = normalizeRemoteImageUrl(song.album.picUrl);
-      // 封面预热 + 主色提取（对标 TuneFreeNext 的封面预取 + palette 过渡）。
-      // 二者都在后台进行，绝不阻塞播放；用 seq 保护避免旧歌结果覆盖新歌。
-      _updateArtworkColor(seq, artworkUrl);
-      final artworkHeaders = imageRequestHeaders(artworkUrl);
-      final metadataDurationMs =
-          identity.durationMs > 0 ? identity.durationMs : song.durationMs;
-      final mediaItem = MediaItem(
-        id: song.id,
-        title: song.name,
-        artist: song.artistNames,
-        album: song.album.name,
-        artUri: artworkUrl == null ? null : Uri.tryParse(artworkUrl),
-        artHeaders: artworkHeaders.isEmpty ? null : artworkHeaders,
-        duration: metadataDurationMs > 0
-            ? Duration(milliseconds: metadataDurationMs)
-            : null,
-      );
-      final AudioSource source;
-      final audioHeaders = audioHeadersFor(identity.source);
-      if (cacheFile != null) {
-        // just_audio's supported progressive audio cache API.
-        // ignore: experimental_member_use
-        source = LockCachingAudioSource(
-          audioUri,
-          cacheFile: cacheFile,
-          headers: audioHeaders,
-          tag: mediaItem,
-        );
-      } else {
-        source = AudioSource.uri(
-          audioUri,
-          headers: audioUri.scheme == 'http' || audioUri.scheme == 'https'
-              ? audioHeaders
-              : null,
-          tag: mediaItem,
-        );
-      }
-      // 带 MediaItem 标签：系统通知栏/锁屏显示歌名、歌手、封面。
-      await _player.setAudioSource(source).timeout(Duration(
-          seconds: identity.source == 'qishui' && audioUri.scheme != 'file'
-              ? 90
-              : 20));
-      if (seq != _playSeq) return;
+      _effectiveQuality = resolved?.quality ?? downloaded?.quality ?? 'local';
       _positionSourceReady = true;
       unawaited(equalizer.initialize());
       while (seq == _playSeq && _deferredSeek != null) {
@@ -807,58 +841,100 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     bool prefetch = false,
     bool allowFallback = true,
   }) async {
-    Object? lastError;
+    ApiException? lastError;
     final requestedQuality = _settings.qualityForSource(song.source);
     try {
-      final resolved = await resolvePlaybackInfo(
-        source: song.source,
-        requestedQuality: requestedQuality,
-        loadInfo: (quality) => _api
-            .getPlaybackInfo(
-              song.id,
-              source: song.source,
-              quality: quality,
-              prefetch: prefetch,
-            )
-            .timeout(const Duration(seconds: 12)),
-      );
+      final resolved = await _resolvePreferredAudio(song, requestedQuality,
+          prefetch: prefetch);
       if (resolved != null) return resolved;
     } on ApiException catch (error) {
-      if (error.unauthorized || error.statusCode == 403) rethrow;
+      if (_isPlaybackAccessError(error)) rethrow;
       lastError = error;
-    } catch (error) {
-      lastError = error;
+    } catch (_) {
+      // Try the existing source recovery policy for other resolver failures.
     }
 
     // 自动换源（对标 TuneFreeNext 的 AutomaticSourceFallbackResolver）：
     // 普通“拿不到地址”失败时，跨备用音源搜索同一首歌，按歌名+歌手+时长打分
     // 选最佳候选重解析。会员/登录错误在上方已 rethrow，不会走到这里。
     // 预热预取不触发换源，避免后台放大请求。
-    if (allowFallback &&
-        !prefetch &&
-        _enableSourceFallback &&
-        _settings.autoSourceFallback) {
+    if (allowFallback && !prefetch && _canUseSourceFallback) {
       final fallback = await _tryFallbackSource(song);
       if (fallback != null) return fallback;
     }
 
-    if (lastError is ApiException) throw lastError;
+    if (lastError != null) throw lastError;
     if (song.source.trim().toLowerCase() == 'qq') {
       throw Exception('当前 QQ 音乐播放地址不可用，请稍后重试');
     }
     throw Exception('未获取到播放地址，请切换音乐源后重试');
   }
 
+  bool _isPlaybackAccessError(ApiException error) =>
+      error.unauthorized ||
+      error.statusCode == 401 ||
+      error.statusCode == 403 ||
+      _looksLikeMembership(error.message);
+
+  Future<ResolvedPlaybackInfo?> _resolvePreferredAudio(
+    Song song,
+    String requestedQuality, {
+    bool prefetch = false,
+  }) async {
+    final requested = normalizeQualityForSource(song.source, requestedQuality);
+    final qualities = [
+      requested,
+      if (!prefetch && requested != 'standard') 'standard'
+    ];
+    ApiException? unavailable;
+    for (final quality in qualities) {
+      try {
+        final info = await _api
+            .getPlaybackInfo(song.id,
+                source: song.source, quality: quality, prefetch: prefetch)
+            .timeout(const Duration(seconds: 12));
+        final uri = Uri.tryParse(info.playUrl ?? '');
+        if (uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty) {
+          return ResolvedPlaybackInfo(info: info, quality: quality);
+        }
+      } on ApiException catch (error) {
+        if (_isPlaybackAccessError(error) ||
+            (error.statusCode != 404 && error.statusCode != 422)) {
+          rethrow;
+        }
+        unavailable = error;
+      }
+    }
+    if (unavailable != null) throw unavailable;
+    return null;
+  }
+
   /// 跨备用音源打分匹配同一首歌，返回最佳候选的可播放信息。
   /// 顺序遍历备用源，每个源搜索一次并取打分最高的候选；全失败返回 null。
-  static const List<String> _fallbackSources = ['netease', 'qq', 'kuwo', 'qishui'];
-  static const SourceFallbackResolver _sourceResolver = SourceFallbackResolver();
+  static const List<String> _fallbackSources = [
+    'netease',
+    'qq',
+    'kuwo',
+    'qishui'
+  ];
+  static const SourceFallbackResolver _sourceResolver =
+      SourceFallbackResolver();
 
-  Future<ResolvedPlaybackInfo?> _tryFallbackSource(Song song) async {
+  bool get _canUseSourceFallback =>
+      _enableSourceFallback && _settings.autoSourceFallback;
+
+  Future<ResolvedPlaybackInfo?> _tryFallbackSource(
+    Song song, {
+    double minimumMatch = SourceFallbackResolver.acceptThreshold,
+    bool Function()? stillCurrent,
+  }) async {
     final originalSource = song.source.trim().toLowerCase();
     final leadArtist = song.artists.isEmpty ? '' : song.artists.first.name;
     final keyword = leadArtist.isEmpty ? song.name : '${song.name} $leadArtist';
     for (final source in _fallbackSources) {
+      if (stillCurrent?.call() == false) return null;
       if (source == originalSource) continue;
       List<Song> candidates;
       try {
@@ -868,8 +944,12 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       } catch (_) {
         continue;
       }
+      if (stillCurrent?.call() == false) return null;
       final best = _sourceResolver.bestCandidateOrNull(song, candidates);
-      if (best == null) continue;
+      if (best == null ||
+          _sourceResolver.matchScore(song, best) < minimumMatch) {
+        continue;
+      }
       try {
         // allowFallback:false 防止候选再次失败时递归换源。
         return await _resolveAudioUrl(best, allowFallback: false);
@@ -965,7 +1045,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     final apiError = error is ApiException ? error : null;
     final rawMessage = apiError?.message ?? error.toString();
     final message = rawMessage.replaceFirst(RegExp(r'^Exception: '), '');
-    if (apiError?.unauthorized == true) {
+    if (apiError?.unauthorized == true || apiError?.statusCode == 401) {
       _errorKind = PlaybackErrorKind.loginRequired;
       _error = '登录已失效，请重新登录';
     } else if (apiError?.statusCode == 403 || _looksLikeMembership(message)) {
@@ -1095,8 +1175,22 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> togglePlay() async {
-    if (_current == null || _loading) return;
-    if (_error != null ||
+    if (_current == null) return;
+    if (_loading) {
+      ++_playSeq;
+      _positionSourceReady = false;
+      _loading = false;
+      _resetSeekSession();
+      _clearResolvedAudio();
+      notifyListeners();
+      // just_audio interrupts a pending native load when stopped. Sequence
+      // checks also discard a remote lookup that finishes after cancellation.
+      await _player.stop();
+      return;
+    }
+    if (_awaitingNetwork ||
+        _error != null ||
+        !_positionSourceReady ||
         _player.processingState == ProcessingState.completed ||
         _player.processingState == ProcessingState.idle ||
         _sleepCompletedPlaySeq == _playSeq) {
@@ -1173,10 +1267,8 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> next({bool smooth = false}) async {
     // AutoMix 平滑切歌：仅在自然播放结束时由调用方传 smooth=true。
     // 手动点“下一首”不引入淡出延迟，保持即时响应。
-    final doSmooth = smooth &&
-        _enableAutoMix &&
-        _settings.autoMix &&
-        _queue.length > 1;
+    final doSmooth =
+        smooth && _enableAutoMix && _settings.autoMix && _queue.length > 1;
     if (!doSmooth) {
       await _nextCore();
       return;
@@ -1198,7 +1290,8 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   /// 把播放器音量在 [duration] 内平滑过渡到 [target]。
   /// 使用 just_audio 的 setVolume（底层 ExoPlayer/AVPlayer 支持运行时调音量），
   /// fadeSeq 变化（新一轮切歌/用户干预）时立即中止旧的渐变。
-  Future<void> _autoMixFadeTo(double target, Duration duration, int fadeSeq) async {
+  Future<void> _autoMixFadeTo(
+      double target, Duration duration, int fadeSeq) async {
     final from = _player.volume;
     const steps = 4;
     for (var i = 1; i <= steps; i++) {

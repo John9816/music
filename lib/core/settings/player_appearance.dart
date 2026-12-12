@@ -1,13 +1,13 @@
 enum PlayerSkin {
-  classic('经典', '流体背景与大封面'),
-  poster('大字海报', '让此刻的歌词成为画面主角'),
-  mist('雾笺', '柔雾与手写般的歌词'),
-  light('绘光', '在流动的光束中听见文字'),
-  fireworks('花火', '随音乐升起的光点与文字'),
+  classic('经典', '大封面与柔和的专辑色背景'),
+  poster('大字海报', '放大当前歌词，留下鲜明的笔触'),
+  mist('雾笺', '柔雾中浮现的手写歌词'),
+  light('绘光', '让歌词沿着光束缓缓流动'),
+  fireworks('花火', '彩色文字与光点交织'),
   // TuneFreeNext 4.3.7 同款皮肤（内置渲染资源，逐字对齐其协议）。
-  lumiere('流光', '流光溢彩的逐字歌词 · 原版引擎'),
-  hanabi('花火·原版', '绽放的光点歌词 · 原版引擎'),
-  nebbia('氤氲', '雨雾手写歌词 · 原版引擎');
+  lumiere('流光', '铺满屏幕的光束与逐字歌词'),
+  hanabi('花火剧场', '彩色拼贴与跃动的逐字歌词'),
+  nebbia('氤氲', '雨雾玻璃上的手写歌词');
 
   const PlayerSkin(this.label, this.description);
   final String label, description;

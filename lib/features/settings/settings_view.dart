@@ -12,6 +12,7 @@ import '../../core/services/origin_island.dart';
 import '../../core/services/sleep_timer.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/music_page_background.dart';
 import 'about_view.dart';
 import 'qishui_account_view.dart';
 import 'desktop_settings_view.dart';
@@ -39,7 +40,8 @@ class SettingsView extends StatelessWidget {
         title: '设置',
         onBack: () => Navigator.of(context).maybePop(),
       ),
-      body: ListView(
+      body: MusicPageBackground(
+          child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 40),
         children: [
           const SettingsSection('通用'),
@@ -128,12 +130,20 @@ class SettingsView extends StatelessWidget {
                 toggleValue: settings.animatedArtwork),
             SettingsRow(
                 icon: Icons.water_drop_outlined,
-                title: '液态玻璃导航',
+                title: '浮动栏玻璃效果',
                 trailing: SettingsSwitch(
                     value: settings.liquidNavigation,
                     onChanged: settings.setLiquidNavigation),
                 onToggle: settings.setLiquidNavigation,
                 toggleValue: settings.liquidNavigation),
+            SettingsRow(
+                icon: Icons.motion_photos_off_outlined,
+                title: '减少动态效果',
+                trailing: SettingsSwitch(
+                    value: settings.reduceMotion,
+                    onChanged: settings.setReduceMotion),
+                onToggle: settings.setReduceMotion,
+                toggleValue: settings.reduceMotion),
           ]),
           const SettingsSection('播放与体验'),
           SettingsGroup(
@@ -274,7 +284,7 @@ class SettingsView extends StatelessWidget {
             ],
           ),
         ],
-      ),
+      )),
     );
   }
 

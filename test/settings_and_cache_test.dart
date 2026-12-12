@@ -96,11 +96,12 @@ void main() {
     expect(restored.qualityForSource('netease'), 'hires');
   });
 
-  test('all seven accent colors build in light and dark', () {
-    expect(AppAccent.all, hasLength(7));
+  test('all accent colors build in light and dark', () {
+    expect(AppAccent.all, hasLength(8));
     expect(
       AppAccent.all.map((accent) => accent.name),
       orderedEquals(const [
+        '唱片蓝',
         '律动红',
         '落日橙',
         '森林绿',
@@ -115,7 +116,8 @@ void main() {
       final light = AppTheme.forAccent(accent.id, dark: false);
       final dark = AppTheme.forAccent(accent.id, dark: true);
       expect(light.scheme.primary, accent.color);
-      expect(dark.scheme.primary, accent.color);
+      expect(dark.scheme.primary,
+          accent.id == 'inkBlue' ? const Color(0xFF9DBBE0) : accent.color);
       expect(light.data.scaffoldBackgroundColor,
           light.scheme.surfaceContainerLowest);
       expect(dark.data.scaffoldBackgroundColor,

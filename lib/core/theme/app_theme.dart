@@ -66,15 +66,17 @@ class AppTheme {
   /// 仅替换强调色，避免切换主题色时意外强制进入深色模式。
   static AppTheme forAccent(String accentId, {required bool dark}) {
     final accent = AppAccent.byId(accentId);
+    final accentColor =
+        dark && accent.id == 'inkBlue' ? const Color(0xFF9DBBE0) : accent.color;
     final base = dark ? _darkScheme : _lightScheme;
     final surfaces = _neutralSurfaces(dark: dark);
     final primaryContainer = Color.alphaBlend(
-      accent.color.withValues(alpha: dark ? 0.24 : 0.16),
+      accentColor.withValues(alpha: dark ? 0.24 : 0.10),
       surfaces.container,
     );
     final scheme = base.copyWith(
-      primary: accent.color,
-      onPrimary: _contrastingText(accent.color),
+      primary: accentColor,
+      onPrimary: _contrastingText(accentColor),
       primaryContainer: primaryContainer,
       onPrimaryContainer: _contrastingText(primaryContainer),
       inversePrimary: accent.color,
@@ -111,21 +113,21 @@ class AppTheme {
   }) _neutralSurfaces({required bool dark}) {
     if (dark) {
       return const (
-        lowest: Color(0xFF101113),
-        surface: Color(0xFF181A1E),
-        low: Color(0xFF181A1E),
-        container: Color(0xFF1B1D21),
-        high: Color(0xFF2C2C2E),
-        highest: Color(0xFF3A3A3C),
+        lowest: Color(0xFF101317),
+        surface: Color(0xFF171B20),
+        low: Color(0xFF171B20),
+        container: Color(0xFF1C2026),
+        high: Color(0xFF292E35),
+        highest: Color(0xFF363C45),
       );
     }
     return const (
-      lowest: Color(0xFFF7F8FA),
+      lowest: Color(0xFFF6F7F9),
       surface: Colors.white,
-      low: Color(0xFFF2F3F5),
+      low: Color(0xFFF0F2F5),
       container: Colors.white,
-      high: Color(0xFFEFF1F4),
-      highest: Color(0xFFE4E7EB),
+      high: Color(0xFFEAEDF1),
+      highest: Color(0xFFDEE3E9),
     );
   }
 
@@ -399,14 +401,14 @@ class AppTheme {
         modalBackgroundColor: scheme.surfaceContainer,
         surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: scheme.surfaceContainer,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(28),
           side: BorderSide(color: hairline),
         ),
         titleTextStyle: TextStyle(
@@ -514,6 +516,7 @@ class AppAccent {
   final Color color;
 
   static const all = <AppAccent>[
+    AppAccent('inkBlue', '唱片蓝', Color(0xFF315985)),
     AppAccent('rhythmRed', '律动红', Color(0xFFFF375F)),
     AppAccent('sunsetOrange', '落日橙', Color(0xFFFF9F0A)),
     AppAccent('forestGreen', '森林绿', Color(0xFF30D158)),
@@ -524,7 +527,7 @@ class AppAccent {
   ];
 
   static AppAccent byId(String id) =>
-      all.firstWhere((accent) => accent.id == id, orElse: () => all[2]);
+      all.firstWhere((accent) => accent.id == id, orElse: () => all[0]);
 }
 
 /// 毛玻璃/细线令牌（通过 ThemeExtension 全局取用）

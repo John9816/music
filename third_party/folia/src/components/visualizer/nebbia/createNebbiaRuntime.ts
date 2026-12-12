@@ -1,3 +1,4 @@
+import { lyricViewport, type LyricInsets } from '../lyricViewport';
 import type { LyricRenderScale, Theme } from '../../../types';
 import { resolveLyricPixelRatio } from '../../../utils/lyricRenderQuality';
 import { loadLucideIcons, resolveLucideIconNames } from '../../../services/lucideIconResolver';
@@ -44,6 +45,12 @@ const LAYOUT_KEYS: (keyof NebbiaTuning)[] = ['appear', 'fade', 'layouts', 'credi
 const sameValue = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? a.join() === b.join() : a === b);
 
 export class NebbiaRuntime {
+    private lyricInsets: LyricInsets = { top: 0, bottom: 0 };
+    setLyricInsets(top: number, bottom: number) {
+        if (top === this.lyricInsets.top && bottom === this.lyricInsets.bottom) return;
+        this.lyricInsets = { top, bottom };
+        this.rebuild();
+    }
     private readonly canvas = document.createElement('canvas');
     private readonly gl: NebbiaGl;
     private readonly mask = new NebbiaMask();
@@ -271,7 +278,12 @@ export class NebbiaRuntime {
         void loadLucideIcons([...doodles, ...collectEmojiIcons(lines)]).catch(() => undefined).then(() => {
             if (token !== this.buildToken || this.dead || !this.W) return;
             const source = this.showText ? appendNebbiaCredits(buildNebbiaLines(lines, seed, this.tuning.doodle, doodles), this.tuning.credits ? title : null, artist) : [];
-            this.laid = buildNebbiaScene(source, this.glyphs, this.tuning, { W: this.W, H: this.H, fontScale: this.fontScale }, seed);
+            const viewport = lyricViewport(this.H, this.lyricInsets);
+            this.laid = buildNebbiaScene(source, this.glyphs, this.tuning, { W: this.W * .88, H: viewport.height, fontScale: this.fontScale }, seed);
+            for (const line of this.laid) for (const ch of line.chars) {
+                ch.x += this.W * .06;
+                ch.y += viewport.top;
+            }
             this.hits = new NebbiaHits(hashVisualizerSeed(String(seed)));
             this.words = source.map(l => l.words);
             this.rebuildHits();

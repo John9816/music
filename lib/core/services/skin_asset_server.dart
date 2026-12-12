@@ -68,8 +68,9 @@ class SkinAssetServer {
       final relative = key.substring('$_assetRoot/'.length);
       final file = File('${root.path}/$relative');
       await file.create(recursive: true);
-      await file.writeAsBytes(await rootBundle.load(key).then((b) => b.buffer
-          .asUint8List(b.offsetInBytes, b.lengthInBytes)));
+      await file.writeAsBytes(await rootBundle
+          .load(key)
+          .then((b) => b.buffer.asUint8List(b.offsetInBytes, b.lengthInBytes)));
     }
     return root.path;
   }
@@ -78,9 +79,12 @@ class SkinAssetServer {
     try {
       final requested = Uri.decodeComponent(request.uri.path);
       // 归一化路径，杜绝 `..` 穿越到临时目录之外。
-      final segments = requested.split('/')..removeWhere((s) => s.isEmpty || s == '.' || s == '..');
+      final segments = requested.split('/')
+        ..removeWhere((s) => s.isEmpty || s == '.' || s == '..');
       final safePath = segments.join('/');
-      final file = File('$_root/$safePath');
+      var file = File('$_root/$safePath');
+      final compressedJson = safePath.endsWith('.json') && !file.existsSync();
+      if (compressedJson) file = File('$_root/$safePath.gz');
       if (safePath.isEmpty || !file.existsSync()) {
         request.response
           ..statusCode = HttpStatus.notFound
@@ -88,7 +92,8 @@ class SkinAssetServer {
           ..close();
         return;
       }
-      final bytes = file.readAsBytesSync();
+      final raw = file.readAsBytesSync();
+      final bytes = compressedJson ? gzip.decode(raw) : raw;
       final parts = _mimeFor(safePath).split('/');
       final mime = ContentType(parts[0], parts[1],
           charset: _isText(safePath) ? 'utf-8' : null);
@@ -114,7 +119,9 @@ class SkinAssetServer {
 
   String _mimeFor(String path) {
     if (path.endsWith('.html')) return 'text/html';
-    if (path.endsWith('.js') || path.endsWith('.mjs')) return 'application/javascript';
+    if (path.endsWith('.js') || path.endsWith('.mjs')) {
+      return 'application/javascript';
+    }
     if (path.endsWith('.json')) return 'application/json';
     if (path.endsWith('.gz')) return 'application/gzip';
     if (path.endsWith('.css')) return 'text/css';

@@ -1,10 +1,12 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:duck_music/core/auth/auth_controller.dart';
 import 'package:duck_music/core/models/song.dart';
 import 'package:duck_music/core/player/player_controller.dart';
 import 'package:duck_music/core/player/car_media_library.dart';
 import 'package:duck_music/core/services/song_download_service.dart';
 import 'package:duck_music/features/car/car_home_view.dart';
-import 'package:duck_music/widgets/floating_dock_surface.dart';
 import 'package:duck_music/core/services/desktop_integration_service.dart';
 import 'package:duck_music/core/services/sleep_timer.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
@@ -14,10 +16,11 @@ import 'package:duck_music/features/home/home_shell.dart';
 import 'package:duck_music/features/playlists/playlists_view.dart';
 import 'package:duck_music/features/search/search_view.dart';
 import 'package:duck_music/features/library/library_view.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 import 'package:duck_music/features/profile/user_library_view.dart';
 import 'package:duck_music/features/profile/profile_view.dart';
+import 'package:duck_music/widgets/glass.dart' show GProgressBar;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -25,6 +28,164 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(const {}));
+
+  testWidgets('Android search is reachable from the dock and keeps its page',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
+    final search = find.descendant(of: nav, matching: find.text('搜索'));
+    expect(search, findsOneWidget);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    final state = tester.state(find.byType(SearchView));
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(SearchView)), same(state));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android tab transition keeps the status background covered',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    final before = await _topPixel(tester);
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(await _topPixel(tester), before);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('rapid Android tab changes paint only the selected destination',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final libraryState = tester.state(find.byType(LibraryView));
+    expect(find.byType(DiscoverView), findsNothing);
+    await tester.tap(_navigationItem(tester, '我的'));
+    await tester.pump();
+    expect(find.byType(LibraryView), findsNothing);
+    expect(tester.getTopLeft(find.byType(ProfileView)).dx, 0);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileView), findsOneWidget);
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(LibraryView)), same(libraryState));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Android primary pages appear in place without a second exposed page',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    await tester.tap(_navigationItem(tester, '我的'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getTopLeft(find.byType(ProfileView)).dx, 0);
+    expect(find.byType(LibraryView), findsNothing);
+    final pageFade = find.ancestor(
+      of: find.byType(ProfileView),
+      matching: find.byWidgetPredicate((widget) =>
+          widget is Opacity && widget.opacity > 0 && widget.opacity < 1),
+    );
+    expect(pageFade, findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(pageFade, findsNothing);
+  });
+
+  testWidgets('entering Android phone layout settles an in-flight tab switch',
+      (tester) async {
+    await _pumpShell(tester, const Size(1280, 844),
+        platform: TargetPlatform.android);
+    await tester.tap(_navigationItem(tester, '发现'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final destination = tester.state(find.byType(PlaylistsView));
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    expect(find.byType(DiscoverView), findsNothing);
+    expect(tester.getTopLeft(find.byType(PlaylistsView)).dx, 0);
+    expect(tester.state(find.byType(PlaylistsView)), same(destination));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'Android profile library gateway selects the retained library tab',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    final library = tester.state(find.byType(LibraryView));
+    await tester.tap(_navigationItem(tester, '我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开资料库'));
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(LibraryView)), same(library));
+    expect(find.byTooltip('返回'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android mini player scrubs without opening the paused player',
+      (tester) async {
+    await _pumpShell(tester, const Size(390, 844),
+        platform: TargetPlatform.android);
+    final player = tester
+        .element(find.byType(HomeShell))
+        .read<PlayerController>() as _CurrentSongPlayer;
+    final dock = find.byKey(const ValueKey('mobile-mini-player-surface'));
+    final progress =
+        find.descendant(of: dock, matching: find.byType(GProgressBar));
+    expect(find.text('0:00'), findsOneWidget);
+    expect(find.text('3:00'), findsOneWidget);
+    final track = tester.getRect(progress);
+    expect(track.height, greaterThanOrEqualTo(48));
+    final gesture =
+        await tester.startGesture(track.centerLeft + const Offset(12, 0));
+    await gesture.moveTo(track.center);
+    await tester.pump();
+    await gesture.moveTo(track.center + Offset(track.width / 4, 0));
+    await tester.pump();
+    expect(player.seekCount, 0);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(player.seekCount, 1);
+    expect(player.position.inSeconds, closeTo(135, 5));
+    expect(player.playing, isFalse);
+    expect(progress, findsOneWidget);
+
+    player.changeTrack();
+    await tester.pumpAndSettle();
+    expect(find.text('0:00'), findsOneWidget);
+    expect(find.text('--:--'), findsOneWidget);
+    await tester.tap(progress);
+    expect(player.seekCount, 1);
+  });
+
+  testWidgets('Android short landscape dock leaves room for music content',
+      (tester) async {
+    await _pumpShell(tester, const Size(780, 390),
+        platform: TargetPlatform.android);
+    final dock = find.byKey(const ValueKey('android-music-dock'));
+    final mini = find.byKey(const ValueKey('mobile-mini-player-surface'));
+    final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
+    expect(tester.getSize(dock).height, lessThanOrEqualTo(100));
+    expect(tester.getCenter(mini).dy, closeTo(tester.getCenter(nav).dy, 1));
+    expect(tester.getRect(mini).right, lessThan(tester.getRect(nav).left));
+    await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LibraryView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
       'car mode switches presentation without replacing player or shell',
@@ -49,7 +210,7 @@ void main() {
   });
 
   testWidgets(
-      'dock blur stays enabled despite legacy quality and selector moves',
+      'Android dock preserves navigation with reduced motion and legacy quality',
       (tester) async {
     await _pumpShell(tester, const Size(390, 844),
         platform: TargetPlatform.android);
@@ -58,29 +219,18 @@ void main() {
     await settings.setGlassQuality('smooth');
     await settings.setReduceMotion(true);
     await tester.pumpAndSettle();
-    final dock = find.byType(FloatingDockSurface).first;
-    final blur = tester.widget<BackdropFilter>(
-        find.descendant(of: dock, matching: find.byType(BackdropFilter)));
-    expect(blur.enabled, true);
-    expect(tester.getRect(find.byType(DiscoverView)).bottom, 844,
-        reason:
-            'The page paints behind the floating dock so its blur samples content.');
-    expect(
-        tester
-            .widget<liquid.GlassTabBar>(find.byType(liquid.GlassTabBar))
-            .selectedIndex,
-        0);
+    final dock = find.byKey(const ValueKey('android-music-dock'));
+    expect(dock, findsOneWidget);
+    final originalDock = tester.element(dock);
+    expect(tester.getRect(find.byType(DiscoverView)).bottom,
+        greaterThan(tester.getRect(dock).bottom));
     await tester.tap(_navigationItem(tester, '我的'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
     expect(find.byType(ProfileView), findsOneWidget);
-    expect(
-        tester
-            .widget<liquid.GlassTabBar>(find.byType(liquid.GlassTabBar))
-            .selectedIndex,
-        2);
+    expect(tester.element(dock), same(originalDock));
     expect(tester.takeException(), isNull);
   });
 
@@ -385,10 +535,29 @@ Future<void> _pumpShell(WidgetTester tester, Size size,
       theme: AppTheme.forAccent('forestGreen', dark: false)
           .data
           .copyWith(platform: platform),
-      home: const HomeShell(),
+      home: const RepaintBoundary(
+          key: ValueKey('shell-capture'), child: HomeShell()),
     ),
   ));
   await tester.pumpAndSettle();
+}
+
+Future<ui.Color> _topPixel(WidgetTester tester) async {
+  await tester.pump();
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(const ValueKey('shell-capture')));
+  return (await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 1);
+    final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+    final offset = (8 * image.width + 195) * 4;
+    final color = ui.Color.fromARGB(
+        bytes.getUint8(offset + 3),
+        bytes.getUint8(offset),
+        bytes.getUint8(offset + 1),
+        bytes.getUint8(offset + 2));
+    image.dispose();
+    return color;
+  }))!;
 }
 
 class _SignedInAuth extends AuthController {
@@ -409,18 +578,39 @@ class _CurrentSongPlayer extends PlayerController {
   int seekCount = 0;
   int nextCount = 0;
   Duration _position = Duration.zero;
+  Duration? _duration = const Duration(minutes: 3);
+  String _trackId = 'responsive-preview';
+  final _positions = StreamController<Duration>.broadcast();
+
+  @override
+  Stream<Duration> get positionStream => _positions.stream;
+
+  void changeTrack() {
+    _position = Duration.zero;
+    _duration = null;
+    _trackId = 'unknown-duration';
+    notifyListeners();
+    _positions.add(_position);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_positions.close());
+    super.dispose();
+  }
 
   @override
   Duration get position => _position;
 
   @override
-  Duration get duration => const Duration(minutes: 3);
+  Duration? get duration => _duration;
 
   @override
   Future<void> seek(Duration position) async {
     seekCount++;
     _position = position;
     notifyListeners();
+    _positions.add(_position);
   }
 
   @override
@@ -428,7 +618,7 @@ class _CurrentSongPlayer extends PlayerController {
 
   @override
   Song get current => Song(
-        id: 'responsive-preview',
+        id: _trackId,
         name: '继续聆听',
         source: 'netease',
         artists: const [Artist(id: 1, name: '柒伍壹壹')],

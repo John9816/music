@@ -21,6 +21,7 @@ import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/settings/lyric_appearance.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/home/home_shell.dart';
+import 'package:duck_music/features/library/library_view.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/player/player_view.dart';
 import 'package:duck_music/features/playlists/playlist_detail_view.dart';
@@ -105,9 +106,7 @@ void main() {
           dark: fixture.dark,
           child: QishuiAccountView(api: api));
       await _verifyAndCapture(tester, fixture.name);
-      expect(
-          find.text(
-              '使用抖音扫码绑定汽水账号。绑定后可使用个人音乐漫游；授权过期时可刷新或重新扫码。'),
+      expect(find.text('使用抖音扫码绑定汽水账号。绑定后可使用个人音乐漫游；授权过期时可刷新或重新扫码。'),
           findsOneWidget);
       expect(find.text(fixture.bound ? '重新扫码绑定' : '获取授权二维码'), findsOneWidget);
     });
@@ -137,11 +136,17 @@ void main() {
           platform:
               fixture.macOS ? TargetPlatform.macOS : TargetPlatform.android,
           child: const HomeShell());
-      await tester.tap(fixture.size.width > 1000
-          ? find.text('音乐爱好者').last
-          : find.text('我的').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('我的歌单').last);
+      if (fixture.macOS) {
+        await tester.tap(fixture.size.width > 1000
+            ? find.text('音乐爱好者').last
+            : find.text('我的').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('我的歌单').last);
+      } else {
+        await tester.tap(find.byTooltip('资料库'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('创建的歌单'));
+      }
       await tester.pumpAndSettle();
       expect(find.text('下班后的慢时光'), findsWidgets);
       if (fixture.size.width > 1000) {
@@ -193,12 +198,41 @@ void main() {
       await _verifyAndCapture(tester, 'song-menu-phone-$mode');
       await tester.tapAt(const Offset(2, 80));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('资料库').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(LibraryView), findsOneWidget);
+      await _verifyAndCapture(tester, 'library-phone-$mode');
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'profile-phone-$mode');
       await tester.tap(find.byTooltip('设置'));
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'settings-phone-$mode');
+    });
+  }
+
+  testWidgets('visual QA home and library with large text', (tester) async {
+    await _pump(tester,
+        size: const Size(320, 700), scale: 2, child: const HomeShell());
+    await _verifyAndCapture(tester, 'home-small-large-text');
+    await tester.tap(find.byTooltip('资料库'));
+    await tester.pumpAndSettle();
+    await _verifyAndCapture(tester, 'library-small-large-text');
+  });
+
+  for (final fixture in [
+    (name: 'small', size: const Size(320, 700)),
+    (name: 'landscape', size: const Size(780, 390)),
+  ]) {
+    testWidgets('visual QA redesigned Android ${fixture.name}', (tester) async {
+      await _pump(tester, size: fixture.size, child: const HomeShell());
+      await _verifyAndCapture(tester, 'home-${fixture.name}');
+      await tester.tap(find.byTooltip('资料库'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'library-${fixture.name}');
+      await tester.tap(find.byTooltip('我的'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'profile-${fixture.name}');
     });
   }
 
@@ -231,34 +265,67 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     await _verifyAndCapture(tester, 'search-landscape');
-    await tester.scrollUntilVisible(
-      find.text('留一点时间给自己'),
-      120,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const ValueKey('search-results-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('留一点时间给自己').hitTestable(), findsOneWidget);
+    final result = find.text('留一点时间给自己');
+    final viewport =
+        tester.getRect(find.byKey(const ValueKey('search-results-scroll')));
+    final dock =
+        tester.getRect(find.byKey(const ValueKey('android-navigation-rail')));
+    // The viewport extends behind the dock. Start the swipe in the exposed
+    // part of the list, below the search controls and above the dock.
+    final start = Offset(viewport.center.dx, dock.top - 12);
+    for (var swipe = 0;
+        swipe < 12 && result.hitTestable().evaluate().isEmpty;
+        swipe++) {
+      await tester.dragFrom(start, const Offset(0, -100));
+      await tester.pumpAndSettle();
+    }
+    expect(result.hitTestable(), findsOneWidget);
     await _verifyAndCapture(tester, 'search-landscape-results');
   });
 
   for (final fixture in [
-    (name: 'player-phone', size: const Size(390, 844), scale: 1.0),
-    (name: 'player-small-large-text', size: const Size(320, 700), scale: 1.5),
-    (name: 'player-landscape', size: const Size(812, 375), scale: 1.5),
+    (
+      name: 'player-phone-light',
+      size: const Size(390, 844),
+      scale: 1.0,
+      dark: false
+    ),
+    (name: 'player-phone', size: const Size(390, 844), scale: 1.0, dark: true),
+    (
+      name: 'player-small-light',
+      size: const Size(320, 700),
+      scale: 2.0,
+      dark: false
+    ),
+    (
+      name: 'player-small-large-text',
+      size: const Size(320, 700),
+      scale: 1.5,
+      dark: true
+    ),
+    (
+      name: 'player-landscape-light',
+      size: const Size(812, 375),
+      scale: 1.5,
+      dark: false
+    ),
+    (
+      name: 'player-landscape',
+      size: const Size(812, 375),
+      scale: 1.5,
+      dark: true
+    ),
   ]) {
     testWidgets('visual QA ${fixture.name}', (tester) async {
       await _pump(tester,
           size: fixture.size,
-          dark: true,
+          dark: fixture.dark,
           scale: fixture.scale,
           child: const PlayerView());
       expect(find.byTooltip('播放'), findsOneWidget);
       await _verifyAndCapture(tester, fixture.name);
+      await tester.ensureVisible(find.bySemanticsLabel('查看歌词'));
+      await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('查看歌词'));
       await tester.pumpAndSettle();
       expect(find.text('让晚风把心事带走'), findsOneWidget);
@@ -462,7 +529,7 @@ Future<void> _pump(WidgetTester tester,
     tester.view.resetDevicePixelRatio();
     tester.view.resetPhysicalSize();
   });
-  var theme = AppTheme.forAccent('forestGreen', dark: dark)
+  var theme = AppTheme.forAccent('inkBlue', dark: dark)
       .data
       .copyWith(platform: platform);
   if (_exportImages && _fontPath.isNotEmpty) {

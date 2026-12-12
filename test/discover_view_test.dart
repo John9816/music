@@ -15,6 +15,49 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('Android collapsed header keeps search below the display cutout',
+      (tester) async {
+    var searches = 0;
+    final api = _FakeDiscoverMusicApi();
+    api.daily.addAll(List.generate(
+      20,
+      (index) => Song(
+        id: 'scroll-$index',
+        name: '滚动歌曲 $index',
+        source: 'qq',
+        artists: const [Artist(id: 7, name: '每日歌手')],
+        album: const Album(id: 8, name: '每日专辑'),
+        durationMs: 180000,
+      ),
+    ));
+    await _pumpDiscover(
+      tester,
+      api,
+      size: const Size(390, 844),
+      platform: TargetPlatform.android,
+      topInset: 44,
+      onSearch: () => searches++,
+    );
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -360));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!
+          .offset,
+      greaterThan(300),
+    );
+
+    final search = find.byTooltip('搜索').hitTestable();
+    expect(search, findsOneWidget);
+    expect(tester.getTopLeft(search).dy, greaterThanOrEqualTo(44));
+    expect(tester.getBottomRight(search).dy, lessThanOrEqualTo(100));
+    expect(find.text('探索').hitTestable(), findsOneWidget);
+    await tester.tap(search);
+    await tester.pump();
+    expect(searches, 1);
+  });
+
   testWidgets('albums are usable while daily recommendations are loading',
       (tester) async {
     final api = _FakeDiscoverMusicApi();
@@ -451,6 +494,8 @@ Future<void> _pumpDiscover(
   Size size = const Size(1000, 1000),
   TargetPlatform platform = TargetPlatform.macOS,
   double textScale = 1,
+  double topInset = 0,
+  VoidCallback? onSearch,
   bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues(const {});
@@ -478,10 +523,12 @@ Future<void> _pumpDiscover(
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(textScale),
+            padding: EdgeInsets.only(top: topInset),
+            viewPadding: EdgeInsets.only(top: topInset),
           ),
           child: child!,
         ),
-        home: DiscoverView(api: api),
+        home: DiscoverView(api: api, onSearch: onSearch),
       ),
     ),
   );

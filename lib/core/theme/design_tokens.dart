@@ -153,6 +153,10 @@ class Motion {
   static const Duration normal = Duration(milliseconds: 200);
   static const Duration slow = Duration(milliseconds: 320);
 
+  static const Duration press = Duration(milliseconds: 70);
+  static const Duration tab = Duration(milliseconds: 260);
+  static const Curve responsive = Cubic(0.2, 0.8, 0.2, 1);
+
   static const Curve standard = Curves.easeOutCubic;
   static const Curve emphasized = Curves.easeInOutCubic;
 }

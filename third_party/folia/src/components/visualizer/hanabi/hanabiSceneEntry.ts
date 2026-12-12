@@ -1,3 +1,4 @@
+import { lyricRegion, type LyricInsets } from '../lyricViewport';
 // Copyright (c) 2026 chthollyphile
 import type { BlurFilter, Container } from 'pixi.js';
 import type { Theme } from '../../../types';
@@ -21,6 +22,7 @@ export interface HanabiSceneEntry {
 }
 
 export interface HanabiSceneBuildContext {
+    lyricInsets?: LyricInsets;
     width: number;
     height: number;
     resolution: number;
@@ -51,7 +53,7 @@ export const buildHanabiSceneEntry = (pixi: PixiModule, context: HanabiSceneBuil
     const lineMap = new Map(paragraph.lineIndices.map((lineIndex, k) => [lineIndex, paragraph.lines[k]!]));
     const shots: HanabiSceneShot[] = paragraph.shots.map(shot => ({
         id: shot.id,
-        profile: resolveShotProfile(shot),
+        profile: { ...resolveShotProfile(shot), region: lyricRegion(resolveShotProfile(shot).region, height, context.lyricInsets ?? {}) },
         startTime: shot.startTime,
         endTime: shot.endTime,
         isBridge: shot.isBridge,
@@ -61,7 +63,7 @@ export const buildHanabiSceneEntry = (pixi: PixiModule, context: HanabiSceneBuil
         // 编译器保证每段至少一个镜头；防御：给一个覆盖整段的间奏。
         shots.push({
             id: paragraph.id,
-            profile: resolveShotProfile({ kind: '' }),
+            profile: { ...resolveShotProfile({ kind: '' }), region: lyricRegion(resolveShotProfile({ kind: '' }).region, height, context.lyricInsets ?? {}) },
             startTime: paragraph.startTime,
             endTime: paragraph.endTime,
             isBridge: true,

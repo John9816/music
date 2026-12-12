@@ -9,8 +9,12 @@ import 'package:duck_music/core/services/sleep_timer.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/settings/lyric_appearance.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
+import 'package:duck_music/core/settings/player_appearance.dart';
 import 'package:duck_music/features/player/mini_player.dart';
 import 'package:duck_music/features/player/player_view.dart';
+import 'package:duck_music/features/player/player_skin_stage.dart';
+import 'package:duck_music/features/player/folia_player_stage.dart';
+import 'package:duck_music/features/player/tfn_skin_stage.dart';
 import 'package:duck_music/features/player/karaoke_lyric_text.dart';
 import 'package:duck_music/features/player/spectrum_player_view.dart';
 import 'package:duck_music/features/player/desktop_player_panel.dart';
@@ -18,6 +22,7 @@ import 'package:duck_music/widgets/glass.dart';
 import 'package:flutter/cupertino.dart' as cupertino;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -39,6 +44,55 @@ void main() {
     _handleRequest = (_) async => _response(const {'items': []});
   });
 
+  for (final skin in [PlayerSkin.fireworks, PlayerSkin.nebbia]) {
+    testWidgets('${skin.name} keeps one full stage during lyric round trips',
+        (tester) async {
+      final harness = await _pumpPlayer(tester);
+      await harness.settings.setPlayerSkin(skin);
+      await tester.pumpAndSettle();
+      final stage = find.byType(PlayerSkinStage);
+      expect(stage, findsOneWidget);
+      expect(tester.getRect(stage), const Rect.fromLTWH(0, 0, 390, 844));
+      final config = tester.widget<PlayerSkinStage>(stage);
+      expect(config.topInset, greaterThanOrEqualTo(72));
+      final controlsTop = tester.getTopLeft(find.text('Test song same-id')).dy;
+      expect(config.bottomInset, greaterThanOrEqualTo(844 - controlsTop));
+      final engine = skin.isTfn
+          ? find.byType(TfnSkinStage)
+          : find.byType(FoliaPlayerStage);
+      final originalState = tester.state(engine);
+
+      await tester.tap(find.byTooltip('查看歌词'));
+      await tester.pumpAndSettle();
+      expect(stage, findsOneWidget);
+      expect(tester.state(engine), same(originalState));
+      expect(tester.widget<PlayerSkinStage>(stage).visible, isFalse);
+      expect(find.byTooltip('播放').hitTestable(), findsNothing);
+
+      await tester.tap(find.byTooltip('返回封面'));
+      await tester.pumpAndSettle();
+      expect(stage, findsOneWidget);
+      expect(tester.state(engine), same(originalState));
+      expect(tester.widget<PlayerSkinStage>(stage).visible, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('${skin.name} leaves landscape controls outside the stage',
+        (tester) async {
+      final harness = await _pumpPlayer(tester, size: const Size(812, 375));
+      await harness.settings.setPlayerSkin(skin);
+      await tester.pumpAndSettle();
+      final stage = find.byType(PlayerSkinStage);
+      expect(stage, findsOneWidget);
+      final bounds = tester.getRect(stage);
+      expect(bounds.width, lessThanOrEqualTo(406));
+      expect(bounds.right, lessThan(tester.getRect(find.byTooltip('播放')).left));
+      expect(tester.widget<PlayerSkinStage>(stage).topInset,
+          greaterThanOrEqualTo(72));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       'reference player uses artwork backdrop and left aligned identity',
       (tester) async {
@@ -58,6 +112,31 @@ void main() {
             .dy));
   });
 
+  testWidgets('light player system icons follow the visible page and skin',
+      (tester) async {
+    final harness = await _pumpPlayer(tester, themeId: 'light');
+    await tester.pumpAndSettle();
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.dark);
+    expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness,
+        Brightness.dark);
+
+    await tester.tap(find.byTooltip('查看歌词'));
+    await tester.pumpAndSettle();
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.light);
+    expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness,
+        Brightness.light);
+
+    await tester.tap(find.byKey(const ValueKey('lyric-cover-return')));
+    await tester.pumpAndSettle();
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.dark);
+    await harness.settings.setPlayerSkin(PlayerSkin.poster);
+    await tester.pumpAndSettle();
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.light);
+    await harness.settings.setPlayerSkin(PlayerSkin.classic);
+    await tester.pumpAndSettle();
+    expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.dark);
+  });
+
   testWidgets(
       'reference lyric page hides transport and closes through cover thumbnail',
       (tester) async {
@@ -71,6 +150,48 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('lyric-cover-return')));
     await tester.pumpAndSettle();
     expect(find.byType(GProgressBar).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('lyrics switch changes the player layout continuously',
+      (tester) async {
+    await _pumpPlayer(tester);
+    final pages = find.byType(PageView);
+    final before = tester.getSize(pages).height;
+    tester.widget<PageView>(pages).controller!.jumpToPage(1);
+    await tester.pump();
+    await tester.pump();
+    // The header changes by 16dp; the 352dp transport must animate away.
+    expect(
+        (tester.getSize(pages).height - before).abs(), lessThanOrEqualTo(16));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(pages).height, greaterThan(before + 100));
+    await tester.tap(find.byKey(const ValueKey('lyric-cover-return')));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(pages).height, closeTo(before, 1));
+  });
+
+  testWidgets('lyrics exclude hidden transport from keyboard focus',
+      (tester) async {
+    final harness = await _pumpPlayer(tester);
+    final transportGesture = find.descendant(
+        of: find.byTooltip('播放'), matching: find.byType(GestureDetector));
+    final focus = Focus.of(tester.element(transportGesture.first));
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasFocus, isTrue);
+
+    tester.widget<PageView>(find.byType(PageView)).controller!.jumpToPage(1);
+    await tester.pumpAndSettle();
+    expect(focus.hasFocus, isFalse);
+    expect(focus.canRequestFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(harness.player.playing, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('lyric-cover-return')));
+    await tester.pumpAndSettle();
+    expect(focus.canRequestFocus, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('cover pull handle and lyric header retain accessible dismissal',
@@ -130,6 +251,8 @@ void main() {
       (tester) async {
     final harness = await _pumpPlayer(tester);
     await _openPlaybackSettings(tester);
+    await tester.ensureVisible(find.text('频谱视图'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('频谱视图'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('返回播放器'), findsOneWidget);
@@ -144,6 +267,8 @@ void main() {
       (tester) async {
     final harness = await _pumpPlayer(tester, themeId: 'light');
     await _openPlaybackSettings(tester);
+    await tester.ensureVisible(find.text('频谱视图'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('频谱视图'));
     await tester.pumpAndSettle();
     final spectrum = find.byType(SpectrumPlayerView);
@@ -173,6 +298,8 @@ void main() {
       (tester) async {
     final harness = await _pumpPlayer(tester);
     await _openPlaybackSettings(tester);
+    await tester.ensureVisible(find.text('频谱视图'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('频谱视图'));
     await tester.pumpAndSettle();
     harness.player.lyricOverride =
@@ -202,6 +329,8 @@ void main() {
     await tester.ensureVisible(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     await _openPlaybackSettings(tester);
+    await tester.ensureVisible(find.text('频谱视图'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('频谱视图'));
     await tester.pumpAndSettle();
     final spectrum = find.byType(SpectrumPlayerView);
@@ -221,16 +350,34 @@ void main() {
   testWidgets('Lotus toolbar keeps secondary actions in a reachable menu',
       (tester) async {
     await _pumpPlayer(tester, size: const Size(320, 700));
-    expect(find.byTooltip('AirPlay 或蓝牙'), findsNothing);
+    expect(find.byTooltip('蓝牙与投屏'), findsNothing);
     expect(find.byTooltip('歌曲百科'), findsNothing);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    for (final label in ['AirPlay 或蓝牙', '歌曲百科', '下载歌曲']) {
+    for (final label in ['蓝牙与投屏', '歌曲百科', '下载歌曲']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
       expect(find.text(label).hitTestable(), findsOneWidget);
     }
+    await tester.ensureVisible(find.text('歌曲百科'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('歌曲百科'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('关闭歌曲信息'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('playback menu keeps the current mode text visible as it changes',
+      (tester) async {
+    await _pumpPlayer(tester);
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('列表循环').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('列表循环'));
+    await tester.pumpAndSettle();
+    expect(find.text('单曲循环').hitTestable(), findsOneWidget);
+    expect(find.text('列表循环'), findsNothing);
+    expect(find.byType(BottomSheet), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -238,6 +385,8 @@ void main() {
       (tester) async {
     await _pumpPlayer(tester);
     await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('下载歌曲'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('下载歌曲'));
     await tester.pumpAndSettle();
@@ -490,10 +639,11 @@ void main() {
     final play = find.byTooltip('播放');
     final gesture = await tester.startGesture(tester.getCenter(play));
     await tester.pump(const Duration(milliseconds: 180));
-    final feedback = tester.widget<AnimatedContainer>(find
-        .descendant(of: play, matching: find.byType(AnimatedContainer))
-        .first);
-    final decoration = feedback.foregroundDecoration! as BoxDecoration;
+    final feedback = tester
+        .widgetList<DecoratedBox>(
+            find.descendant(of: play, matching: find.byType(DecoratedBox)))
+        .firstWhere((box) => box.position == DecorationPosition.foreground);
+    final decoration = feedback.decoration as BoxDecoration;
     final bounds = tester.getRect(play);
     final radius =
         decoration.borderRadius!.resolve(TextDirection.ltr).topLeft.x;
@@ -688,6 +838,38 @@ void main() {
     expect(find.byType(PlayerView), findsNothing);
     expect(find.text('Open player'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pulling down on the cover also dismisses the player',
+      (tester) async {
+    await _pumpPlayer(tester, route: true);
+    final artwork = find.byKey(const ValueKey('mobile-player-artwork'));
+    await tester.dragFrom(tester.getCenter(artwork), const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerView), findsNothing);
+  });
+
+  testWidgets('player drag dismissal uses only the remaining distance',
+      (tester) async {
+    await _pumpPlayer(tester, route: true);
+    final surface = find.byKey(const ValueKey('mobile-player-dismiss-region'));
+    final originalTop = tester.getTopLeft(surface).dy;
+    final gesture = await tester.startGesture(tester
+        .getCenter(find.byKey(const ValueKey('mobile-player-dismiss-region'))));
+    await gesture.moveBy(const Offset(0, 24));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 195));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    final releaseTop = tester.getTopLeft(surface).dy;
+    await gesture.up();
+    await tester.pump();
+    expect(tester.getTopLeft(surface).dy, closeTo(releaseTop, .01));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(surface, findsOneWidget);
+    expect(tester.getTopLeft(surface).dy - originalTop, lessThan(844));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerView), findsNothing);
   });
 
   testWidgets('rapid queue taps open only one dismissible sheet',
@@ -991,6 +1173,35 @@ void main() {
     });
   }
 
+  for (final width in [280.0, 320.0, 390.0]) {
+    testWidgets('phone mini player opens one queue directly at width $width',
+        (tester) async {
+      await _pumpPlayer(tester,
+          mini: true,
+          size: Size(width, 700),
+          textScale: 2,
+          reducedMotion: true);
+      final queue = find.byTooltip('播放队列');
+      expect(queue.hitTestable(), findsOneWidget);
+      final bounds = tester.getRect(queue);
+      expect(bounds.shortestSide, greaterThanOrEqualTo(48));
+      expect(bounds.right, lessThanOrEqualTo(width));
+      final point = bounds.center;
+
+      await tester.tap(queue);
+      await tester.tapAt(point);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('关闭播放队列'), findsOneWidget);
+      expect(find.byType(PlayerView), findsNothing);
+      await tester.tap(find.byTooltip('关闭播放队列'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('关闭播放队列'), findsNothing);
+      expect(find.byType(MiniPlayer), findsOneWidget);
+      expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('320 wide mini player fits large text and Android touch targets',
       (tester) async {
     await _pumpPlayer(
@@ -1094,7 +1305,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PlayerView), findsOneWidget);
-    await tester.tap(find.byTooltip('播放队列'));
+    await tester.tap(find.descendant(
+        of: find.byType(PlayerView), matching: find.byTooltip('播放队列')));
     await tester.pumpAndSettle();
     expect(find.byTooltip('关闭播放队列'), findsOneWidget);
     await tester.tap(find.byTooltip('关闭播放队列'));
@@ -1111,8 +1323,10 @@ Future<void> _openPlaybackSettings(WidgetTester tester) async {
   await tester.ensureVisible(find.byTooltip('更多'));
   await tester.tap(find.byTooltip('更多'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('播放设置'));
+  expect(find.byType(BottomSheet), findsOneWidget);
+  await tester.ensureVisible(find.text('睡眠定时'));
   await tester.pumpAndSettle();
+  expect(find.text('睡眠定时').hitTestable(), findsOneWidget);
 }
 
 AnimationController _equalizerAnimation(WidgetTester tester) {

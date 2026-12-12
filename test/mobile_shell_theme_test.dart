@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:duck_music/core/auth/auth_controller.dart';
 import 'package:duck_music/core/models/song.dart';
 import 'package:duck_music/core/player/player_controller.dart';
@@ -6,15 +8,16 @@ import 'package:duck_music/core/services/sleep_timer.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/home/home_shell.dart';
+import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/settings/settings_view.dart';
-import 'package:duck_music/widgets/glass.dart';
+import 'package:duck_music/widgets/glass.dart' show GAppBar;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 void main() {
-  testWidgets(
-      'mobile shell stacks the full mini player above the three glass tabs',
+  testWidgets('Android groups playback and navigation above system gestures',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
@@ -34,7 +37,9 @@ void main() {
     addTearDown(auth.dispose);
     addTearDown(timer.dispose);
 
-    final theme = AppTheme.forAccent('skyBlue', dark: true).data;
+    final theme = AppTheme.forAccent('skyBlue', dark: true)
+        .data
+        .copyWith(platform: TargetPlatform.android);
     final background = theme.colorScheme.surfaceContainerLowest;
     await tester.pumpWidget(
       MultiProvider(
@@ -60,17 +65,45 @@ void main() {
     expect(shell.backgroundColor, background);
     final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
     final disc = find.byKey(const ValueKey('mobile-mini-player-surface'));
+    final dock = find.byKey(const ValueKey('android-music-dock'));
+    expect(dock, findsOneWidget);
+    expect(find.descendant(of: dock, matching: nav), findsOneWidget);
+    expect(find.descendant(of: dock, matching: disc), findsOneWidget);
+    final rail = find.byKey(const ValueKey('android-navigation-rail'));
+    expect(find.descendant(of: rail, matching: nav), findsOneWidget);
     final navBounds = tester.getRect(nav);
     final playerBounds = tester.getRect(disc);
     expect(navBounds.left, greaterThan(0));
     expect(playerBounds.right, lessThan(390));
     expect(playerBounds.bottom, lessThan(navBounds.top));
+    expect(tester.getSize(dock).height, lessThan(165));
+    final viewport = find.descendant(
+        of: find.byType(DiscoverView), matching: find.byType(CustomScrollView));
+    expect(tester.getRect(viewport).bottom, tester.view.physicalSize.height,
+        reason: 'Artwork can scroll behind the dock and system gesture area.');
+    expect(tester.getRect(rail).bottom, tester.getRect(viewport).bottom);
+    expect(find.descendant(of: rail, matching: find.byType(BackdropFilter)),
+        findsOneWidget);
     expect(find.byKey(const ValueKey('mobile-player-disc-shortcut')),
         findsNothing);
     for (final label in ['探索', '资料库', '我的']) {
       expect(find.text(label), findsWidgets);
     }
-    await tester.tap(disc);
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    for (final label in ['资料库', '我的', '探索']) {
+      final node = tester.getSemantics(find.descendant(
+        of: nav,
+        matching: find.bySemanticsLabel(label),
+      ));
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      node.owner!.performAction(node.id, SemanticsAction.tap);
+      await tester.pumpAndSettle();
+      expect(
+          node.getSemanticsData().flagsCollection.isSelected, Tristate.isTrue);
+    }
+    semantics.dispose();
+    await tester.tap(find.byKey(const ValueKey('mobile-mini-player-artwork')));
     await tester.pumpAndSettle();
     expect(find.byTooltip('收起播放器'), findsOneWidget);
     await tester.tap(find.byTooltip('收起播放器'));
@@ -147,7 +180,7 @@ void main() {
                   .getBottomRight(
                       find.byKey(const ValueKey('mobile-mini-player-surface')))
                   .dy,
-              tester.view.physicalSize.height - bottomInset - 10);
+              tester.view.physicalSize.height - bottomInset - 4);
         } else {
           expect(tester.getBottomRight(find.byType(SettingsView)).dy,
               tester.view.physicalSize.height - bottomInset);

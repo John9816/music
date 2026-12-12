@@ -50,3 +50,11 @@ flutter:
     - assets/player/folia/
     - assets/player/tfn/folia/
     - assets/player/tfn/nebbia/
+    - assets/player/tfn/nebbia/licenses/
+    - assets/player/tfn/nebbia/vendor/src/components/visualizer/
+    - assets/player/tfn/nebbia/vendor/src/components/visualizer/nebbia/
+    - assets/player/tfn/nebbia/vendor/src/services/
+    - assets/player/tfn/nebbia/vendor/src/services/analysis/
+    - assets/player/tfn/nebbia/vendor/src/services/beatFx/
+    - assets/player/tfn/nebbia/vendor/src/utils/
+    - assets/player/tfn/nebbia/vendor/src/utils/lyrics/

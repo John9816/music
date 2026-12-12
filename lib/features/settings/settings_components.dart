@@ -31,12 +31,8 @@ class SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return MusicGlassSurface(
+      radius: BorderRadius.circular(26),
       child: Column(
         children: [
           for (var i = 0; i < children.length; i++) ...[
@@ -158,11 +154,7 @@ class SettingsRow extends StatelessWidget {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: scheme.onSurface.withValues(
-                        alpha: Theme.of(context).brightness == Brightness.dark
-                            ? 0.07
-                            : 0.045,
-                      ),
+                      color: iconColor!.withValues(alpha: .12),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Icon(
@@ -170,7 +162,9 @@ class SettingsRow extends StatelessWidget {
                       size: 20,
                       color: destructive
                           ? scheme.error
-                          : fixedIconColor ?? scheme.onSurfaceVariant,
+                          : fixedIconColor ??
+                              iconColor ??
+                              scheme.onSurfaceVariant,
                     ),
                   )
                 else

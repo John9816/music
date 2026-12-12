@@ -20,7 +20,12 @@ void main() {
           final scheme =
               AppTheme.forAccent(accent.id, dark: dark).data.colorScheme;
 
-          expect(scheme.primary, accent.color);
+          expect(
+            scheme.primary,
+            dark && accent.id == 'inkBlue'
+                ? const Color(0xFF9DBBE0)
+                : accent.color,
+          );
           expect(
             _contrastRatio(scheme.primary, scheme.onPrimary),
             greaterThanOrEqualTo(4.5),
