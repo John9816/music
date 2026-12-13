@@ -1015,6 +1015,73 @@ class _MobilePlayerTopBar extends StatelessWidget {
               ),
           ]));
     }
+    if (PlatformMotion.isAndroid(context)) {
+      final scheme = Theme.of(context).colorScheme;
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          height: 31,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: GToolbarButton(
+              icon: Icons.keyboard_arrow_down_rounded,
+              tooltip: '返回封面',
+              backgroundColor: Colors.transparent,
+              onTap: onShowCover,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 7, 18, 12),
+          child: Semantics(
+            key: const ValueKey('lyric-title'),
+            label: '${song.name}，${song.artistNames}',
+            child: Row(children: [
+              Tooltip(
+                message: '通过封面返回',
+                child: GPressScale(
+                  key: const ValueKey('lyric-cover-return'),
+                  scale: 0.92,
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onShowCover,
+                  child:
+                      AsyncCover(url: song.album.picUrl, size: 65.1, radius: 8),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(song.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 22.6,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface)),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                          color: scheme.onSurface.withValues(alpha: .08),
+                          borderRadius: BorderRadius.circular(12)),
+                      child: ArtistNamesLink(
+                        artists: song.artists,
+                        source: song.source,
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ]);
+    }
     return GToolbar(
       leading: GToolbarButton(
           icon: showingLyrics

@@ -96,6 +96,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Android lyrics show song identity and return through its cover',
+      (tester) async {
+    await _pumpPlayer(tester, const Size(363.4, 792));
+    await tester.tap(find.byTooltip('显示歌词'));
+    await tester.pumpAndSettle();
+    final header = find.byKey(const ValueKey('lyric-title'));
+    final title = find.descendant(of: header, matching: find.text('第一首测试歌曲'));
+    expect(title.hitTestable(), findsOneWidget);
+    expect(tester.widget<Text>(title).style!.fontSize, 22.6);
+    expect(find.descendant(of: header, matching: find.text('测试歌手')),
+        findsOneWidget);
+    final cover = find.byKey(const ValueKey('lyric-cover-return'));
+    expect(tester.getSize(cover), const Size(65.1, 65.1));
+    await tester.tap(cover);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(320, 700), const Size(812, 375)]) {
+    testWidgets('Android lyrics remain usable at $size and 2x text',
+        (tester) async {
+      await _pumpPlayer(tester, size, textScale: 2);
+      await tester.ensureVisible(find.byTooltip('显示歌词'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('显示歌词'));
+      await tester.pumpAndSettle();
+      final cover = find.byKey(const ValueKey('lyric-cover-return'));
+      expect(cover.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(cover);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('播放'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final textScale in [1.0, 1.5]) {
     testWidgets('320 wide player keeps controls usable at $textScale text',
         (tester) async {
