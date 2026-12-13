@@ -1352,7 +1352,7 @@ class _MobileVolumeBarState extends State<_MobileVolumeBar> {
       try {
         await player.setVolume(volume.clamp(0.0, 1.0));
       } catch (_) {
-        if (!mounted || generation != _changeGeneration) return;
+        if (!context.mounted || generation != _changeGeneration) return;
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('暂时无法调整音量，请重试')));
       }

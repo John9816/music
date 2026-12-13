@@ -101,12 +101,7 @@ void main() {
       await tester.pumpAndSettle();
       final title = find.text('Queue song 1');
       final artist = find.text('Queue artist 1');
-      var background = _nearestSolidBackground(tester, title);
-      final row = tester.widget<AnimatedContainer>(find
-          .ancestor(of: title, matching: find.byType(AnimatedContainer))
-          .first);
-      background = Color.alphaBlend(
-          (row.decoration! as BoxDecoration).color!, background);
+      final background = _nearestSolidBackground(tester, title);
       expect(_contrast(_textColor(tester, title), background),
           greaterThanOrEqualTo(4.5));
       expect(_contrast(_textColor(tester, artist), background),
@@ -181,13 +176,22 @@ Color _textColor(WidgetTester tester, Finder text) {
 Color _nearestSolidBackground(WidgetTester tester, Finder text) {
   Color? color;
   tester.element(text).visitAncestorElements((element) {
-    if (element.widget case ColoredBox(color: final background)
-        when background.a == 1) {
+    final widget = element.widget;
+    final background = switch (widget) {
+      ColoredBox(:final color) => color,
+      Material(:final color) => color,
+      Scaffold(:final backgroundColor) =>
+        backgroundColor ?? Theme.of(element).scaffoldBackgroundColor,
+      _ => null,
+    };
+    if (background != null && background.a == 1) {
       color = background;
       return false;
     }
     return true;
   });
+  expect(color, isNotNull,
+      reason: 'Queue text must have an opaque painted app surface.');
   return color!;
 }
 

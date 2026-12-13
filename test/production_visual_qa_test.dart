@@ -117,12 +117,24 @@ void main() {
     await _pump(tester,
         size: const Size(390, 844),
         child: DiscoverView(api: _PartialDiscoverApi(daily.future)));
-    expect(find.text('日落以后'), findsOneWidget);
-    await _verifyAndCapture(tester, 'home-albums-ready');
+    final scrollable = find
+        .byWidgetPredicate((widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down)
+        .first;
+    final playlist = find.text('日落以后');
+    await tester.scrollUntilVisible(playlist, 180, scrollable: scrollable);
+    await Scrollable.ensureVisible(tester.element(playlist), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(playlist.hitTestable(), findsOneWidget);
+    await _verifyAndCapture(tester, 'home-playlists-ready');
     daily.completeError(StateError('offline fixture'));
     await tester.pumpAndSettle();
-    expect(find.text('重试每日推荐'), findsOneWidget);
-    await _verifyAndCapture(tester, 'home-daily-error');
+    final retry = find.text('重试专属精选');
+    await tester.scrollUntilVisible(retry, -180, scrollable: scrollable);
+    await Scrollable.ensureVisible(tester.element(retry), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(retry.hitTestable(), findsOneWidget);
+    await _verifyAndCapture(tester, 'home-featured-error');
   });
 
   for (final fixture in [
@@ -324,9 +336,10 @@ void main() {
           child: const PlayerView());
       expect(find.byTooltip('播放'), findsOneWidget);
       await _verifyAndCapture(tester, fixture.name);
-      await tester.ensureVisible(find.bySemanticsLabel('查看歌词'));
+      final lyrics = find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$'));
+      await tester.ensureVisible(lyrics);
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('查看歌词'));
+      await tester.tap(lyrics.hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('让晚风把心事带走'), findsOneWidget);
       await _verifyAndCapture(tester, '${fixture.name}-lyrics');
@@ -411,7 +424,8 @@ void main() {
     for (final label in ['主题色', '液态玻璃质量', '减弱动态效果', '通知']) {
       expect(find.text(label), findsNothing);
     }
-    expect(find.text('歌词显示'), findsOneWidget);
+    expect(find.text('外观与显示'), findsOneWidget);
+    expect(find.text('播放设置'), findsOneWidget);
     await _verifyAndCapture(tester, 'settings-large-text');
   });
 
@@ -419,6 +433,8 @@ void main() {
     testWidgets('visual QA lyric appearance dark=$dark', (tester) async {
       await _pump(tester,
           size: const Size(390, 844), dark: dark, child: const SettingsView());
+      await tester.tap(find.text('播放设置'));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text('歌词显示'), 150);
       await tester.pumpAndSettle();
       await tester.tap(find.text('歌词显示'));
@@ -604,6 +620,11 @@ class _PartialDiscoverApi extends MusicApi {
 
   @override
   Future<List<Song>> getDailyRecommend({String source = 'netease'}) => daily;
+
+  @override
+  Future<List<Playlist>> getRecommendedPlaylists(
+          {String source = 'netease', int limit = 20}) async =>
+      [Playlist(id: 12, source: source, name: '日落以后')];
 
   @override
   Future<List<Album>> getNewestAlbums({String source = 'netease'}) async => [

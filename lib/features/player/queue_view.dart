@@ -179,6 +179,9 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
     final mode =
         context.select<PlayerController, PlaybackMode>((p) => p.playbackMode);
     final scheme = Theme.of(context).colorScheme;
+    final secondaryText = scheme.brightness == Brightness.light
+        ? scheme.onSurface
+        : scheme.onSurfaceVariant;
     return Scaffold(
       key: const ValueKey('playback-queue-page'),
       backgroundColor: scheme.surfaceContainerLowest,
@@ -215,8 +218,7 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
                         source: current.source,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 13, color: scheme.onSurfaceVariant)),
+                        style: TextStyle(fontSize: 13, color: secondaryText)),
                   ],
                 )),
               ]),
@@ -250,14 +252,13 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
             child: Row(children: [
-              Expanded(
+              const Expanded(
                   child: Text('接下来播放',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 18))),
+                      style: TextStyle(fontSize: 18))),
               Text('${queue.length} 首',
-                  style:
-                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                  style: TextStyle(fontSize: 12, color: secondaryText)),
               const SizedBox(width: 8),
               _QueueAction(
                   icon: Icons.my_location_rounded,
@@ -312,7 +313,7 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
                                             fontSize: 15,
                                             height: 1.2,
                                             color: selected
-                                                ? scheme.primary
+                                                ? legibleAccent(context)
                                                 : scheme.onSurface)),
                                     const SizedBox(height: 2),
                                     ArtistNamesLink(
@@ -323,7 +324,7 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
                                         style: TextStyle(
                                             fontSize: 12,
                                             height: 1.2,
-                                            color: scheme.onSurfaceVariant)),
+                                            color: secondaryText)),
                                   ],
                                 )),
                                 if (selected) const _NowPlayingEQ(),
