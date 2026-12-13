@@ -1988,15 +1988,21 @@ void main() {
       '默认播放音质',
       '液态玻璃质量',
       '减弱动态效果',
-      '存储与缓存',
-      '通知',
     ]) {
       expect(find.text(label), findsNothing);
     }
 
-    expect(find.text('打开资料库'), findsOneWidget);
-    expect(find.text('工具箱'), findsOneWidget);
+    expect(find.text('通知'), findsOneWidget);
+    expect(find.text('存储与缓存'), findsOneWidget);
     expect(find.text('账号安全'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('打开资料库'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ProfileView), matching: find.byType(Scrollable))
+            .first);
+    await tester.pumpAndSettle();
+    expect(find.text('打开资料库').hitTestable(), findsOneWidget);
+    expect(find.text('工具箱'), findsOneWidget);
     await tester.tap(find.text('打开资料库'));
     expect(libraryOpened, isTrue);
     expect(tester.takeException(), isNull);
@@ -2254,7 +2260,7 @@ void main() {
           ),
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
     }
 
     for (final platform in const [
@@ -2273,9 +2279,14 @@ void main() {
         final coverSize =
             tester.getSize(find.byKey(const ValueKey('mobile-player-artwork')));
         expect(coverSize.width, closeTo(coverSize.height, 0.01));
-        expect(find.bySemanticsLabel('查看歌词'), findsOneWidget);
+        expect(
+            find.bySemanticsLabel(
+                platform == TargetPlatform.android ? '显示歌词' : '查看歌词'),
+            findsOneWidget);
         expect(find.byTooltip('AirPlay 或蓝牙'), findsNothing);
-        expect(find.byTooltip('播放设备'), findsOneWidget);
+        final deviceLabel =
+            platform == TargetPlatform.android ? '音频输出' : '播放设备';
+        expect(find.byTooltip(deviceLabel), findsOneWidget);
         expect(find.byTooltip('播放队列'), findsOneWidget);
         expect(find.byTooltip('歌曲百科'), findsNothing);
         expect(find.byTooltip('更多'), findsOneWidget);
@@ -2283,13 +2294,17 @@ void main() {
         final viewport = Offset.zero & size;
         for (final finder in [
           find.byTooltip('播放'),
-          find.byTooltip('播放设备'),
+          find.byTooltip(deviceLabel),
           find.byTooltip('播放队列'),
         ]) {
+          await tester.ensureVisible(finder);
+          await tester.pumpAndSettle();
           expect(viewport.contains(tester.getCenter(finder)), isTrue);
         }
         expect(tester.takeException(), isNull);
 
+        await tester.ensureVisible(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('更多'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('歌曲百科'));
@@ -2701,20 +2716,24 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('打开资料库'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ProfileView), matching: find.byType(Scrollable))
+            .first);
     expect(find.text('打开资料库'), findsOneWidget);
     expect(find.text('喜欢的音乐'), findsNothing);
     expect(find.text('播放历史'), findsNothing);
     expect(find.byTooltip('设置'), findsOneWidget);
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('深浅模式'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('默认播放音质'), 200,
-        scrollable: find
-            .descendant(
-                of: find.byType(SettingsView),
-                matching: find.byType(Scrollable))
-            .first);
-    expect(find.text('默认播放音质'), findsOneWidget);
+    expect(find.text('外观与显示'), findsOneWidget);
+    await tester.tap(find.text('播放设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放音质'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsView), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     final profileScroll = find
@@ -2827,10 +2846,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('深浅模式'), findsOneWidget);
+    expect(find.text('外观与显示'), findsOneWidget);
 
     await _sendSystemBack(tester);
-    expect(find.text('深浅模式'), findsNothing);
+    expect(find.byType(SettingsView), findsNothing);
     expect(find.byType(ProfileView), findsOneWidget);
 
     await _sendSystemBack(tester);
@@ -2959,11 +2978,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('深浅模式'), findsOneWidget);
+    expect(find.text('外观与显示'), findsOneWidget);
 
     await tester.dragFrom(const Offset(1, 300), const Offset(360, 0));
     await tester.pumpAndSettle();
-    expect(find.text('深浅模式'), findsNothing);
+    expect(find.byType(SettingsView), findsNothing);
     expect(find.byType(ProfileView), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

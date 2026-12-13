@@ -534,19 +534,16 @@ class _HomeShellState extends State<HomeShell> {
                                                     !nestedCanPop &&
                                                     _scrollBehindDockPages
                                                         .contains(_index);
-                                            final androidDockHeight = nestedCanPop
-                                                ? (hasCurrentSong
-                                                    ? MiniPlayer
+                                            final androidDockHeight =
+                                                nestedCanPop
+                                                    ? (hasCurrentSong
+                                                        ? MiniPlayer
                                                             .compactDockHeight(
-                                                                context) +
-                                                        _BottomNav.chromePadding
-                                                            .vertical
-                                                    : 0.0)
-                                                : _BottomNav.androidHeight(
+                                                                context)
+                                                        : 0.0)
+                                                    : _BottomNav.androidHeight(
                                                         context,
-                                                        hasCurrentSong) +
-                                                    _BottomNav
-                                                        .chromePadding.vertical;
+                                                        hasCurrentSong);
                                             final dockInset = wide ||
                                                     keyboardOpen
                                                 ? 0.0
@@ -654,12 +651,14 @@ class _HomeShellState extends State<HomeShell> {
                             bottom: 0,
                             child: GSystemBarGlass(
                               key: const ValueKey('android-navigation-rail'),
-                              background: scheme.surfaceContainerLowest,
+                              background: scheme.brightness == Brightness.dark
+                                  ? DarkPalette.navigation
+                                  : scheme.surfaceContainerLowest,
                               bottom: true,
                               child: SafeArea(
                                 top: false,
                                 child: Padding(
-                                  padding: _BottomNav.chromePadding,
+                                  padding: EdgeInsets.zero,
                                   child: Align(
                                     heightFactor: 1,
                                     child: ConstrainedBox(
@@ -1728,8 +1727,7 @@ class _BottomNav extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
   final bool hasCurrentSong;
-  static const chromePadding = EdgeInsets.fromLTRB(14, 4, 14, 4);
-  static const double _androidGap = 4;
+  static const double _androidGap = 0;
   static bool _compactLandscape(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return size.width >= 600 &&
@@ -1759,19 +1757,9 @@ class _BottomNav extends StatelessWidget {
             : 0;
     final reduced = MediaQuery.disableAnimationsOf(context);
     if (Theme.of(context).platform == TargetPlatform.android) {
-      const destinations = [
-        0,
-        1,
-        _HomeShellState._libraryIndex,
-        _HomeShellState._profileIndex
-      ];
       final navigation = MobileNavigation(
-        selected: selected == 1
-            ? 1
-            : tab == 0
-                ? 0
-                : tab + 1,
-        onSelect: (index) => onSelect(destinations[index]),
+        selected: tab,
+        onSelect: (index) => onSelect(_HomeShellState._tabToPageIndex[index]),
       );
       return KeyedSubtree(
         key: const ValueKey('android-music-dock'),

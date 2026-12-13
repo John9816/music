@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../widgets/glass.dart';
 
-/// The Android dock keeps the four main destinations available while listening.
+/// The Android dock keeps the three main destinations available while listening.
 class MobileNavigation extends StatelessWidget {
   const MobileNavigation(
       {super.key, required this.selected, required this.onSelect});
@@ -12,10 +12,10 @@ class MobileNavigation extends StatelessWidget {
   final int selected;
   final ValueChanged<int> onSelect;
   static double heightOf(BuildContext context) => math.max(
-        56,
-        40 + MediaQuery.textScalerOf(context).scale(12) * 1.1,
+        45.1,
+        30 + MediaQuery.textScalerOf(context).scale(12) * 1.1,
       );
-  static const _labels = ['探索', '搜索', '资料库', '我的'];
+  static const _labels = ['探索', '资料库', '我的'];
 
   @override
   Widget build(BuildContext context) {
@@ -29,14 +29,14 @@ class MobileNavigation extends StatelessWidget {
         Positioned(
           left: 0,
           right: 0,
-          top: 4,
-          height: 28,
+          top: 2,
+          height: 24,
           child: AnimatedAlign(
             duration: motion,
             curve: Motion.responsive,
-            alignment: Alignment(selected / 1.5 - 1, 0),
+            alignment: Alignment((selected - 1).toDouble(), 0),
             child: FractionallySizedBox(
-              widthFactor: .25,
+              widthFactor: 1 / 3,
               child: Center(
                 child: Container(
                   width: 54,
@@ -60,7 +60,7 @@ class MobileNavigation extends StatelessWidget {
                 onTap: () => onSelect(index),
                 excludeSemantics: true,
                 child: Tooltip(
-                  message: index == 1 ? '打开搜索页' : _labels[index],
+                  message: _labels[index],
                   excludeFromSemantics: true,
                   child: GPressScale(
                     scale: .96,
@@ -69,7 +69,7 @@ class MobileNavigation extends StatelessWidget {
                     child: SizedBox.expand(
                       child: Column(
                         children: [
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 3),
                           AnimatedScale(
                             duration: motion,
                             curve: Motion.responsive,
@@ -83,7 +83,7 @@ class MobileNavigation extends StatelessWidget {
                                       : scheme.onSurfaceVariant),
                             ),
                           ),
-                          const SizedBox(height: 5),
+                          const SizedBox(height: 2),
                           Flexible(
                             child: Text(_labels[index],
                                 maxLines: 1,
@@ -135,9 +135,6 @@ class _NavigationGlyph extends CustomPainter {
         canvas.drawArc(
             const Rect.fromLTWH(6.8, 6.8, 10.4, 10.4), .24, 1.2, false, stroke);
       case 1:
-        canvas.drawCircle(const Offset(10.6, 10.6), 5.9, stroke);
-        canvas.drawLine(const Offset(15, 15), const Offset(20, 20), stroke);
-      case 2:
         canvas.drawRRect(
             RRect.fromRectAndRadius(const Rect.fromLTWH(4, 5, 12.5, 15),
                 const Radius.circular(2.4)),
@@ -154,7 +151,7 @@ class _NavigationGlyph extends CustomPainter {
               ..moveTo(8, 14.5)
               ..lineTo(11, 14.5),
             stroke);
-      case 3:
+      case 2:
         canvas.drawCircle(const Offset(12, 8), 3.5, stroke);
         canvas.drawPath(
             Path()

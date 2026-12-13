@@ -73,9 +73,9 @@ void main() {
     expect(find.descendant(of: rail, matching: nav), findsOneWidget);
     final navBounds = tester.getRect(nav);
     final playerBounds = tester.getRect(disc);
-    expect(navBounds.left, greaterThan(0));
-    expect(playerBounds.right, lessThan(390));
-    expect(playerBounds.bottom, lessThan(navBounds.top));
+    expect(navBounds.left, 0);
+    expect(playerBounds.right, 390);
+    expect(playerBounds.bottom, lessThanOrEqualTo(navBounds.top));
     expect(tester.getSize(dock).height, lessThan(165));
     final viewport = find.descendant(
         of: find.byType(DiscoverView), matching: find.byType(CustomScrollView));
@@ -167,7 +167,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(SettingsView), findsOneWidget);
-        expect(find.text('深浅模式'), findsOneWidget);
+        expect(find.text('外观与显示'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('mobile-bottom-nav-surface')),
           findsNothing,
@@ -180,7 +180,7 @@ void main() {
                   .getBottomRight(
                       find.byKey(const ValueKey('mobile-mini-player-surface')))
                   .dy,
-              tester.view.physicalSize.height - bottomInset - 4);
+              tester.view.physicalSize.height - bottomInset);
         } else {
           expect(tester.getBottomRight(find.byType(SettingsView)).dy,
               tester.view.physicalSize.height - bottomInset);
@@ -192,7 +192,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('mobile-mini-player-surface')),
             findsNothing);
-        expect(find.text('深浅模式'), findsOneWidget);
+        expect(find.text('外观与显示'), findsOneWidget);
         expect(tester.getSize(find.byType(SettingsView)).height,
             tester.view.physicalSize.height - 300);
         tester.view.viewInsets = FakeViewPadding.zero;
@@ -210,13 +210,15 @@ void main() {
     }
   }
 
-  testWidgets('mobile app bar shares the page themed surface', (tester) async {
+  testWidgets('Android app bar uses the reference top surface', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
 
-    final theme = AppTheme.forAccent('skyBlue', dark: true).data;
+    final theme = AppTheme.forAccent('skyBlue', dark: true)
+        .data
+        .copyWith(platform: TargetPlatform.android);
     await tester.pumpWidget(
       MaterialApp(
         theme: theme,
@@ -232,7 +234,7 @@ void main() {
     );
     expect(
       (appBar.decoration! as BoxDecoration).color,
-      theme.colorScheme.surfaceContainerLowest,
+      theme.colorScheme.surface,
     );
     expect(tester.takeException(), isNull);
   });

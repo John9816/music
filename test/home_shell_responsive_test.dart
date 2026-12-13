@@ -15,6 +15,7 @@ import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/home/home_shell.dart';
 import 'package:duck_music/features/playlists/playlists_view.dart';
 import 'package:duck_music/features/search/search_view.dart';
+import 'package:duck_music/features/player/player_view.dart';
 import 'package:duck_music/features/library/library_view.dart';
 import 'package:duck_music/features/profile/user_library_view.dart';
 import 'package:duck_music/features/profile/profile_view.dart';
@@ -29,17 +30,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(const {}));
 
-  testWidgets('Android search is reachable from the dock and keeps its page',
+  testWidgets(
+      'Android three-tab dock opens search from the header and keeps its page',
       (tester) async {
     await _pumpShell(tester, const Size(390, 844),
         platform: TargetPlatform.android);
     final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
-    final search = find.descendant(of: nav, matching: find.text('搜索'));
+    expect(find.descendant(of: nav, matching: find.text('搜索')), findsNothing);
+    final search = find.byTooltip('搜索');
     expect(search, findsOneWidget);
     await tester.tap(search);
     await tester.pumpAndSettle();
     final state = tester.state(find.byType(SearchView));
     await tester.tap(_navigationItem(tester, '资料库'));
+    await tester.pumpAndSettle();
+    await tester.tap(_navigationItem(tester, '探索'));
     await tester.pumpAndSettle();
     await tester.tap(search);
     await tester.pumpAndSettle();
@@ -128,6 +133,11 @@ void main() {
     final library = tester.state(find.byType(LibraryView));
     await tester.tap(_navigationItem(tester, '我的'));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('打开资料库'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ProfileView), matching: find.byType(Scrollable))
+            .first);
     await tester.tap(find.text('打开资料库'));
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(LibraryView)), same(library));
@@ -135,40 +145,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Android mini player scrubs without opening the paused player',
+  testWidgets('Android mini player fits above navigation and opens its player',
       (tester) async {
-    await _pumpShell(tester, const Size(390, 844),
+    await _pumpShell(tester, const Size(363.4, 792),
         platform: TargetPlatform.android);
-    final player = tester
-        .element(find.byType(HomeShell))
-        .read<PlayerController>() as _CurrentSongPlayer;
+    final player =
+        tester.element(find.byType(HomeShell)).read<PlayerController>();
     final dock = find.byKey(const ValueKey('mobile-mini-player-surface'));
-    final progress =
-        find.descendant(of: dock, matching: find.byType(GProgressBar));
-    expect(find.text('0:00'), findsOneWidget);
-    expect(find.text('3:00'), findsOneWidget);
-    final track = tester.getRect(progress);
-    expect(track.height, greaterThanOrEqualTo(48));
-    final gesture =
-        await tester.startGesture(track.centerLeft + const Offset(12, 0));
-    await gesture.moveTo(track.center);
-    await tester.pump();
-    await gesture.moveTo(track.center + Offset(track.width / 4, 0));
-    await tester.pump();
-    expect(player.seekCount, 0);
-    await gesture.up();
+    final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
+    expect(find.descendant(of: dock, matching: find.byType(GProgressBar)),
+        findsNothing);
+    expect(tester.getSize(dock).height, closeTo(50.6, .1));
+    expect(tester.getRect(dock).bottom,
+        lessThanOrEqualTo(tester.getRect(nav).top));
+    expect(
+        tester
+            .getSize(find.byKey(const ValueKey('mobile-mini-player-artwork')))
+            .width,
+        closeTo(36, .1));
+    final play = find.descendant(of: dock, matching: find.byTooltip('播放'));
+    await tester.tap(play);
     await tester.pumpAndSettle();
-    expect(player.seekCount, 1);
-    expect(player.position.inSeconds, closeTo(135, 5));
+    expect(player.playing, isTrue);
+    expect(find.byType(PlayerView), findsNothing);
+    await tester.tap(find.descendant(of: dock, matching: find.byTooltip('暂停')));
+    await tester.pumpAndSettle();
     expect(player.playing, isFalse);
-    expect(progress, findsOneWidget);
-
-    player.changeTrack();
+    await tester.tap(find.byKey(const ValueKey('mobile-mini-player-artwork')));
     await tester.pumpAndSettle();
-    expect(find.text('0:00'), findsOneWidget);
-    expect(find.text('--:--'), findsOneWidget);
-    await tester.tap(progress);
-    expect(player.seekCount, 1);
+    expect(find.byType(PlayerView), findsOneWidget);
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('关闭播放队列'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Android short landscape dock leaves room for music content',
@@ -180,7 +189,8 @@ void main() {
     final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
     expect(tester.getSize(dock).height, lessThanOrEqualTo(100));
     expect(tester.getCenter(mini).dy, closeTo(tester.getCenter(nav).dy, 1));
-    expect(tester.getRect(mini).right, lessThan(tester.getRect(nav).left));
+    expect(tester.getRect(mini).right,
+        lessThanOrEqualTo(tester.getRect(nav).left));
     await tester.tap(_navigationItem(tester, '资料库'));
     await tester.pumpAndSettle();
     expect(find.byType(LibraryView), findsOneWidget);
@@ -223,7 +233,7 @@ void main() {
     expect(dock, findsOneWidget);
     final originalDock = tester.element(dock);
     expect(tester.getRect(find.byType(DiscoverView)).bottom,
-        greaterThan(tester.getRect(dock).bottom));
+        greaterThanOrEqualTo(tester.getRect(dock).bottom));
     await tester.tap(_navigationItem(tester, '我的'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
@@ -581,6 +591,7 @@ class _CurrentSongPlayer extends PlayerController {
   Duration? _duration = const Duration(minutes: 3);
   String _trackId = 'responsive-preview';
   final _positions = StreamController<Duration>.broadcast();
+  bool _playing = false;
 
   @override
   Stream<Duration> get positionStream => _positions.stream;
@@ -627,7 +638,13 @@ class _CurrentSongPlayer extends PlayerController {
       );
 
   @override
-  bool get playing => false;
+  bool get playing => _playing;
+
+  @override
+  Future<void> togglePlay() async {
+    _playing = !_playing;
+    notifyListeners();
+  }
 }
 
 Finder _navigationItem(WidgetTester tester, String label) {
