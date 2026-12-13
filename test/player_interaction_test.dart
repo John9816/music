@@ -203,7 +203,10 @@ void main() {
     await tester.pumpAndSettle();
     final back = tester.getRect(find.byTooltip('返回封面'));
     final thumbnail = tester.getRect(find.byTooltip('通过封面返回'));
-    expect(thumbnail.center.dy, back.center.dy);
+    expect(back.height, 31);
+    expect(thumbnail.width, closeTo(65.1, .01));
+    expect(thumbnail.height, closeTo(65.1, .01));
+    expect(thumbnail.top, greaterThanOrEqualTo(back.bottom));
     expect(tester.takeException(), isNull);
   });
 
@@ -872,7 +875,7 @@ void main() {
     expect(find.byType(PlayerView), findsNothing);
   });
 
-  testWidgets('rapid queue taps open only one dismissible sheet',
+  testWidgets('rapid Android queue taps open only one dismissible page',
       (tester) async {
     await _pumpPlayer(tester);
     final queue = find.byTooltip('播放队列');
@@ -883,11 +886,11 @@ void main() {
 
     await tester.tap(find.byTooltip('关闭播放队列').last);
     await tester.pumpAndSettle();
-    expect(find.byType(DraggableScrollableSheet), findsNothing);
+    expect(find.byKey(const ValueKey('playback-queue-page')), findsNothing);
 
     await tester.tap(queue);
     await tester.pumpAndSettle();
-    expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('playback-queue-page')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1127,7 +1130,7 @@ void main() {
 
   testWidgets('queue sheet expands before scrolling the queue independently',
       (tester) async {
-    await _pumpPlayer(tester, queueLength: 30);
+    await _pumpPlayer(tester, queueLength: 30, platform: TargetPlatform.iOS);
     await tester.tap(find.byTooltip('播放队列'));
     await tester.pumpAndSettle();
     final sheetFinder = find.byType(DraggableScrollableSheet);
@@ -1152,7 +1155,8 @@ void main() {
   for (final queueLength in [0, 1]) {
     testWidgets('queue with $queueLength tracks still expands and dismisses',
         (tester) async {
-      await _pumpPlayer(tester, queueLength: queueLength);
+      await _pumpPlayer(tester,
+          queueLength: queueLength, platform: TargetPlatform.iOS);
       await tester.tap(find.byTooltip('播放队列'));
       await tester.pumpAndSettle();
       final sheet = find.byType(DraggableScrollableSheet);
@@ -1169,6 +1173,162 @@ void main() {
       await tester.drag(scroll, const Offset(0, 600));
       await tester.pumpAndSettle();
       expect(sheet, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Android queue fills screen and selects a scrolled song',
+      (tester) async {
+    final harness =
+        await _pumpPlayer(tester, queueLength: 30, reducedMotion: true);
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    final page = find.byKey(const ValueKey('playback-queue-page'));
+    expect(page, findsOneWidget);
+    expect(tester.getSize(page), const Size(390, 844));
+    expect(find.byType(DraggableScrollableSheet), findsNothing);
+    expect(find.text('接下来播放'), findsOneWidget);
+    expect(find.text('30 首'), findsOneWidget);
+    final rows = find.descendant(of: page, matching: find.byType(Scrollable));
+    await tester.drag(rows, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('定位当前播放歌曲'));
+    await tester.pumpAndSettle();
+    final song = find.byKey(const ValueKey(('netease', '1', 1)));
+    await tester.tap(song);
+    await tester.pumpAndSettle();
+    expect(harness.player.queueIndex, 1);
+    await tester.tap(find.byTooltip('关闭播放队列'));
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android queue clears only after confirmation', (tester) async {
+    final harness = await _pumpPlayer(tester, queueLength: 3);
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('清空播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(harness.player.queue.length, 3);
+    await tester.tap(find.byTooltip('清空播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(harness.player.queue, isEmpty);
+    expect(find.text('播放队列为空'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rapid queue clear taps show one confirmation', (tester) async {
+    await _pumpPlayer(tester, queueLength: 3);
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    final clear = tester.getCenter(find.byTooltip('清空播放队列'));
+    await tester.tapAt(clear);
+    await tester.tapAt(clear);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.byTooltip('清空播放队列'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [const Size(320, 700), const Size(812, 375)]) {
+    testWidgets('Android full queue fits $size with 2x text', (tester) async {
+      await _pumpPlayer(tester,
+          queueLength: 30, size: size, textScale: 2, reducedMotion: true);
+      await tester.ensureVisible(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('playback-queue-page')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('关闭播放队列'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('playback-queue-page')), findsNothing);
+    });
+  }
+
+  testWidgets('Android queue saves all captured tracks to the new playlist',
+      (tester) async {
+    final saved = <String>[];
+    _handleRequest = (request) async {
+      if (request.method == 'POST' &&
+          request.url.path == '/api/user/music/playlists') {
+        return _response(const {'id': 'saved-queue', 'name': '今晚的歌'});
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/items')) {
+        saved.add((jsonDecode(request.body) as Map)['songId'].toString());
+        return _response(const {});
+      }
+      return _response(const {'items': []});
+    };
+    await _pumpPlayer(tester, queueLength: 3, loggedIn: true);
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('存为歌单'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.descendant(
+            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+        '今晚的歌');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('创建'));
+    await tester.pumpAndSettle();
+    expect(saved, ['0', '1', '2']);
+    expect(find.text('已将 3 首歌曲存为歌单“今晚的歌”'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final pauseAtCreate in [true, false]) {
+    testWidgets(
+        'queue save stops on a same-token session at create=$pauseAtCreate',
+        (tester) async {
+      final gate = Completer<http.Response>();
+      final saved = <String>[];
+      var creating = false;
+      _handleRequest = (request) async {
+        if (request.method == 'POST' &&
+            request.url.path == '/api/user/music/playlists') {
+          creating = true;
+          if (pauseAtCreate) return gate.future;
+          return _response(const {'id': 'saved'});
+        }
+        if (request.method == 'POST' && request.url.path.endsWith('/items')) {
+          saved.add((jsonDecode(request.body) as Map)['songId'].toString());
+          return gate.future;
+        }
+        return _response(const {'items': []});
+      };
+      await _pumpPlayer(tester, queueLength: 3, loggedIn: true);
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      final auth = tester
+          .element(find.byKey(const ValueKey('playback-queue-page')))
+          .read<AuthController>() as _InteractionAuth;
+      await tester.tap(find.byTooltip('存为歌单'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.descendant(
+              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+          '会话测试');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('创建'));
+      await tester.pumpAndSettle();
+      expect(creating, isTrue);
+      expect(saved, pauseAtCreate ? isEmpty : ['0']);
+      auth.replaceSession();
+      gate.complete(_response(const {'id': 'saved'}));
+      await tester.pumpAndSettle();
+      expect(saved, pauseAtCreate ? isEmpty : ['0']);
+      expect(find.textContaining('已将'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1441,6 +1601,15 @@ class _InteractionAuth extends AuthController {
   _InteractionAuth(this.loggedIn);
 
   final bool loggedIn;
+  int _generation = 0;
+
+  @override
+  int get sessionGeneration => _generation;
+
+  void replaceSession() {
+    _generation++;
+    notifyListeners();
+  }
 
   @override
   String? get token => loggedIn ? 'interaction-token' : null;
@@ -1452,6 +1621,7 @@ class _InteractionPlayer extends PlayerController {
         super(settings: settings);
 
   final List<Song> _queue;
+  int _queueIndex = 0;
   Song _current = _song();
   bool _playing = false;
   Duration _position = const Duration(seconds: 60);
@@ -1474,7 +1644,21 @@ class _InteractionPlayer extends PlayerController {
   List<Song> get queue => _queue;
 
   @override
-  int get queueIndex => 0;
+  int get queueIndex => _queueIndex;
+
+  @override
+  Future<void> playAt(int index) async {
+    _queueIndex = index;
+    _current = _queue[index];
+    notifyListeners();
+  }
+
+  @override
+  Future<void> stopAndClear({bool clearSavedPlayback = false}) async {
+    _queue.clear();
+    _queueIndex = -1;
+    notifyListeners();
+  }
 
   @override
   bool get loading => false;

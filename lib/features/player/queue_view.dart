@@ -3,15 +3,23 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api/user_api.dart';
+import '../../core/auth/auth_controller.dart';
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/song_action_menu.dart';
+import '../../widgets/playback_mode_button.dart';
+import '../playlists/create_playlist_dialog.dart';
 import '../search/artist_names_link.dart';
 
-/// 弹出播放队列面板（底部弹层，不再整窗跳转）
+/// Android uses a full page; other platforms retain the resizable sheet.
 Future<void> showQueueSheet(BuildContext context) {
+  if (PlatformMotion.isAndroid(context)) {
+    return Navigator.of(context, rootNavigator: true).push<void>(
+        buildAppRoute<void>(context, (_) => const PlaybackQueuePage()));
+  }
   final overlayContext = Navigator.of(context, rootNavigator: true).context;
   return showModalBottomSheet<void>(
     context: overlayContext,
@@ -36,6 +44,356 @@ Future<void> showQueueSheet(BuildContext context) {
           _QueueSheet(scrollController: scrollController),
     ),
   );
+}
+
+class PlaybackQueuePage extends StatefulWidget {
+  const PlaybackQueuePage({super.key});
+
+  @override
+  State<PlaybackQueuePage> createState() => _PlaybackQueuePageState();
+}
+
+class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
+  final _scroll = ScrollController();
+  bool _saving = false;
+  bool _clearing = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  double get _rowHeight => math.max(
+      52.6,
+      MediaQuery.textScalerOf(context).scale(15) * 1.2 +
+          MediaQuery.textScalerOf(context).scale(12) * 1.2 +
+          14);
+
+  void _message(String message) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _setMode(PlaybackMode mode) async {
+    try {
+      await context.read<PlayerController>().setPlaybackMode(mode);
+    } catch (_) {
+      if (mounted) _message('暂时无法切换播放模式，请重试');
+    }
+  }
+
+  void _locateCurrent() {
+    if (!_scroll.hasClients) return;
+    final index = context.read<PlayerController>().queueIndex;
+    if (index < 0) return;
+    final offset =
+        (index * _rowHeight).clamp(0.0, _scroll.position.maxScrollExtent);
+    final duration = PlatformMotion.duration(context, Motion.normal);
+    if (duration == Duration.zero) {
+      _scroll.jumpTo(offset);
+    } else {
+      _scroll.animateTo(offset, duration: duration, curve: Motion.standard);
+    }
+  }
+
+  Future<void> _clearQueue() async {
+    if (_clearing) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清空播放队列？'),
+        content: const Text('当前播放也会停止。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('清空')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _clearing = true);
+    try {
+      await context
+          .read<PlayerController>()
+          .stopAndClear(clearSavedPlayback: true);
+    } catch (_) {
+      if (mounted) _message('清空播放队列失败，请重试');
+    } finally {
+      if (mounted) setState(() => _clearing = false);
+    }
+  }
+
+  Future<void> _saveQueue() async {
+    if (_saving) return;
+    final auth = context.read<AuthController>();
+    final token = auth.token;
+    final session = auth.sessionGeneration;
+    bool currentSession() =>
+        mounted && auth.token == token && auth.sessionGeneration == session;
+    if (token == null) {
+      _message('请先登录后再存为歌单');
+      return;
+    }
+    final songs = List<Song>.of(context.read<PlayerController>().queue);
+    if (songs.isEmpty) return;
+    setState(() => _saving = true);
+    var saved = 0;
+    try {
+      final name = await showDialog<String>(
+          context: context, builder: (_) => const CreatePlaylistDialog());
+      if (name == null || !currentSession()) return;
+      final api = UserApi();
+      final playlist = await api.createPlaylist(name, null, token);
+      if (!currentSession()) return;
+      final nested = playlist['playlist'];
+      final id = playlist['id'] ??
+          playlist['playlistId'] ??
+          (nested is Map ? nested['id'] : null);
+      if (id == null) throw StateError('Missing playlist id');
+      for (final song in songs) {
+        if (!currentSession()) return;
+        await api.addSongToPlaylist(id.toString(), song, token);
+        if (!currentSession()) return;
+        saved++;
+      }
+      if (currentSession()) {
+        _message('已将 $saved 首歌曲存为歌单“$name”');
+      }
+    } catch (_) {
+      if (currentSession()) {
+        _message(saved == 0 ? '存为歌单失败，请重试' : '已保存 $saved 首歌曲，其余歌曲保存失败');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = context.read<PlayerController>();
+    final queue = context.select<PlayerController, List<Song>>((p) => p.queue);
+    final index = context.select<PlayerController, int>((p) => p.queueIndex);
+    final current = context.select<PlayerController, Song?>((p) => p.current);
+    final mode =
+        context.select<PlayerController, PlaybackMode>((p) => p.playbackMode);
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      key: const ValueKey('playback-queue-page'),
+      backgroundColor: scheme.surfaceContainerLowest,
+      body: SafeArea(
+        child: Column(children: [
+          SizedBox(
+              height: 44,
+              child: Row(children: [
+                GToolbarButton(
+                    icon: Icons.keyboard_arrow_down_rounded,
+                    tooltip: '关闭播放队列',
+                    onTap: () => Navigator.of(context).pop()),
+                const Expanded(
+                    child: Text('播放队列', textAlign: TextAlign.center)),
+                const SizedBox(width: 44),
+              ])),
+          if (current != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+              child: Row(children: [
+                AsyncCover(url: current.album.picUrl, size: 65.1, radius: 6),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(current.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 22.6, height: 1.2)),
+                    const SizedBox(height: 5),
+                    ArtistNamesLink(
+                        artists: current.artists,
+                        source: current.source,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13, color: scheme.onSurfaceVariant)),
+                  ],
+                )),
+              ]),
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              _QueueModeChip(
+                icon: mode == PlaybackMode.shuffle
+                    ? Icons.shuffle_rounded
+                    : Icons.arrow_forward_rounded,
+                label: mode == PlaybackMode.shuffle ? '随机播放' : '顺序播放',
+                modes: const [PlaybackMode.sequential, PlaybackMode.shuffle],
+                onSelect: _setMode,
+              ),
+              _QueueModeChip(
+                  icon: mode.icon,
+                  label: mode == PlaybackMode.sequential
+                      ? '不循环'
+                      : mode == PlaybackMode.singleLoop
+                          ? '单曲循环'
+                          : '列表循环',
+                  modes: const [
+                    PlaybackMode.sequential,
+                    PlaybackMode.listLoop,
+                    PlaybackMode.singleLoop
+                  ],
+                  onSelect: _setMode),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+            child: Row(children: [
+              Expanded(
+                  child: Text('接下来播放',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 18))),
+              Text('${queue.length} 首',
+                  style:
+                      TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+              const SizedBox(width: 8),
+              _QueueAction(
+                  icon: Icons.my_location_rounded,
+                  label: '定位当前播放歌曲',
+                  onTap: queue.isEmpty ? null : _locateCurrent),
+              _QueueAction(
+                  icon: Icons.playlist_add_rounded,
+                  label: _saving ? '正在存为歌单' : '存为歌单',
+                  onTap: queue.isEmpty || _saving ? null : _saveQueue),
+              _QueueAction(
+                  icon: Icons.delete_outline_rounded,
+                  label: '清空播放队列',
+                  onTap: queue.isEmpty || _clearing ? null : _clearQueue),
+            ]),
+          ),
+          Expanded(
+              child: queue.isEmpty
+                  ? const Center(child: Text('播放队列为空'))
+                  : ListView.builder(
+                      controller: _scroll,
+                      itemExtent: _rowHeight,
+                      itemCount: queue.length,
+                      itemBuilder: (context, i) {
+                        final song = queue[i];
+                        final selected = i == index;
+                        return Semantics(
+                          selected: selected,
+                          button: true,
+                          label:
+                              '${selected ? '正在播放' : '播放'}${song.name}，${song.artistNames}',
+                          child: GPressScale(
+                            key: ValueKey((song.source, song.id, i)),
+                            onTap: () => player.playAt(i),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 14),
+                              child: Row(children: [
+                                AsyncCover(
+                                    url: song.album.picUrl,
+                                    size: 39.7,
+                                    radius: 4),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                    child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(song.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 15,
+                                            height: 1.2,
+                                            color: selected
+                                                ? scheme.primary
+                                                : scheme.onSurface)),
+                                    const SizedBox(height: 2),
+                                    ArtistNamesLink(
+                                        artists: song.artists,
+                                        source: song.source,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.2,
+                                            color: scheme.onSurfaceVariant)),
+                                  ],
+                                )),
+                                if (selected) const _NowPlayingEQ(),
+                                SongActionButton(
+                                    song: song,
+                                    queueIndex: i,
+                                    onPlay: () => player.playAt(i)),
+                              ]),
+                            ),
+                          ),
+                        );
+                      },
+                    )),
+        ]),
+      ),
+    );
+  }
+}
+
+class _QueueModeChip extends StatelessWidget {
+  const _QueueModeChip(
+      {required this.icon,
+      required this.label,
+      required this.modes,
+      required this.onSelect});
+  final IconData icon;
+  final String label;
+  final List<PlaybackMode> modes;
+  final ValueChanged<PlaybackMode> onSelect;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<PlaybackMode>(
+        tooltip: label,
+        onSelected: onSelect,
+        itemBuilder: (_) => [
+          for (final mode in modes)
+            PopupMenuItem(value: mode, child: Text(mode.label))
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(22)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 18),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 13)),
+          ]),
+        ),
+      );
+}
+
+class _QueueAction extends StatelessWidget {
+  const _QueueAction(
+      {required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: label,
+        onPressed: onTap,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 28.9, height: 40),
+        icon: Icon(icon, size: 22),
+      );
 }
 
 class _QueueSheet extends StatelessWidget {
