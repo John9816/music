@@ -1,84 +1,87 @@
-# Handoff Summary — DuckMusic ↔ TuneFreeNext 1:1 UI 对齐（Session #30）
+# Handoff — DuckMusic ↔ TuneFreeNext 手机界面对齐
 
-> 用途：会话交接。新会话开头贴「读 docs/handoff/duckmusic-1to1.md，继续里面的工作」。
-> 参考基线文档：docs/superpowers/research/2026-11-07-tunefree-control-alignment.md
+> 更新：2026-12-13。继续工作时先读第 4 节“下一步”，不要重做已提交项。
+> 参考基线：`docs/superpowers/research/2026-11-07-tunefree-control-alignment.md`。
+> 本轮计划：`docs/superpowers/plans/2026-12-13-tunefree-1to1-continuation.md`。
 
-## 1. 目标与验收标准（任务目标）
-- 目标：让 DuckMusic（Flutter，`lib/`）在布局 / 特效 / 配色 / 控件上 **1:1 照抄**手机里 TuneFreeNext 4.3.9（TFN）的体验。
-- 验收：逐屏对照 TFN 真机截图与 DuckMusic 实测，间距 / 尺寸 / 颜色 / 文案 / 语义在容差内一致；`flutter test` 全绿。
-- ⚠ 政策边界：允许在真机上观察并对齐**外观与行为**；**不允许**拷贝 TFN 源码 / 资源，也不得声称"逐行克隆代码"。
+## 1. 目标和边界
+
+按已采集的 TuneFreeNext 4.3.9 手机外观和行为对齐 DuckMusic Flutter 页面；使用现有真实数据和控制器能力。可以观察外观、交互和尺寸，不复制第三方源码或资源。
+
+本轮已完成现有能力范围的界面改动，全量测试通过并安装开发版。**尚不能声称所有交互或逐像素完整 1:1**：部分参考能力缺少当前接口，完整真机逐屏视觉验收还未完成。
 
 ## 2. 当前状态
-- 阶段：**进行中**（会话 #30 未产生任何代码改动，上一轮在动手前被用户中止）。
-- 停在：准备开始编辑 `lib/features/player/player_view.dart`（Gap #1 播放页）；所有目标代码已逐行读取确认，无需重读。
-- 最后 commit：`c4e90a1` — checkpoint: TFN 1:1 UI 对齐前基线。
-- 工作区：干净；仅 `docs/handoff/`（本文件所在目录）未跟踪。历史提交链 `c4e90a1 ← 77235ec ← 9713f10 ← bd2d9ee ← bbcdfb5 ← 37a5858 ← 0da8599`。
-- 真机：`adb devices` → `3B66B9021S800000 device`（PYF110 ColorOS，1272×2772px，1dp=3.5px），已连接，无需 fallback 环境。
 
-## 3. 已完成
-- [x] TFN 4.3.9 真机参考采集完成：`build/qa/tunefree-1to1-2026-12-12/`（`phone/` 46 个截图+UI dump，`duck/` 对照，`cap.sh`/`parse.py`/`sample.py` 工具）。
-- [x] TFN 4.3.9 逐屏尺寸/配色规格已提取（见第 7 节"已知问题/坑"顶部规格表）。
-- [x] DuckMusic 播放页 / 导航 / mini player / 队列 / 我的 / 设置 关键控件源码已逐行核对（见第 6 节文件表）。
-- [x] 会话 #25 的 UI 改动与测试工具链已固化为基线 commit `c4e90a1`（`flutter test` 全绿 842 通过，~41s）。
-- 已排除方案：`view_image`（本机不允许查看截图，改用 XML dump + `sample.py` 取色）；`read` 工具（不可用，改用 `sed -n`）；直接 `sudo xcodebuild -license`（改为 fallback 环境绕过）。
+- 分支：`flutter-migration`。本轮实际起点是 `3b22c4a`，并非旧交接里的 `c4e90a1`。
+- 最新代码 checkpoint：`5c65d43`。
+- 全量 `flutter test --no-pub`：**873/873 passed**（2026-12-13，约39秒，日志 `/private/tmp/duck-full-tests-verified.log`）。
+- 整个 `lib` / `test` 静态分析：`No issues found!`；20 个整合文件格式检查无变化；`git diff --check` 通过。
+- Android arm64 debug APK 构建成功：`build/app/outputs/flutter-apk/app-debug.apk`；`adb install -r` 已成功更新真机开发版 `com.music.player.debug`。没有发布 Release、改版本或清除用户数据。
+- 已授权真机 `3B66B9021S800000` 已连接：1272×2772px，560dpi，即3.5px/dp。此次采集时手机为浅色/跟随系统设置，保留原偏好。
+- 用户原有未跟踪 `docs/handoff/TEMPLATE.md` 未改动，不要误提交。
 
-## 4. 未完成 / 下一步（按优先级）
-1. **Gap #1 播放页**（`lib/features/player/player_view.dart`，3110 行）：
-   - `_PlayerUtilityTray`(L1176)/`_PlayerUtilityAction`(L1195)：Android 3 个 pill → 3 个裸 ~40dp 图标；文案 歌词→显示歌词 / 设备→音频输出 / 队列→播放队列。
-   - `_MobileControls`(L1074)：在 transport 行下方、`_PlayerUtilityTray` 上方新增全宽音量 SeekBar（~311dp，复用 `_VolumeBar` 模式，`player.volume`/`setVolume`，语义 `{pct}%, 播放器音量`）。
-   - `_MobileProgressRow`：把时间并入 `GProgressBar` 的 semanticLabel（`已播,总时长总时长`）。
-   - `_MobilePlayerTopBar`(L955)：高度 48→31dp。`_MobileCoverStage`(L1050)：去掉 Android `maxWidth/1.33` 上限，海报全宽（~363×417dp）。
-   - transport 尺寸→上一首 57.7 / 播放 72.6 / 下一首 57.7dp；`_PosterNextLine`(L1295) 可选补 `词：xxx` 署名。
-2. **Gap #2 底部导航 4→3 tab**（探索/资料库/我的，121.1dp）：改 `lib/features/home/mobile_navigation.dart`（去"搜索"、widthFactor→.333、对齐→`Alignment(selected-1,0)`）+ `home_shell.dart` 的 `_BottomNav`（~L1720–1830）用 `_tabToPageIndex`；搜索入口移到顶栏 `_focusSearch()`(L264)。
-3. **Gap #3 mini player/导航冲突**：`mini_player.dart` 让 minibar 50.6dp 干净地浮在导航上方。
-4. **Gap #4 播放队列**：底部 sheet → 全屏；模式 chips、"接下来播放 + N 首"、定位当前/存为歌单/清空 28.9dp、行 52.6dp cover 39.7dp；更新 `showQueueSheet` 调用方。
-5. **Gap #5 我的**：编辑资料卡片 + 听歌数据报告卡片 + 账户分组 + 设置分组（`profile_view.dart`）。
-6. **Gap #6 新建 外观与显示 + 播放设置 页**（用 SettingsController flags + `settings_components.dart` 的 Section/Group/Row/Switch/`showSettingsPicker`）。
-7. **Gap #7 首页分区**（`home_view.dart` 622L 未读）：专属精选/最近播放/此刻想听/精选歌单/常听艺人的新作/新歌速递。
-8. **Gap #8 配色**：TFN 背景 #1A1A1D/#18181B、卡片 ~#272729、强调粉 #EC356F（Duck 现 #101113 系 + #FF375F）。
-9. **Gap #9 歌词大视图**：bar 31dp + cover 65.1dp + title 22.6dp + 艺人 chip。
+## 3. 已完成：不要重复
 
-## 5. 关键决策与约束
-- 决策：先做 Gap #1 播放页（用户最直观、改动集中在一个文件），每完成一个 Gap 提交一次 checkpoint。
-- 用户要求：**"直接照抄…1:1 的"**；已授权用 ADB 真机截图对齐；未要求逐行克隆代码。
-- 不要改：TFN 的源码 / 资源；不要声称代码级克隆。会话 #30 中止前**无任何代码改动**，动手前先与用户确认是否仍从 Gap #1 开始或有优先级调整。
+| 项目 | 最终行为 | checkpoint |
+| --- | --- | --- |
+| Gap 1 播放页 | Android 31dp顶栏、57.7/72.6/57.7dp transport、38dp音量Slider、三个40dp裸工具图标、进度时间语义；音量失败消息按最新更新合并 | `ee49912` |
+| Gap 2 / 3 导航与mini player | 探索/资料库/我的三tab，顶栏搜索进入原搜索页；50.6dp integrated minibar、36dp封面，只有播放/下一首按钮，位于45.1dp导航上方；安全区/横屏/大字体适配 | `3026b95` |
+| Gap 4 队列 | Android全屏，其他平台保留原draggable sheet；真实选歌/定位/模式/保存整个队列/确认清空；52.6dp行与39.7dp封面；零动画直接定位，保存检查token和sessionGeneration | `dec146a` |
+| Gap 5 / 6 我的与设置 | 编辑资料、真实报告入口、账户/设置分组；独立外观与显示/播放设置页，现有开关持久化与音源独立音质，保留会员会话保护和资料库入口 | `9d6ca12` |
+| Gap 7 首页 | **实际使用的 DiscoverView**按专属精选→最近播放→此刻想听→精选歌单→常听艺人的新作→新歌速递排序；真实历史、推荐歌单与歌曲，缓存/空态/独立重试；历史检查同token新会话 | `054e929` |
+| Gap 8 配色 | 深色背景#1A1A1D、顶栏#18181B、卡片#272729、默认粉#EC356F、minibar#391F26、navbar#221D20；标准Android暗色chrome为实色，保留其他已存强调色与固定品牌绿 | `054e929` / `3026b95` |
+| Gap 9 歌词 | Android 31dp返回区域、65.1dp封面、22.6dp标题及歌手chip；封面/返回按钮恢复封面页，歌词状态保留；横屏与2倍字体可用 | `055396b` |
+| 整合修复 | 浅色队列艺人/计数字体、淡色强调选中标题满足4.5对比度；旧视觉fixture按真实全屏背景/新路由更新，保留像素、可读性和交互断言 | `5c65d43` |
 
-## 6. 关键文件
-| 文件 | 作用 |
-| --- | --- |
-| `lib/features/player/player_view.dart` | 播放页（3110 行，Gap #1 主战场；控件行号见第 4 节） |
-| `lib/features/player/mini_player.dart` | mini player + `_VolumeBar`(L1104) 复用模式 |
-| `lib/features/home/mobile_navigation.dart` | 底部导航（171 行，Gap #2 改 3 tab） |
-| `lib/features/home/home_shell.dart` | 外壳/页面路由/`_BottomNav`（1918 行） |
-| `lib/features/home/home_view.dart` | 首页分区（622 行，Gap #7） |
-| `lib/widgets/glass.dart` | GProgressBar/GPressScale/GToolbar 等（2018 行） |
-| `lib/features/settings/settings_components.dart` | Section/Group/Row/Switch/showSettingsPicker |
-| `lib/features/settings/settings_view.dart` | 现有设置页（无 外观/播放设置，需新建） |
-| `lib/features/profile/profile_view.dart` | 我的（Gap #5） |
-| `lib/core/theme/app_theme.dart` | 主题/配色（Gap #8，611 行） |
-| `lib/widgets/playback_mode_button.dart` | 播放模式按钮 |
-| `build/qa/tunefree-1to1-2026-12-12/` | TFN 参考采集 + cap.sh/parse.py/sample.py |
+定向证据：播放器98项、个人中心/设置36项、首页/主题46项、最终视觉/overlay/sticky fixture51项通过；均已进行独立复查。最终以873项全量通过为准。
 
-## 7. 已知问题 / 坑
-- **TFN 4.3.9 关键规格（px@1272×2772；dp=px÷3.5）**：
-  - 播放页：bar 31dp；海报 ~363×417dp 全宽（点击→歌词）；"下一句" 33×15dp + "词：xxx" 署名；喜欢/更多 39.7dp 圆 white.14；SeekBar 311×54dp（时间在 desc 内）；transport 上一首 57.7/播放 72.6/下一首 57.7dp；音量 SeekBar 311×38dp（transport 与底部图标之间，语义 `{pct}%, 播放器音量`）；底部 3 裸图标 显示歌词/音频输出/播放队列 40×39.7dp，中心 x=109.4/181.7/254dp。
-  - 导航：3 tab 121.1dp；mini player 50.6dp，cover 36dp。
-  - 队列：全屏；行 52.6dp cover 39.7dp；模式/操作图标 28.9–39.7dp。
-- **颜色原始采样**：TFN 顶栏 #18181B、背景 #1A1A1D、强调 #EC356F、minibar #391F26、navbar #221D20；Duck 顶栏 #0E1115、背景 #101317；Duck tokens bg #101113、surface #111113、surfaceRaised #1B1D21、surfaceHigh #2C2C2E、brand 绿 #2FD365、律动红 #FF375F。
-- **环境限制**：
-  - `view_image` 不可用 → 用 XML dump（`parse.py`）+ `sample.py` 取色；`read` 工具不可用 → 用 `sed -n 'A,Bp' file`。
-  - git/flutter 需 fallback 环境（Xcode license 未接受）：`export PATH="/Users/wangweijie/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:$PATH"` + `export DEVELOPER_DIR=/Library/Developer/CommandLineTools`；**adb 不需要** fallback。
-  - `python3` shim 坏 → 用 `~/.pyenv/versions/3.13.14/bin/python3`；macOS grep 无 `-P`；`exec` 偶发 `unsupported call: exec` → 重试。
+原采集 `build/qa/tunefree-1to1-2026-12-12/phone/` 没有重做。新开发版有限真机证据在 `build/qa/tunefree-1to1-2026-12-13/duck/`：
 
-## 8. 环境与验证
-- 测试（基线 All tests passed! +842，~41s）：
-  ```
-  export PATH="/Users/wangweijie/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:$PATH"
-  export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-  cd /Users/wangweijie/projects/xcode/DuckMusic && /Users/wangweijie/development/flutter/bin/flutter test
-  ```
-- 真机启动：TFN `am start -n com.sayqz.tunefreenext.app/.MainActivity`；DuckMusic `monkey -p com.music.player.debug -c android.intent.category.LAUNCHER 1`。dump：`adb -s 3B66B9021S800000 shell uiautomator dump /sdcard/d.xml && ... cat`；唤醒 `input keyevent KEYCODE_WAKEUP`；tap 后 sleep ≥3s。
-- 导航坐标：DuckMusic 探索[196,2604] 搜索[489,2604] 资料库[783,2604] 我的[1076,2604]；TFN 探索[212,2637] 资料库[636,2637] 我的[1060,2637]。
+- `01-home.xml`：确认三tab各121.1dp、45.1dp导航和搜索入口。
+- `03-current.xml/png`：实际浅色个人中心，编辑资料卡104dp、报告78dp、账户行约45dp。
+- `02-player.png`：播放器当时沿用用户原皮肤，仅作为观察记录，没有对应同步XML，不用于量尺或完整像素验收。采集中前台切到其他应用的一份XML已丢弃。
 
-## 9. 给新会话的第一条消息
-> 读 docs/handoff/duckmusic-1to1.md，从第 4 节"下一步"开始。先确认用户是否仍从 Gap #1（播放页）开始；所有播放页目标代码已逐行读取，无需重读。
+## 4. 下一步：只做尚未完成的部分
+
+1. **补完整逐屏视觉验收**：用现有参考对照新版首页、经典/海报播放页、歌词、全屏队列、我的、外观/播放设置。在可稳定操作真机时检查深色与浅色，不把当前用户皮肤或实时数据差异当作参考尺寸。当前真机截图只验证了有限布局；dark颜色有widget绘制测试，尚无本轮稳定真机逐点采色。
+2. **解决真实能力缺口**，需先确认可用后端/原生能力再实现，不能新增假开关或样例统计：
+   - 常听艺人新作没有接口，页面明确显示暂时无法获取。当前 `getDailyRecommend` 实际调用匿名 `/api/v1/music/new`，不是个性化推荐；推荐歌单也为匿名推荐。
+   - 邀请奖励、“我的分享”列表没有已实现接口；参考节奏响应、与其他应用同时播放、常亮、TTML优先、蓝牙歌词、资料库分类排序、歌单同步/插入位置缺少控制器/runtime能力。本轮明确停用或省略，未冒充其他功能。
+3. **已有报告页的错误状态**：`lib/features/settings/listening_ranking_view.dart` 的个人时长请求失败仍回退零值，是原有逻辑，本轮只复用入口。若继续完善报告，先补真实失败与会话保护测试，再取消伪零值回退。个人中心卡片没有制造歌曲数/时长。
+4. **推荐歌单多页细化验证**：当前加载器按真实source/string detail ID分页，已复查推进与终止；现有新增测试只覆盖单页，后续补多页与中途失败证据。
+
+以上是继续项，不要重新实现已提交Gap 1–9的支持范围，也不要再要求用户确认是否从Gap 1开始。用户已经授权直接继续、ADB验证与checkpoint。
+
+## 5. 关键文件与决定
+
+- `lib/features/home/home_shell.dart` 当前首页是 **DiscoverView**；`home_view.dart` 未用于这个首页，不能只改死代码。
+- `lib/features/discover/discover_view.dart`：Android <840dp包含横屏的新首页分区；iOS/桌面沿用原hero/专辑/每日推荐结构。
+- `lib/features/player/player_view.dart`：手机播放器与歌词信息头部；`queue_view.dart`：Android全屏队列；`mini_player.dart`：integrated与非integrated路径。
+- `lib/features/profile/profile_view.dart` 与 `lib/features/settings/{settings_view,appearance_settings_view,playback_settings_view}.dart`：个人中心与设置路由。
+- `lib/core/theme/{app_theme,design_tokens}.dart`、`lib/widgets/{music_glass_surface,system_chrome,glass}.dart`：深色表面/共享chrome。
+- `SettingsController` 本轮只改默认accent及缺省回退为rhythmRed，没有扩展不支持的flags。
+- 三tab主页面映射使用 `_tabToPageIndex`，搜索仍是保留状态的原页面，由探索顶栏 `_focusSearch()` 进入。
+
+## 6. 参考规格和工具坑
+
+- 参考播放页正确文件是 `phone/01-player.xml`；`09-player2.xml` 实际是探索页。
+- 参考播放页：bar31dp；海报约363×417dp；transport57.7/72.6/57.7dp；音量311×38dp；三个工具图标40dp，中心x=109.4/181.7/254dp。歌词header：bar31、cover65.1、title22.6dp。
+- mini player50.6dp，cover36dp；导航每tab121.1dp，导航条45.1dp。队列行52.6dp，cover39.7dp。
+- 原始暗色：顶栏#18181B、背景#1A1A1D、卡片#272729、强调#EC356F、minibar#391F26、navbar#221D20。
+- XML解析/取色复用原目录 `parse.py` / `sample.py`，Python使用 `/Users/wangweijie/.pyenv/versions/3.13.14/bin/python3`。
+- 播放状态存在持续动画时不要无限 `pumpAndSettle`；暂停或bounded pump。seman­tics handle用try/finally dispose。
+- 手机设置子页已重组；旧测试不能再要求所有开关直接出现在SettingsView。Android队列也不能再断言BottomSheet/DraggableScrollableSheet。
+
+## 7. 环境与复验命令
+
+Flutter缓存在工作区之外，需正规工具授权；git/Xcode采用fallback环境。**PATH还要包含Flutter bin**，否则打包测试的shell子进程找不到dart。
+
+```sh
+env PATH=/Users/wangweijie/development/flutter/bin:/Users/wangweijie/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin DEVELOPER_DIR=/Library/Developer/CommandLineTools /Users/wangweijie/development/flutter/bin/flutter test --no-pub --reporter expanded
+```
+
+构建验证（不发布）：同一env前缀后执行 `flutter build apk --debug --no-pub --target-platform android-arm64`。构建日志 `/private/tmp/duck-1to1-apk-build.log`。
+
+静态分析：`/Users/wangweijie/development/flutter/bin/cache/dart-sdk/bin/dart analyze lib test`。
+
+ADB：`adb -s 3B66B9021S800000 ...`。当前开发包 `com.music.player.debug`；不要清用户数据。采集时先确认XML package确为此包，截图与XML尽量同一次执行，前台变化的证据不能混用。
