@@ -585,7 +585,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
                                     skin: skin,
                                     lrc: state.$1,
                                     visible: !lyrics,
-                                    topInset: padding.top + 48,
+                                    topInset: padding.top + (android ? 31 : 48),
                                     bottomInset: wide
                                         ? padding.bottom + 16
                                         : _stageBottomInset,
@@ -966,7 +966,7 @@ class _MobilePlayerTopBar extends StatelessWidget {
       final scheme = Theme.of(context).colorScheme;
       final android = PlatformMotion.isAndroid(context);
       return SizedBox(
-          height: 48,
+          height: android ? 31 : 48,
           child: Stack(children: [
             Positioned.fill(
                 child: Tooltip(
@@ -1059,8 +1059,10 @@ class _MobileCoverStage extends StatelessWidget {
           math.min(math.min(constraints.maxWidth - 48, 420.0),
               constraints.maxHeight - 16));
       final android = PlatformMotion.isAndroid(context);
-      final coverSize =
-          android ? math.min(size, constraints.maxWidth / 1.33) : size;
+      final coverSize = android
+          ? math.max(0.0,
+              math.min(constraints.maxWidth / 1.23, constraints.maxHeight - 16))
+          : size;
       final cover = RepaintBoundary(
         child: AnimatedSongArtwork(song: song, size: coverSize),
       );
@@ -1091,6 +1093,7 @@ class _MobileControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final player = context.read<PlayerController>();
+    final android = PlatformMotion.isAndroid(context);
     final state = context.select<PlayerController, (bool, bool, String?)>(
         (p) => (p.playing, p.loading, p.effectiveQuality));
     final requested = context.select<SettingsController, String>(
@@ -1099,7 +1102,8 @@ class _MobileControls extends StatelessWidget {
         child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 500),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(28, compact ? 0 : 16, 28, compact ? 0 : 8),
+        padding: EdgeInsets.fromLTRB(android ? 25.4 : 28, compact ? 0 : 16,
+            android ? 25.4 : 28, compact ? 0 : 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (error != null)
             _PlaybackErrorBanner(
@@ -1125,7 +1129,7 @@ class _MobileControls extends StatelessWidget {
                       icon: CupertinoIcons.backward_end_fill,
                       tooltip: '上一首',
                       size: 28,
-                      buttonSize: 56,
+                      buttonSize: android ? 57.7 : 56,
                       onTap: player.previous),
                   _PlayPauseButton(
                       playing: state.$1,
@@ -1140,17 +1144,22 @@ class _MobileControls extends StatelessWidget {
                       icon: CupertinoIcons.forward_end_fill,
                       tooltip: '下一首',
                       size: 28,
-                      buttonSize: 56,
+                      buttonSize: android ? 57.7 : 56,
                       onTap: player.next),
                 ]),
           ),
-          SizedBox(height: compact ? 6 : 12),
+          if (android) ...[
+            const SizedBox(height: 4),
+            const _MobileVolumeBar(),
+            const SizedBox(height: 2),
+          ] else
+            SizedBox(height: compact ? 6 : 12),
           _PlayerUtilityTray(children: [
             _PlayerUtilityAction(
                 icon: Icons.lyrics_outlined,
                 label: '歌词',
                 compact: compact,
-                tooltip: '查看歌词',
+                tooltip: android ? '显示歌词' : '查看歌词',
                 onTap: onLyrics),
             _PlayerUtilityAction(
                 icon: PlatformMotion.isAndroid(context)
@@ -1158,7 +1167,7 @@ class _MobileControls extends StatelessWidget {
                     : Icons.airplay_rounded,
                 label: '设备',
                 compact: compact,
-                tooltip: '播放设备',
+                tooltip: android ? '音频输出' : '播放设备',
                 onTap: onDevice),
             _PlayerUtilityAction(
                 icon: Icons.queue_music_rounded,
@@ -1186,8 +1195,14 @@ class _PlayerUtilityTray extends StatelessWidget {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 5),
-      child:
-          Row(children: [for (final child in children) Expanded(child: child)]),
+      child: Center(
+        child: SizedBox(
+          width: 184.6,
+          child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: children),
+        ),
+      ),
     );
   }
 }
@@ -1210,6 +1225,15 @@ class _PlayerUtilityAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.onSurfaceVariant;
+    if (PlatformMotion.isAndroid(context)) {
+      return _ImmersiveIconButton(
+          icon: icon,
+          tooltip: tooltip,
+          size: 24,
+          buttonSize: 40,
+          exactSize: true,
+          onTap: onTap);
+    }
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -1233,6 +1257,60 @@ class _PlayerUtilityAction extends StatelessWidget {
               ]),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileVolumeBar extends StatefulWidget {
+  const _MobileVolumeBar();
+
+  @override
+  State<_MobileVolumeBar> createState() => _MobileVolumeBarState();
+}
+
+class _MobileVolumeBarState extends State<_MobileVolumeBar> {
+  int _changeGeneration = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final player = context.read<PlayerController>();
+    final value = context
+        .select<PlayerController, double>((p) => p.volume)
+        .clamp(0.0, 1.0);
+    final scheme = Theme.of(context).colorScheme;
+    Future<void> change(double volume) async {
+      final generation = ++_changeGeneration;
+      try {
+        await player.setVolume(volume.clamp(0.0, 1.0));
+      } catch (_) {
+        if (!mounted || generation != _changeGeneration) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('暂时无法调整音量，请重试')));
+      }
+    }
+
+    return Semantics(
+      key: const ValueKey('mobile-player-volume'),
+      slider: true,
+      label: '${(value * 100).round()}%, 播放器音量',
+      onIncrease: value < 1 ? () => change(value + .05) : null,
+      onDecrease: value > 0 ? () => change(value - .05) : null,
+      excludeSemantics: true,
+      child: SizedBox(
+        height: 38,
+        child: SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 3.5,
+            activeTrackColor: scheme.onSurface,
+            inactiveTrackColor: scheme.onSurface.withValues(alpha: .26),
+            thumbColor: scheme.onSurface,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+            overlayShape: SliderComponentShape.noOverlay,
+          ),
+          child:
+              Slider(value: value, padding: EdgeInsets.zero, onChanged: change),
         ),
       ),
     );
@@ -1639,12 +1717,14 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
               onSeek: player.seek,
               onPreviewChanged: (value) =>
                   setState(() => _previewPosition = value),
+              semanticLabel:
+                  android ? '${time.elapsed}，总时长${time.total}, 播放进度' : '播放进度',
               height: 6,
               showThumb: android,
               trackColor:
                   android ? scheme.onSurface.withValues(alpha: .26) : null,
               thumbColor: android ? scheme.onSurface : null,
-              touchTargetHeight: android ? 48 : null,
+              touchTargetHeight: android ? 30 : null,
               wave: false,
               playing: playing,
               activeColor: scheme.onSurface,
@@ -1656,7 +1736,9 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
                     alignment: Alignment.centerLeft,
                     child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Text(time.elapsed, style: timeStyle)),
+                        child: ExcludeSemantics(
+                            excluding: android,
+                            child: Text(time.elapsed, style: timeStyle))),
                   ),
                 ),
                 Expanded(
@@ -1671,7 +1753,7 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
                       child: GPressScale(
                         onTap: widget.onQualityTap,
                         child: SizedBox(
-                          height: 48,
+                          height: android ? 24 : 48,
                           child: Center(
                             child: Text(
                               widget.qualityLabel,
@@ -1693,7 +1775,9 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
                     alignment: Alignment.centerRight,
                     child: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Text(time.remaining, style: timeStyle)),
+                        child: ExcludeSemantics(
+                            excluding: android,
+                            child: Text(time.remaining, style: timeStyle))),
                   ),
                 ),
               ],
@@ -1853,6 +1937,7 @@ class _ImmersiveIconButton extends StatelessWidget {
     required this.onTap,
     this.size = 22,
     this.buttonSize = 46,
+    this.exactSize = false,
   });
 
   final IconData icon;
@@ -1860,6 +1945,7 @@ class _ImmersiveIconButton extends StatelessWidget {
   final VoidCallback onTap;
   final double size;
   final double buttonSize;
+  final bool exactSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1877,10 +1963,14 @@ class _ImmersiveIconButton extends StatelessWidget {
           feedbackColor:
               Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
           child: SizedBox(
-            width: math.max(
-                PlatformMotion.isAndroid(context) ? 48 : 44, buttonSize),
-            height: math.max(
-                PlatformMotion.isAndroid(context) ? 48 : 44, buttonSize),
+            width: exactSize
+                ? buttonSize
+                : math.max(
+                    PlatformMotion.isAndroid(context) ? 48 : 44, buttonSize),
+            height: exactSize
+                ? buttonSize
+                : math.max(
+                    PlatformMotion.isAndroid(context) ? 48 : 44, buttonSize),
             child: Icon(
               icon,
               size: size,
@@ -2384,13 +2474,15 @@ class _PlayPauseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final size = compact
-        ? large
-            ? 68.0
-            : 56.0
-        : large
-            ? 76.0
-            : 56.0;
+    final size = large && PlatformMotion.isAndroid(context)
+        ? 72.6
+        : compact
+            ? large
+                ? 68.0
+                : 56.0
+            : large
+                ? 76.0
+                : 56.0;
     final label = loading
         ? '取消加载'
         : playing

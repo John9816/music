@@ -54,7 +54,7 @@ void main() {
       expect(stage, findsOneWidget);
       expect(tester.getRect(stage), const Rect.fromLTWH(0, 0, 390, 844));
       final config = tester.widget<PlayerSkinStage>(stage);
-      expect(config.topInset, greaterThanOrEqualTo(72));
+      expect(config.topInset, greaterThanOrEqualTo(55));
       final controlsTop = tester.getTopLeft(find.text('Test song same-id')).dy;
       expect(config.bottomInset, greaterThanOrEqualTo(844 - controlsTop));
       final engine = skin.isTfn
@@ -62,7 +62,7 @@ void main() {
           : find.byType(FoliaPlayerStage);
       final originalState = tester.state(engine);
 
-      await tester.tap(find.byTooltip('查看歌词'));
+      await tester.tap(find.byTooltip(RegExp(r'^(查看歌词|显示歌词)$')));
       await tester.pumpAndSettle();
       expect(stage, findsOneWidget);
       expect(tester.state(engine), same(originalState));
@@ -88,7 +88,7 @@ void main() {
       expect(bounds.width, lessThanOrEqualTo(406));
       expect(bounds.right, lessThan(tester.getRect(find.byTooltip('播放')).left));
       expect(tester.widget<PlayerSkinStage>(stage).topInset,
-          greaterThanOrEqualTo(72));
+          greaterThanOrEqualTo(55));
       expect(tester.takeException(), isNull);
     });
   }
@@ -101,8 +101,8 @@ void main() {
     expect(tester.widget<Text>(title).textAlign, TextAlign.left);
     expect(find.byType(ImageFiltered), findsWidgets);
     final titleRect = tester.getRect(title);
-    expect(titleRect.left, closeTo(28, 1));
-    for (final label in ['查看歌词', '播放设备', '播放队列']) {
+    expect(titleRect.left, closeTo(25.4, 1));
+    for (final label in ['显示歌词', '音频输出', '播放队列']) {
       expect(find.byTooltip(label).hitTestable(), findsOneWidget);
     }
     expect(
@@ -120,7 +120,7 @@ void main() {
     expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness,
         Brightness.dark);
 
-    await tester.tap(find.byTooltip('查看歌词'));
+    await tester.tap(find.byTooltip(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     expect(SystemChrome.latestStyle?.statusBarIconBrightness, Brightness.light);
     expect(SystemChrome.latestStyle?.systemNavigationBarIconBrightness,
@@ -141,7 +141,7 @@ void main() {
       'reference lyric page hides transport and closes through cover thumbnail',
       (tester) async {
     await _pumpPlayer(tester);
-    await tester.tap(find.byTooltip('查看歌词'));
+    await tester.tap(find.byTooltip(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     expect(find.byType(GProgressBar).hitTestable(), findsNothing);
     expect(find.byTooltip('播放队列').hitTestable(), findsNothing);
@@ -199,7 +199,7 @@ void main() {
     await _pumpPlayer(tester);
     expect(find.byTooltip('收起播放器').hitTestable(), findsOneWidget);
     expect(tester.getCenter(find.byTooltip('收起播放器')).dx, 195);
-    await tester.tap(find.byTooltip('查看歌词'));
+    await tester.tap(find.byTooltip(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     final back = tester.getRect(find.byTooltip('返回封面'));
     final thumbnail = tester.getRect(find.byTooltip('通过封面返回'));
@@ -402,7 +402,7 @@ void main() {
   testWidgets('Lotus lyrics gain reading space and system back restores cover',
       (tester) async {
     await _pumpPlayer(tester, route: true);
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(PageView)).height, greaterThan(550));
     await tester.binding.handlePopRoute();
@@ -419,7 +419,7 @@ void main() {
       'lyrics stay open on blank taps and have an explicit cover action',
       (tester) async {
     await _pumpPlayer(tester);
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     final pages = tester.getRect(find.byType(PageView));
     await tester.tapAt(Offset(pages.left + 8, pages.center.dy));
@@ -436,7 +436,7 @@ void main() {
       'tapping a browsed lyric immediately resumes following its timestamp',
       (tester) async {
     final harness = await _pumpPlayer(tester);
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView), const Offset(0, -160));
     await tester.pumpAndSettle();
@@ -465,7 +465,7 @@ void main() {
         '[00:00.00]Intro\n[01:00.00]$longLine\n[02:00.00]Outro';
     harness.player.notifyListeners();
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     final text = find.text(longLine);
     final paragraph = tester.renderObject<RenderParagraph>(text);
@@ -493,7 +493,7 @@ void main() {
         '[70000,1000](70000,1000,0)下一句';
     harness.player.notifyListeners();
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     await harness.player.seek(const Duration(seconds: 62));
     await tester.pumpAndSettle();
@@ -555,7 +555,7 @@ void main() {
         '[00:00.00]序曲\n[01:00.00]$line\n[01:10.00]下一句';
     harness.player.notifyListeners();
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     final activeSize = tester.getSize(find.text(line));
 
@@ -577,7 +577,7 @@ void main() {
         '[62000,2000](62000,1000,0)明(63000,1000,0)天';
     harness.player.notifyListeners();
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     expect(find.text('晚风'), findsOneWidget);
     await harness.player.seek(const Duration(milliseconds: 60100));
@@ -600,7 +600,7 @@ void main() {
         'browsing reveals surrounding lyrics until following resumes reduced=$reducedMotion',
         (tester) async {
       await _pumpPlayer(tester, reducedMotion: reducedMotion);
-      await tester.tap(find.bySemanticsLabel('查看歌词'));
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
       await tester.pumpAndSettle();
       final surroundingLine = find.text('Lyric line 8');
       final filter = find.ancestor(
@@ -660,7 +660,7 @@ void main() {
         List.generate(40, (i) => 'Untimed lyric $i').join('\n');
     harness.player.notifyListeners();
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('查看歌词'));
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     final pages = tester.getRect(find.byType(PageView));
@@ -677,12 +677,12 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Android player actions retain 48 pixel touch targets',
+  testWidgets('Android player actions use reference utility targets',
       (tester) async {
     await _pumpPlayer(tester, size: const Size(320, 700));
-    for (final label in ['收藏歌曲', '更多', '查看歌词', '播放队列']) {
+    for (final label in ['收藏歌曲', '更多', '显示歌词', '播放队列']) {
       expect(tester.getSize(find.byTooltip(label)).shortestSide,
-          greaterThanOrEqualTo(48),
+          greaterThanOrEqualTo(label == '显示歌词' || label == '播放队列' ? 40 : 48),
           reason: label);
     }
   });
@@ -722,7 +722,7 @@ void main() {
           mini: surface == 'mini',
           desktopMini: surface == 'mini');
       if (surface == 'lyrics') {
-        await tester.tap(find.bySemanticsLabel('查看歌词'));
+        await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
         await tester.pumpAndSettle();
       }
       await harness.player.seek(const Duration(milliseconds: 119900));
@@ -746,7 +746,7 @@ void main() {
           mini: surface == 'mini',
           desktopMini: surface == 'mini');
       if (surface == 'lyrics') {
-        await tester.tap(find.bySemanticsLabel('查看歌词'));
+        await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
         await tester.pumpAndSettle();
       }
       final bar = tester.getRect(find.byType(GProgressBar));
@@ -779,7 +779,7 @@ void main() {
     expect(find.text('-01:00'), findsOneWidget);
     expect(
         tester
-            .getSemantics(find.bySemanticsLabel('播放进度'))
+            .getSemantics(find.bySemanticsLabel(RegExp(r'播放进度$')))
             .getSemanticsData()
             .value,
         '3:00 / 4:00');
