@@ -113,12 +113,12 @@ class AppTheme {
   }) _neutralSurfaces({required bool dark}) {
     if (dark) {
       return const (
-        lowest: Color(0xFF101317),
-        surface: Color(0xFF171B20),
-        low: Color(0xFF171B20),
-        container: Color(0xFF1C2026),
-        high: Color(0xFF292E35),
-        highest: Color(0xFF363C45),
+        lowest: DarkPalette.background,
+        surface: DarkPalette.surface,
+        low: DarkPalette.surface,
+        container: DarkPalette.surfaceRaised,
+        high: DarkPalette.surfaceHigh,
+        highest: Color(0xFF3A3A3E),
       );
     }
     return const (
@@ -144,9 +144,9 @@ class AppTheme {
 
   static const ColorScheme _darkScheme = ColorScheme(
     brightness: Brightness.dark,
-    primary: Color(0xFF2FD365),
+    primary: Color(0xFFEC356F),
     onPrimary: Colors.white,
-    primaryContainer: Color(0xFF204D31),
+    primaryContainer: Color(0xFF48232F),
     onPrimaryContainer: Color(0xFFE8FFF0),
     secondary: Color(0xFFAAB8AE),
     onSecondary: Color(0xFF102018),
@@ -160,13 +160,13 @@ class AppTheme {
     onError: Colors.white,
     errorContainer: Color(0x33FF453A),
     onErrorContainer: Color(0xFFFFD6D6),
-    surface: Color(0xFF141416),
+    surface: DarkPalette.surface,
     onSurface: Color(0xFFF5F5F7),
-    surfaceContainerLowest: Color(0xFF0A0A0B),
-    surfaceContainerLow: Color(0xFF161618),
-    surfaceContainer: Color(0xFF1C1C1E),
-    surfaceContainerHigh: Color(0xFF2C2C2E),
-    surfaceContainerHighest: Color(0xFF3A3A3C),
+    surfaceContainerLowest: DarkPalette.background,
+    surfaceContainerLow: DarkPalette.surface,
+    surfaceContainer: DarkPalette.surfaceRaised,
+    surfaceContainerHigh: DarkPalette.surfaceHigh,
+    surfaceContainerHighest: Color(0xFF3A3A3E),
     onSurfaceVariant: Color(0xFF99999F),
     outline: Color(0xFF76767C),
     outlineVariant: Color(0x1FFFFFFF),
@@ -174,7 +174,7 @@ class AppTheme {
     scrim: Colors.black,
     inverseSurface: Colors.white,
     onInverseSurface: Colors.black,
-    inversePrimary: Color(0xFF2FD365),
+    inversePrimary: Color(0xFFEC356F),
   );
 
   static const ColorScheme _lightScheme = ColorScheme(
@@ -517,7 +517,7 @@ class AppAccent {
 
   static const all = <AppAccent>[
     AppAccent('inkBlue', '唱片蓝', Color(0xFF315985)),
-    AppAccent('rhythmRed', '律动红', Color(0xFFFF375F)),
+    AppAccent('rhythmRed', '律动红', Color(0xFFEC356F)),
     AppAccent('sunsetOrange', '落日橙', Color(0xFFFF9F0A)),
     AppAccent('forestGreen', '森林绿', Color(0xFF30D158)),
     AppAccent('lakeCyan', '湖水青', Color(0xFF40C8E0)),

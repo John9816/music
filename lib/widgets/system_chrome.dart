@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/theme/design_tokens.dart';
+
 /// 顶部/底部系统栏图标的深浅，跟随当前页面底色。
 ///
 /// 背景：Android 15+ 强制 edge-to-edge 之后，状态栏是一条**透明**的带子，
@@ -94,9 +96,20 @@ class GSystemBarGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final highContrast = MediaQuery.highContrastOf(context);
-    final dark =
-        ThemeData.estimateBrightnessForColor(background) == Brightness.dark;
-    final tint = 1 - (dark ? .43 : .41) * (highContrast ? 0 : artwork);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final androidDark = theme.platform == TargetPlatform.android &&
+        scheme.brightness == Brightness.dark;
+    final standardChrome = androidDark &&
+        (bottom
+            ? background == DarkPalette.navigation
+            : background == scheme.surface ||
+                background == scheme.surfaceContainerLowest);
+    final base = standardChrome && !bottom ? scheme.surface : background;
+    final dark = ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
+    final tint = standardChrome
+        ? 1.0
+        : 1 - (dark ? .43 : .41) * (highContrast ? 0 : artwork);
     final paint = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -104,16 +117,17 @@ class GSystemBarGlass extends StatelessWidget {
           end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
           stops: [0, fadeStart, 1],
           colors: [
-            background.withValues(alpha: tint),
-            background.withValues(alpha: tint),
-            background.withValues(alpha: highContrast ? 1 : edgeAlpha),
+            base.withValues(alpha: tint),
+            base.withValues(alpha: tint),
+            base.withValues(
+                alpha: standardChrome || highContrast ? 1 : edgeAlpha),
           ],
         ),
       ),
       child: child,
     );
     return GStatusBarRegion(
-      background: background,
+      background: base,
       child: blur && !highContrast && artwork > 0
           ? ClipRect(
               child: BackdropFilter(

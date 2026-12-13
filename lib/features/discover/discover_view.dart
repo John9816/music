@@ -4,20 +4,25 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/api/user_api.dart';
+import '../../core/auth/auth_controller.dart';
 import '../../core/models/playlist.dart';
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
+import '../../core/player/roaming_controller.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import '../../widgets/record_sleeve.dart';
+import '../../widgets/playlist_card.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
 import '../playlists/playlist_detail_view.dart';
 import '../search/artist_names_link.dart';
 import '../roaming/roaming_view.dart';
+import '../profile/login_view.dart';
 
 /// 发现页：问候 + 主推横幅 + 最新专辑 + 每日推荐
 class DiscoverView extends StatefulWidget {
@@ -26,6 +31,7 @@ class DiscoverView extends StatefulWidget {
     this.title = '发现',
     this.subtitle,
     this.api,
+    this.userApi,
     this.onSearch,
     this.onBrowse,
   });
@@ -33,6 +39,7 @@ class DiscoverView extends StatefulWidget {
   final String title;
   final String? subtitle;
   final MusicApi? api;
+  final UserApi? userApi;
   final VoidCallback? onSearch, onBrowse;
 
   @override
@@ -41,12 +48,20 @@ class DiscoverView extends StatefulWidget {
 
 class _DiscoverViewState extends State<DiscoverView> {
   late final MusicApi _api;
+  late final UserApi _userApi;
   final ScrollController _albumController = ScrollController();
 
   /// 页面主滚动容器；悬浮顶栏按它的偏移决定底色与标题的显隐。
   final ScrollController _pageScroll = ScrollController();
   final _daily = _DiscoverSection<Song>();
   final _albums = _DiscoverSection<Album>();
+  final _playlists = _DiscoverSection<Playlist>();
+  final _recent = _DiscoverSection<Song>();
+  bool _mobileSectionsStarted = false;
+  AuthController? _recentAuth;
+  String? _recentToken;
+  int? _recentGeneration;
+  int _recentRequestVersion = 0;
   bool _albumAtStart = true;
   bool _albumAtEnd = false;
 
@@ -54,9 +69,42 @@ class _DiscoverViewState extends State<DiscoverView> {
   void initState() {
     super.initState();
     _api = widget.api ?? MusicApi();
+    _userApi = widget.userApi ?? UserApi();
     _albumController.addListener(_syncAlbumScrollState);
     _reloadDaily();
     _reloadAlbums();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_androidHomeLayout(context)) return;
+    if (!_mobileSectionsStarted) {
+      _mobileSectionsStarted = true;
+      _reloadPlaylists();
+    }
+    final auth = context.watch<AuthController?>();
+    final token = auth?.token;
+    final generation = auth?.sessionGeneration;
+    if (identical(_recentAuth, auth) &&
+        _recentToken == token &&
+        _recentGeneration == generation) {
+      return;
+    }
+    _recentAuth = auth;
+    _recentToken = token;
+    _recentGeneration = generation;
+    final version = ++_recentRequestVersion;
+    _recent.data = token == null ? const [] : null;
+    _recent.error = null;
+    _recent.loading = null;
+    if (auth != null && token != null && generation != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_isCurrentRecent(auth, token, generation, version)) {
+          _reloadRecent();
+        }
+      });
+    }
   }
 
   @override
@@ -81,6 +129,66 @@ class _DiscoverViewState extends State<DiscoverView> {
           source: context.read<SettingsController>().source,
         ),
       );
+
+  Future<void> _reloadPlaylists() => _loadSection(
+        _playlists,
+        () => _api.getRecommendedPlaylists(
+          source: context.read<SettingsController>().source,
+          limit: 10,
+        ),
+      );
+
+  bool _isCurrentRecent(
+          AuthController auth, String token, int generation, int version) =>
+      mounted &&
+      identical(_recentAuth, auth) &&
+      _recentToken == token &&
+      _recentGeneration == generation &&
+      auth.token == token &&
+      auth.sessionGeneration == generation &&
+      _recentRequestVersion == version;
+
+  Future<void> _reloadRecent() {
+    final auth = _recentAuth;
+    final token = _recentToken;
+    final generation = _recentGeneration;
+    if (auth == null ||
+        token == null ||
+        generation == null ||
+        !_isCurrentRecent(auth, token, generation, _recentRequestVersion)) {
+      return Future<void>.value();
+    }
+    final existing = _recent.loading;
+    if (existing != null) return existing;
+    final version = ++_recentRequestVersion;
+    final future = Future<List<Map<String, dynamic>>>.sync(
+        () => _userApi.getHistory(token)).then<void>((items) {
+      if (!_isCurrentRecent(auth, token, generation, version)) return;
+      final songs = items.map(Song.fromUserLibraryItem).toList();
+      songs.sort((a, b) =>
+          (b.playedAt ?? DateTime.fromMillisecondsSinceEpoch(0))
+              .compareTo(a.playedAt ?? DateTime.fromMillisecondsSinceEpoch(0)));
+      final seen = <String>{};
+      setState(() {
+        _recent.data = songs
+            .where((song) => seen.add('${song.source}:${song.id}'))
+            .take(10)
+            .toList();
+        _recent.loading = null;
+      });
+    }, onError: (Object error, StackTrace stack) {
+      if (!_isCurrentRecent(auth, token, generation, version)) return;
+      setState(() {
+        _recent.error = error;
+        _recent.loading = null;
+      });
+    });
+    setState(() {
+      _recent.error = null;
+      _recent.loading = future;
+    });
+    return future;
+  }
 
   Future<void> _loadSection<T>(
     _DiscoverSection<T> section,
@@ -115,7 +223,11 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   Future<void> _reload() async {
-    await Future.wait([_reloadDaily(), _reloadAlbums()]);
+    await Future.wait([
+      _reloadDaily(),
+      _reloadAlbums(),
+      if (_androidHomeLayout(context)) ...[_reloadPlaylists(), _reloadRecent()],
+    ]);
   }
 
   double _featureHeight(BuildContext context) {
@@ -176,9 +288,9 @@ class _DiscoverViewState extends State<DiscoverView> {
   Widget build(BuildContext context) {
     final daily = _daily.data;
     final albums = _albums.data;
-    final pinnedHeader = _androidCompactLayout(context) &&
-        widget.onSearch != null &&
-        widget.onBrowse != null;
+    final androidHome = _androidHomeLayout(context);
+    final pinnedHeader =
+        androidHome && widget.onSearch != null && widget.onBrowse != null;
     final headerHeight = pinnedHeader
         ? topSystemInset(context) +
             math.max(54.0, MediaQuery.textScalerOf(context).scale(17) + 20)
@@ -209,110 +321,114 @@ class _DiscoverViewState extends State<DiscoverView> {
                                 _albums.loading != null,
                           ),
                   ),
-                  SliverToBoxAdapter(
-                    child: daily != null
-                        ? _buildHero(context, daily)
-                        : _daily.loading != null
-                            ? _buildHeroSkeleton(context)
-                            : const SizedBox.shrink(),
-                  ),
-                  SliverToBoxAdapter(
-                    child: SectionHeader(
-                      '最新专辑',
-                      action: albums == null
-                          ? null
-                          : _buildAlbumHeaderAction(context, albums.length),
+                  if (androidHome)
+                    ..._buildAndroidSections(context, daily)
+                  else ...[
+                    SliverToBoxAdapter(
+                      child: daily != null
+                          ? _buildHero(context, daily)
+                          : _daily.loading != null
+                              ? _buildHeroSkeleton(context)
+                              : const SizedBox.shrink(),
                     ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Column(
-                      children: [
-                        if (_albums.error != null)
-                          _buildSectionError(
-                            context,
-                            title: '最新专辑',
-                            hasData: albums != null,
-                            onRetry: _reloadAlbums,
-                          )
-                        else
-                          const SizedBox.shrink(),
-                        if (albums != null)
-                          _buildAlbums(context, albums)
-                        else if (_albums.loading != null)
-                          _buildAlbumSkeleton(context),
-                      ],
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        '最新专辑',
+                        action: albums == null
+                            ? null
+                            : _buildAlbumHeaderAction(context, albums.length),
+                      ),
                     ),
-                  ),
-                  const SliverToBoxAdapter(child: RoamingSection()),
-                  SliverToBoxAdapter(
-                    child: SectionHeader(
-                      '每日推荐',
-                      subtitle:
-                          daily == null || daily.isEmpty ? null : '根据你的口味精选',
-                      action: daily == null || daily.isEmpty
-                          ? null
-                          : Text(
-                              '${daily.length} 首',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(context).colorScheme.outline,
+                    SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          if (_albums.error != null)
+                            _buildSectionError(
+                              context,
+                              title: '最新专辑',
+                              hasData: albums != null,
+                              onRetry: _reloadAlbums,
+                            )
+                          else
+                            const SizedBox.shrink(),
+                          if (albums != null)
+                            _buildAlbums(context, albums)
+                          else if (_albums.loading != null)
+                            _buildAlbumSkeleton(context),
+                        ],
+                      ),
+                    ),
+                    const SliverToBoxAdapter(child: RoamingSection()),
+                    SliverToBoxAdapter(
+                      child: SectionHeader(
+                        '每日推荐',
+                        subtitle:
+                            daily == null || daily.isEmpty ? null : '根据你的口味精选',
+                        action: daily == null || daily.isEmpty
+                            ? null
+                            : Text(
+                                '${daily.length} 首',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context).colorScheme.outline,
+                                ),
                               ),
+                      ),
+                    ),
+                    SliverToBoxAdapter(
+                      child: _daily.error == null
+                          ? const SizedBox.shrink()
+                          : _buildSectionError(
+                              context,
+                              title: '每日推荐',
+                              hasData: daily != null,
+                              onRetry: _reloadDaily,
                             ),
                     ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: _daily.error == null
-                        ? const SizedBox.shrink()
-                        : _buildSectionError(
-                            context,
-                            title: '每日推荐',
-                            hasData: daily != null,
-                            onRetry: _reloadDaily,
+                    if (daily == null)
+                      SliverToBoxAdapter(
+                        child: _daily.loading == null
+                            ? const SizedBox.shrink()
+                            : const GSkeletonList(itemCount: 5),
+                      )
+                    else if (daily.isEmpty)
+                      SliverToBoxAdapter(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 150),
+                          child: const GEmptyState(
+                            icon: Icons.music_off_rounded,
+                            text: '暂时没有推荐歌曲，稍后再来看看',
                           ),
-                  ),
-                  if (daily == null)
-                    SliverToBoxAdapter(
-                      child: _daily.loading == null
-                          ? const SizedBox.shrink()
-                          : const GSkeletonList(itemCount: 5),
-                    )
-                  else if (daily.isEmpty)
-                    SliverToBoxAdapter(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 150),
-                        child: const GEmptyState(
-                          icon: Icons.music_off_rounded,
-                          text: '暂时没有推荐歌曲，稍后再来看看',
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: EdgeInsets.zero,
+                        sliver: SliverList.builder(
+                          itemCount: daily.length,
+                          itemBuilder: (context, i) {
+                            final song = daily[i];
+                            // 首屏错峰淡入上浮；滚动复用不会重复播放。
+                            return GListEntrance(
+                              key: ValueKey('${song.source}:${song.id}'),
+                              index: i,
+                              child: SongRow(
+                                song: song,
+                                leading: MediaQuery.sizeOf(context).width >=
+                                        GBreakpoints.compact
+                                    ? _RankCover(
+                                        index: i,
+                                        coverUrl: song.album.picUrl,
+                                        scheme: Theme.of(context).colorScheme,
+                                      )
+                                    : null,
+                                onTap: () => _play(context, daily, i),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: EdgeInsets.zero,
-                      sliver: SliverList.builder(
-                        itemCount: daily.length,
-                        itemBuilder: (context, i) {
-                          final song = daily[i];
-                          // 首屏错峰淡入上浮；滚动复用不会重复播放。
-                          return GListEntrance(
-                            key: ValueKey('${song.source}:${song.id}'),
-                            index: i,
-                            child: SongRow(
-                              song: song,
-                              leading: MediaQuery.sizeOf(context).width >=
-                                      GBreakpoints.compact
-                                  ? _RankCover(
-                                      index: i,
-                                      coverUrl: song.album.picUrl,
-                                      scheme: Theme.of(context).colorScheme,
-                                    )
-                                  : null,
-                              onTap: () => _play(context, daily, i),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                  ],
                   SliverToBoxAdapter(
                       child: SizedBox(
                           height: 24 + FloatingDockInsets.bottomOf(context))),
@@ -361,7 +477,9 @@ class _DiscoverViewState extends State<DiscoverView> {
       height: height,
       child: Stack(fit: StackFit.expand, children: [
         GStatusBarBackdrop(
-          background: scheme.surfaceContainerLowest,
+          background: scheme.brightness == Brightness.dark
+              ? scheme.surface
+              : scheme.surfaceContainerLowest,
           height: height,
           artwork: 1,
         ),
@@ -400,6 +518,250 @@ class _DiscoverViewState extends State<DiscoverView> {
         ),
       ]),
     );
+  }
+
+  List<Widget> _buildAndroidSections(BuildContext context, List<Song>? daily) {
+    return [
+      const SliverToBoxAdapter(child: SectionHeader('专属精选')),
+      SliverToBoxAdapter(
+          child: Column(children: [
+        if (_daily.error != null)
+          _buildSectionError(context,
+              title: '专属精选', hasData: daily != null, onRetry: _reloadDaily),
+        if (daily != null && daily.isNotEmpty)
+          _buildHero(context, daily)
+        else if (_daily.loading != null)
+          _buildHeroSkeleton(context)
+        else if (daily != null)
+          const GEmptyState(
+              icon: Icons.music_off_rounded, text: '暂时没有推荐歌曲，稍后再来看看'),
+      ])),
+      const SliverToBoxAdapter(child: SectionHeader('最近播放')),
+      SliverToBoxAdapter(child: _buildRecent(context)),
+      const SliverToBoxAdapter(child: SectionHeader('此刻想听')),
+      SliverToBoxAdapter(child: _buildMobileRoaming(context)),
+      const SliverToBoxAdapter(child: SectionHeader('精选歌单')),
+      SliverToBoxAdapter(child: _buildRecommendedPlaylists(context)),
+      const SliverToBoxAdapter(child: SectionHeader('常听艺人的新作')),
+      const SliverToBoxAdapter(
+          child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        child: Text('暂时无法获取常听艺人的新作'),
+      )),
+      const SliverToBoxAdapter(child: SectionHeader('新歌速递', subtitle: '最新歌曲')),
+      if (daily == null)
+        SliverToBoxAdapter(
+            child: _daily.loading != null
+                ? const GSkeletonList(itemCount: 3)
+                : _buildSectionError(context,
+                    title: '新歌速递', hasData: false, onRetry: _reloadDaily))
+      else if (daily.isEmpty)
+        const SliverToBoxAdapter(
+            child: GEmptyState(
+                icon: Icons.music_off_rounded, text: '暂时没有新歌，稍后再来看看'))
+      else
+        SliverList.builder(
+            itemCount: daily.length,
+            itemBuilder: (context, index) => SongRow(
+                song: daily[index], onTap: () => _play(context, daily, index))),
+    ];
+  }
+
+  Widget _buildRecent(BuildContext context) {
+    final auth = context.watch<AuthController?>();
+    final songs = _recent.data;
+    if (auth?.isLoggedIn != true) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: MusicGlassSurface(
+            child: Padding(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('登录后查看最近播放的音乐'),
+            const SizedBox(height: 8),
+            GButton(
+                label: '登录',
+                filled: false,
+                onTap: auth == null
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(builder: (_) => const LoginView()))),
+          ]),
+        )),
+      );
+    }
+    return Column(children: [
+      if (_recent.error != null)
+        _buildSectionError(context,
+            title: '最近播放', hasData: songs != null, onRetry: _reloadRecent),
+      if (songs == null && _recent.error == null)
+        _buildMobileCardSkeleton(context)
+      else if (songs != null && songs.isEmpty)
+        const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Text('暂无播放记录，听过的歌曲会显示在这里'))
+      else if (songs != null)
+        SizedBox(
+          height: 151 +
+              14 +
+              MediaQuery.textScalerOf(context).scale(15) * 1.2 +
+              MediaQuery.textScalerOf(context).scale(13) * 1.2,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            itemCount: songs.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 11),
+            itemBuilder: (context, index) {
+              final song = songs[index];
+              return GPressScale(
+                onTap: () => _play(context, songs, index),
+                child: SizedBox(
+                    width: 151,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AsyncCover(
+                            url: song.album.picUrl, size: 151, radius: 10),
+                        const SizedBox(height: 8),
+                        Text(song.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 15, height: 1.2)),
+                        const SizedBox(height: 3),
+                        Text(song.artistNames,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 13,
+                                height: 1.2,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)),
+                      ],
+                    )),
+              );
+            },
+          ),
+        ),
+    ]);
+  }
+
+  Widget _buildMobileRoaming(BuildContext context) {
+    final roaming = context.watch<RoamingController?>();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: MusicGlassSurface(
+          child: GPressScale(
+        onTap: () => showMusicRoaming(context),
+        child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(children: [
+              Icon(Icons.radio_rounded, size: 32, color: scheme.primary),
+              const SizedBox(width: 16),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(roaming?.active == true ? '继续音乐漫游' : '音乐漫游 · 随时开听',
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: TypeScale.semibold)),
+                    const SizedBox(height: 6),
+                    Text(
+                        roaming?.active == true
+                            ? roaming!.modeName
+                            : '连接黑源账号，开始音乐漫游',
+                        style: TextStyle(
+                            fontSize: 13, color: scheme.onSurfaceVariant)),
+                  ])),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+            ])),
+      )),
+    );
+  }
+
+  Widget _buildMobileCardSkeleton(BuildContext context) => SizedBox(
+      height: _playlistCardHeight(context),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        itemCount: 3,
+        separatorBuilder: (_, __) => const SizedBox(width: 11),
+        itemBuilder: (_, __) => const SizedBox(
+            width: 151,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GSkeleton(width: 151, height: 151, radius: 10),
+                SizedBox(height: 8),
+                GSkeleton(width: 132, height: 16)
+              ],
+            )),
+      ));
+
+  double _playlistCardHeight(BuildContext context) =>
+      151 +
+      14 +
+      MediaQuery.textScalerOf(context).scale(13) * 2.5 +
+      MediaQuery.textScalerOf(context).scale(11.5) * 1.2;
+
+  Widget _buildRecommendedPlaylists(BuildContext context) {
+    final playlists = _playlists.data;
+    return Column(children: [
+      if (_playlists.error != null)
+        _buildSectionError(context,
+            title: '精选歌单',
+            hasData: playlists != null,
+            onRetry: _reloadPlaylists),
+      if (playlists == null && _playlists.loading != null)
+        _buildMobileCardSkeleton(context)
+      else if (playlists != null && playlists.isEmpty)
+        const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Text('暂时没有推荐歌单，稍后再来看看'))
+      else if (playlists != null)
+        SizedBox(
+            height: _playlistCardHeight(context),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              itemCount: playlists.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 11),
+              itemBuilder: (context, index) => SizedBox(
+                width: 151,
+                child: PlaylistCard(
+                    playlist: playlists[index],
+                    onTap: () =>
+                        _openRecommendedPlaylist(context, playlists[index])),
+              ),
+            )),
+    ]);
+  }
+
+  void _openRecommendedPlaylist(BuildContext context, Playlist playlist) {
+    final source = playlist.source ?? context.read<SettingsController>().source;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => PlaylistDetailView(
+              playlist: playlist,
+              musicApi: _api,
+              loader: () async {
+                final songs = <Song>[];
+                var offset = 0;
+                while (true) {
+                  final page = await _api.getPlaylistPage(playlist.detailId,
+                      source: source, offset: offset);
+                  songs.addAll(page.songs);
+                  if (!page.hasMore ||
+                      page.songs.isEmpty ||
+                      page.nextOffset <= offset) {
+                    return songs;
+                  }
+                  offset = page.nextOffset;
+                }
+              },
+            )));
   }
 
   Widget _buildHeroSkeleton(BuildContext context) {
@@ -1036,6 +1398,10 @@ bool _mobileLayout(BuildContext context) {
 bool _androidCompactLayout(BuildContext context) =>
     Theme.of(context).platform == TargetPlatform.android &&
     MediaQuery.sizeOf(context).width < GBreakpoints.compact;
+
+bool _androidHomeLayout(BuildContext context) =>
+    Theme.of(context).platform == TargetPlatform.android &&
+    MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
 
 double _albumCoverSize(BuildContext context) =>
     Theme.of(context).platform == TargetPlatform.android

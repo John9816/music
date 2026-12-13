@@ -43,7 +43,7 @@ class SettingsController extends ChangeNotifier {
   String _source = 'netease';
   String _searchSource = 'netease';
   String _themeModeId = 'system';
-  String _accentId = 'inkBlue';
+  String _accentId = 'rhythmRed';
   final Map<String, String> _qualityBySource = {};
   String _glassQuality = 'auto';
   bool _reduceMotion = false;
@@ -150,7 +150,7 @@ class SettingsController extends ChangeNotifier {
         );
       }
       _themeModeId = prefs.getString(_themeModeKey) ?? 'system';
-      _accentId = prefs.getString(_accentKey) ?? 'inkBlue';
+      _accentId = prefs.getString(_accentKey) ?? 'rhythmRed';
       _glassQuality = prefs.getString(_glassQualityKey) ?? 'auto';
       _reduceMotion = prefs.getBool(_reduceMotionKey) ?? false;
       _carModeEnabled = prefs.getBool(_carModeKey) ?? false;

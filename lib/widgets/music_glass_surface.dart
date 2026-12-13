@@ -31,7 +31,14 @@ class MusicGlassSurface extends StatelessWidget {
         MediaQuery.of(context).accessibleNavigation ||
         settings?.liquidNavigation == false;
     final useBlur = blur && !opaque;
-    final base = tint ?? (dark ? const Color(0xFF1C2026) : Colors.white);
+    final androidDark =
+        dark && Theme.of(context).platform == TargetPlatform.android;
+    final base = tint ??
+        (androidDark
+            ? scheme.surfaceContainer
+            : dark
+                ? const Color(0xFF1C2026)
+                : Colors.white);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: radius,
@@ -58,7 +65,11 @@ class MusicGlassSurface extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: [
                   base.withValues(alpha: opaque || !blur ? 1 : .93),
-                  (dark ? const Color(0xFF20252C) : const Color(0xFFF8FAFC))
+                  (androidDark
+                          ? base
+                          : dark
+                              ? const Color(0xFF20252C)
+                              : const Color(0xFFF8FAFC))
                       .withValues(alpha: opaque || !blur ? 1 : .86),
                 ],
               ),

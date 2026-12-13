@@ -69,7 +69,8 @@ void main() {
       final controller = ScrollController();
       addTearDown(controller.dispose);
       const capture = ValueKey('status-band-capture');
-      final background = dark ? const Color(0xff16191e) : Colors.white;
+      final background = dark ? DarkPalette.background : Colors.white;
+      final headerBackground = dark ? DarkPalette.surface : background;
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(
           platform: TargetPlatform.android,
@@ -77,7 +78,10 @@ void main() {
           colorScheme: ColorScheme.fromSeed(
             seedColor: Colors.blue,
             brightness: dark ? Brightness.dark : Brightness.light,
-          ).copyWith(surfaceContainerLowest: background),
+          ).copyWith(
+            surface: headerBackground,
+            surfaceContainerLowest: background,
+          ),
         ),
         home: MediaQuery(
           data: const MediaQueryData(
@@ -135,10 +139,12 @@ void main() {
         final contrast =
             dark ? 1.05 / (luminance + .05) : (luminance + .05) / .05;
         expect(contrast, greaterThanOrEqualTo(4.5));
-        if (offset <= 12) expect(status, background);
+        if (dark || offset <= 12) expect(status, headerBackground);
         if (offset == 160) {
-          expect(status, isNot(background),
-              reason: 'Scrolling artwork tints the status bar.');
+          if (!dark) {
+            expect(status, isNot(background),
+                reason: 'Scrolling artwork tints the light status bar.');
+          }
           expect(status, toolbar,
               reason: 'The background continues below the system bar.');
         }

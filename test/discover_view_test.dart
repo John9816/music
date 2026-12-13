@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:duck_music/core/api/music_api.dart';
 import 'package:duck_music/core/auth/auth_controller.dart';
+import 'package:duck_music/core/models/playlist.dart';
 import 'package:duck_music/core/models/song.dart';
 import 'package:duck_music/core/player/player_controller.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
@@ -317,7 +318,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile featured music leaves albums visible in the first screen',
+  testWidgets('Android first screen starts with featured and recent music',
       (tester) async {
     final api = _FakeDiscoverMusicApi();
     await _pumpDiscover(
@@ -327,12 +328,10 @@ void main() {
       platform: TargetPlatform.android,
     );
 
-    // The featured artwork is now the primary surface; the complete first
-    // album and its label must still fit before the playback/navigation area.
-    expect(
-        tester.getBottomRight(find.text('测试新专辑')).dy, lessThanOrEqualTo(640));
-    expect(find.byTooltip('播放每日推荐'), findsOneWidget);
-    expect(find.text('测试新专辑').hitTestable(), findsOneWidget);
+    expect(find.text('专属精选').hitTestable(), findsOneWidget);
+    expect(find.text('最近播放').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('播放每日推荐').hitTestable(), findsOneWidget);
+    expect(find.text('最新专辑'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -354,10 +353,12 @@ void main() {
         )
         .first;
     final position = tester.state<ScrollableState>(scrollable).position;
-    position.jumpTo(150);
+    final playlist = find.text('测试精选歌单');
+    await tester.scrollUntilVisible(playlist, 180, scrollable: scrollable);
+    await Scrollable.ensureVisible(tester.element(playlist), alignment: .5);
     await tester.pumpAndSettle();
     final scrollOffset = position.pixels;
-    final albumTop = tester.getTopLeft(find.text('测试新专辑')).dy;
+    final playlistTop = tester.getTopLeft(playlist).dy;
     final daily = Completer<List<Song>>();
     final albums = Completer<List<Album>>();
     api.loadDaily = () => daily.future;
@@ -369,11 +370,11 @@ void main() {
     await tester.pump();
 
     expect(find.byType(GSkeleton), findsNothing);
-    expect(find.text('测试新专辑').hitTestable(), findsOneWidget);
+    expect(playlist.hitTestable(), findsOneWidget);
     expect(position.pixels, scrollOffset);
-    expect(tester.getTopLeft(find.text('测试新专辑')).dy, albumTop);
+    expect(tester.getTopLeft(playlist).dy, playlistTop);
 
-    await tester.tap(find.text('测试新专辑'));
+    await tester.tap(playlist.hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistDetailView), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
@@ -425,7 +426,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('first load reserves the same featured and album layout',
+  testWidgets('Android first load reserves the featured and recent layout',
       (tester) async {
     final api = _FakeDiscoverMusicApi();
     final daily = Completer<List<Song>>();
@@ -439,13 +440,13 @@ void main() {
     );
 
     expect(find.byType(GSkeleton), findsWidgets);
-    expect(find.text('最新专辑'), findsOneWidget);
-    final loadingAlbumTop = tester.getTopLeft(find.text('最新专辑')).dy;
+    expect(find.text('最近播放'), findsOneWidget);
+    final loadingRecentTop = tester.getTopLeft(find.text('最近播放')).dy;
 
     daily.complete(api.daily);
     await tester.pumpAndSettle();
 
-    expect(tester.getTopLeft(find.text('最新专辑')).dy, loadingAlbumTop);
+    expect(tester.getTopLeft(find.text('最近播放')).dy, loadingRecentTop);
     expect(find.byType(GSkeleton), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -481,10 +482,17 @@ void main() {
       textScale: 2,
     );
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -360));
+    final scrollable = find
+        .byWidgetPredicate((widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down)
+        .first;
+    final playlist = find.text('测试精选歌单');
+    await tester.scrollUntilVisible(playlist, 180, scrollable: scrollable);
+    await Scrollable.ensureVisible(tester.element(playlist), alignment: .5);
     await tester.pumpAndSettle();
 
-    expect(find.text('测试新专辑').hitTestable(), findsOneWidget);
+    expect(playlist.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -567,6 +575,16 @@ class _FakeDiscoverMusicApi extends MusicApi {
     const Album(id: 48, name: '测试新专辑 7'),
     const Album(id: 49, name: '测试新专辑 8'),
   ];
+
+  @override
+  Future<List<Playlist>> getRecommendedPlaylists(
+          {String source = 'netease', int limit = 20}) async =>
+      [Playlist(id: 71, source: source, name: '测试精选歌单')];
+
+  @override
+  Future<PlaylistSongPage> getPlaylistPage(String id,
+          {required String source, int offset = 0, int limit = 100}) async =>
+      PlaylistSongPage(songs: daily, hasMore: false, nextOffset: daily.length);
 
   @override
   Future<List<Song>> getDailyRecommend({String source = 'netease'}) async {

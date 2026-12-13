@@ -580,7 +580,10 @@ class GAppBar extends StatelessWidget implements PreferredSizeWidget {
         color: transparent
             ? Colors.transparent
             : mobile
-                ? scheme.surfaceContainerLowest
+                ? Theme.of(context).platform == TargetPlatform.android &&
+                        scheme.brightness == Brightness.dark
+                    ? scheme.surface
+                    : scheme.surfaceContainerLowest
                 : glassFill(context, alpha: .06),
       ),
       foregroundDecoration: transparent || mobile

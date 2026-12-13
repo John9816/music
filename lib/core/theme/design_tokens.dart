@@ -47,10 +47,11 @@ class AppBrand {
 class DarkPalette {
   DarkPalette._();
 
-  static const Color background = Color(0xFF101113);
-  static const Color surface = Color(0xFF111113);
-  static const Color surfaceRaised = Color(0xFF1B1D21);
-  static const Color surfaceHigh = Color(0xFF2C2C2E);
+  static const Color background = Color(0xFF1A1A1D);
+  static const Color surface = Color(0xFF18181B);
+  static const Color surfaceRaised = Color(0xFF272729);
+  static const Color surfaceHigh = Color(0xFF303033);
+  static const Color navigation = Color(0xFF221D20);
   static const Color textPrimary = Color(0xFFF5F5F7);
   static const Color textSecondary = Color(0xFFA1A1A6);
   static const Color textTertiary = Color(0xFF6E6E73);
