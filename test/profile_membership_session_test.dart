@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:duck_music/core/api/api_client.dart';
 import 'package:duck_music/core/auth/auth_controller.dart';
+import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/profile/profile_view.dart';
 import 'package:flutter/material.dart';
@@ -153,6 +154,7 @@ void main() {
 }
 
 Future<void> _pumpProfile(WidgetTester tester, _MembershipAuth auth) async {
+  final settings = SettingsController();
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(390, 844);
   addTearDown(() async {
@@ -164,11 +166,15 @@ Future<void> _pumpProfile(WidgetTester tester, _MembershipAuth auth) async {
     }
     await tester.pumpAndSettle();
     auth.dispose();
+    settings.dispose();
     tester.view.resetDevicePixelRatio();
     tester.view.resetPhysicalSize();
   });
-  await tester.pumpWidget(ChangeNotifierProvider<AuthController>.value(
-    value: auth,
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      ChangeNotifierProvider<AuthController>.value(value: auth),
+      ChangeNotifierProvider<SettingsController>.value(value: settings),
+    ],
     child: MaterialApp(
       theme:
           AppTheme.byId('dark').data.copyWith(platform: TargetPlatform.android),

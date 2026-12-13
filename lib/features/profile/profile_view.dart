@@ -6,6 +6,8 @@ import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/models/membership.dart';
 import '../../core/models/song.dart';
+import '../../core/config/audio_quality_policy.dart';
+import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import '../../widgets/system_chrome.dart';
@@ -13,6 +15,12 @@ import '../../widgets/user_avatar.dart';
 import '../library/downloads_view.dart';
 import '../library/library_view.dart';
 import '../settings/account_security_view.dart';
+import '../settings/appearance_settings_view.dart';
+import '../settings/playback_settings_view.dart';
+import '../settings/listening_ranking_view.dart';
+import '../settings/notifications_view.dart';
+import '../settings/qishui_account_view.dart';
+import '../settings/storage_settings_view.dart';
 import '../settings/settings_components.dart';
 import '../settings/settings_view.dart';
 import '../tools/tools_view.dart';
@@ -113,102 +121,108 @@ class _ProfileViewState extends State<ProfileView> {
       }
     }
 
-    final padding = EdgeInsets.fromLTRB(
-        20, 4, 20, 40 + FloatingDockInsets.bottomOf(context));
-    final rows = <Widget>[
-      _AccountCard(
-        name: name,
-        email: auth.email,
-        avatarUrl: auth.avatarUrl,
-        loggedIn: auth.isLoggedIn,
-        membershipLoading: _membershipLoading,
-        membershipText: _membershipText(),
-        membershipActive: _membership?.active == true,
-        onAccountTap: auth.isLoggedIn
-            ? () => _openPage(context, const EditProfileView())
-            : () => _openLogin(context),
-        onMembershipTap: auth.isLoggedIn
-            ? (_membershipError ? _loadMembership : null)
-            : () => _openLogin(context),
-      ),
-      const SettingsSection('我的音乐'),
-      if (Theme.of(context).platform == TargetPlatform.android)
-        SettingsGroup(children: [
-          SettingsRow(
-            icon: Icons.library_music_rounded,
-            iconColor: Theme.of(context).colorScheme.primary,
-            title: '打开资料库',
-            subtitle: '歌单、收藏与离线音乐',
-            onTap: widget.onOpenLibrary ?? () => _openLibrary(context),
-          ),
-        ])
-      else
-        SettingsGroup(
-          children: [
-            SettingsRow(
-              icon: Icons.favorite_rounded,
-              iconColor: AppBrand.favoriteRed,
-              fixedIconColor: AppBrand.favoriteRed,
-              title: '喜欢的音乐',
-              onTap: widget.onOpenFavorites ??
-                  () => _openSongLibrary(context, favorites: true),
+    final platform = Theme.of(context).platform;
+    final mobile = (platform == TargetPlatform.android ||
+            platform == TargetPlatform.iOS) &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+    final padding = EdgeInsets.fromLTRB(mobile ? 18 : 20, 4, mobile ? 18 : 20,
+        40 + FloatingDockInsets.bottomOf(context));
+    final rows = mobile
+        ? _mobileRows(context, auth, name)
+        : <Widget>[
+            _AccountCard(
+              name: name,
+              email: auth.email,
+              avatarUrl: auth.avatarUrl,
+              loggedIn: auth.isLoggedIn,
+              membershipLoading: _membershipLoading,
+              membershipText: _membershipText(),
+              membershipActive: _membership?.active == true,
+              onAccountTap: auth.isLoggedIn
+                  ? () => _openPage(context, const EditProfileView())
+                  : () => _openLogin(context),
+              onMembershipTap: auth.isLoggedIn
+                  ? (_membershipError ? _loadMembership : null)
+                  : () => _openLogin(context),
             ),
-            SettingsRow(
-              icon: Icons.queue_music_rounded,
-              iconColor: const Color(0xFF625BE8),
-              title: '我的歌单',
-              onTap: () => _openPlaylists(
-                context,
-                filter: UserPlaylistFilter.owned,
+            const SettingsSection('我的音乐'),
+            if (Theme.of(context).platform == TargetPlatform.android)
+              SettingsGroup(children: [
+                SettingsRow(
+                  icon: Icons.library_music_rounded,
+                  iconColor: Theme.of(context).colorScheme.primary,
+                  title: '打开资料库',
+                  subtitle: '歌单、收藏与离线音乐',
+                  onTap: widget.onOpenLibrary ?? () => _openLibrary(context),
+                ),
+              ])
+            else
+              SettingsGroup(
+                children: [
+                  SettingsRow(
+                    icon: Icons.favorite_rounded,
+                    iconColor: AppBrand.favoriteRed,
+                    fixedIconColor: AppBrand.favoriteRed,
+                    title: '喜欢的音乐',
+                    onTap: widget.onOpenFavorites ??
+                        () => _openSongLibrary(context, favorites: true),
+                  ),
+                  SettingsRow(
+                    icon: Icons.queue_music_rounded,
+                    iconColor: const Color(0xFF625BE8),
+                    title: '我的歌单',
+                    onTap: () => _openPlaylists(
+                      context,
+                      filter: UserPlaylistFilter.owned,
+                    ),
+                  ),
+                  SettingsRow(
+                    icon: Icons.bookmark_rounded,
+                    iconColor: AppBrand.favoriteRed,
+                    fixedIconColor: AppBrand.favoriteRed,
+                    title: '收藏的歌单',
+                    onTap: () => _openPlaylists(
+                      context,
+                      filter: UserPlaylistFilter.favorites,
+                    ),
+                  ),
+                  SettingsRow(
+                    icon: Icons.history_rounded,
+                    iconColor: const Color(0xFF5C78D3),
+                    title: '播放历史',
+                    onTap: widget.onOpenHistory ??
+                        () => _openSongLibrary(context, favorites: false),
+                  ),
+                  SettingsRow(
+                    icon: Icons.download_for_offline_rounded,
+                    iconColor: const Color(0xFF30A9D8),
+                    title: '下载管理',
+                    onTap: () => _openPage(context, const DownloadsView()),
+                  ),
+                ],
               ),
+            const SettingsSection('更多'),
+            SettingsGroup(
+              children: [
+                SettingsRow(
+                  icon: Icons.handyman_rounded,
+                  iconColor: const Color(0xFFAD54D8),
+                  title: '工具箱',
+                  subtitle: 'AI 绘画、视频解析与歌单导入',
+                  onTap: () => _openPage(context, const ToolsView()),
+                ),
+                SettingsRow(
+                  icon: Icons.shield_outlined,
+                  iconColor: const Color(0xFF31BF5A),
+                  title: '账号安全',
+                  subtitle: '登录设备、密码与账号管理',
+                  onTap: auth.isLoggedIn
+                      ? () => _openPage(context, const AccountSecurityView())
+                      : () => _openLogin(context),
+                ),
+              ],
             ),
-            SettingsRow(
-              icon: Icons.bookmark_rounded,
-              iconColor: AppBrand.favoriteRed,
-              fixedIconColor: AppBrand.favoriteRed,
-              title: '收藏的歌单',
-              onTap: () => _openPlaylists(
-                context,
-                filter: UserPlaylistFilter.favorites,
-              ),
-            ),
-            SettingsRow(
-              icon: Icons.history_rounded,
-              iconColor: const Color(0xFF5C78D3),
-              title: '播放历史',
-              onTap: widget.onOpenHistory ??
-                  () => _openSongLibrary(context, favorites: false),
-            ),
-            SettingsRow(
-              icon: Icons.download_for_offline_rounded,
-              iconColor: const Color(0xFF30A9D8),
-              title: '下载管理',
-              onTap: () => _openPage(context, const DownloadsView()),
-            ),
-          ],
-        ),
-      const SettingsSection('更多'),
-      SettingsGroup(
-        children: [
-          SettingsRow(
-            icon: Icons.handyman_rounded,
-            iconColor: const Color(0xFFAD54D8),
-            title: '工具箱',
-            subtitle: 'AI 绘画、视频解析与歌单导入',
-            onTap: () => _openPage(context, const ToolsView()),
-          ),
-          SettingsRow(
-            icon: Icons.shield_outlined,
-            iconColor: const Color(0xFF31BF5A),
-            title: '账号安全',
-            subtitle: '登录设备、密码与账号管理',
-            onTap: auth.isLoggedIn
-                ? () => _openPage(context, const AccountSecurityView())
-                : () => _openLogin(context),
-          ),
-        ],
-      ),
-    ];
+          ];
     if (pinnedHeader == null) return ListView(padding: padding, children: rows);
     return CustomScrollView(slivers: [
       PinnedHeaderSliver(
@@ -219,6 +233,112 @@ class _ProfileViewState extends State<ProfileView> {
       ),
       SliverPadding(padding: padding, sliver: SliverList.list(children: rows)),
     ]);
+  }
+
+  List<Widget> _mobileRows(
+      BuildContext context, AuthController auth, String name) {
+    return [
+      _AccountCard(
+        name: name,
+        email: auth.email,
+        avatarUrl: auth.avatarUrl,
+        loggedIn: auth.isLoggedIn,
+        membershipLoading: _membershipLoading,
+        membershipText: _membershipText(),
+        membershipActive: _membership?.active == true,
+        compact: true,
+        onAccountTap: auth.isLoggedIn
+            ? () => _openPage(context, const EditProfileView())
+            : () => _openLogin(context),
+        onMembershipTap: null,
+      ),
+      const SizedBox(height: 18),
+      MusicGlassSurface(
+        radius: BorderRadius.circular(24),
+        child: _ProfileRow(
+          icon: Icons.insights_rounded,
+          title: '查看听歌数据报告',
+          subtitle: auth.isLoggedIn ? '听歌时长与周/月排名' : '登录后查看听歌时长与排名',
+          minHeight: 78,
+          onTap: auth.isLoggedIn
+              ? () => _openPage(context, const ListeningRankingView())
+              : () => _openLogin(context),
+        ),
+      ),
+      const SettingsSection('账户'),
+      SettingsGroup(children: [
+        _ProfileRow(
+          icon: Icons.star_outline_rounded,
+          title: '会员权益',
+          value: _membershipLoading
+              ? '正在读取会员状态'
+              : auth.isLoggedIn
+                  ? _membershipText()
+                  : '登录后查看会员状态',
+          onTap: auth.isLoggedIn
+              ? (_membershipError ? _loadMembership : null)
+              : () => _openLogin(context),
+        ),
+        const _ProfileRow(
+          icon: Icons.card_giftcard_outlined,
+          title: '推荐有礼',
+          value: '暂不可用',
+        ),
+        _ProfileRow(
+          icon: Icons.notifications_none_rounded,
+          title: '通知',
+          onTap: auth.isLoggedIn
+              ? () => _openPage(context, const NotificationsView())
+              : () => _openLogin(context),
+        ),
+        _ProfileRow(
+          icon: Icons.account_circle_outlined,
+          title: '黑源账号',
+          onTap: auth.isLoggedIn
+              ? () => _openPage(context, const QishuiAccountView())
+              : () => _openLogin(context),
+        ),
+        _ProfileRow(
+          icon: Icons.shield_outlined,
+          title: '账号安全',
+          onTap: auth.isLoggedIn
+              ? () => _openPage(context, const AccountSecurityView())
+              : () => _openLogin(context),
+        ),
+        const _ProfileRow(
+          icon: Icons.ios_share_rounded,
+          title: '我的分享',
+          value: '暂不可用',
+        ),
+      ]),
+      const SettingsSection('设置'),
+      SettingsGroup(children: [
+        _ProfilePreferenceRows(onOpen: (page) => _openPage(context, page)),
+        _ProfileRow(
+          icon: Icons.inventory_2_outlined,
+          title: '存储与缓存',
+          onTap: () => _openPage(context, const StorageSettingsView()),
+        ),
+        _ProfileRow(
+          icon: Icons.tune_rounded,
+          title: '更多设置',
+          onTap: () => _openSettings(context),
+        ),
+      ]),
+      const SettingsSection('我的音乐'),
+      SettingsGroup(children: [
+        _ProfileRow(
+          icon: Icons.library_music_rounded,
+          title: '打开资料库',
+          onTap: widget.onOpenLibrary ?? () => _openLibrary(context),
+        ),
+        _ProfileRow(
+          icon: Icons.handyman_outlined,
+          title: '工具箱',
+          onTap: () => _openPage(context, const ToolsView()),
+        ),
+      ]),
+    ];
   }
 
   void _openLibrary(BuildContext context) {
@@ -393,6 +513,7 @@ class _AccountCard extends StatelessWidget {
     required this.membershipActive,
     required this.onAccountTap,
     required this.onMembershipTap,
+    this.compact = false,
   });
 
   final String name;
@@ -404,6 +525,7 @@ class _AccountCard extends StatelessWidget {
   final bool membershipActive;
   final VoidCallback onAccountTap;
   final VoidCallback? onMembershipTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -416,7 +538,7 @@ class _AccountCard extends StatelessWidget {
           GPressScale(
             onTap: onAccountTap,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 88),
+              constraints: BoxConstraints(minHeight: compact ? 104 : 88),
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -442,6 +564,16 @@ class _AccountCard extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (compact) ...[
+                            Text(
+                              '编辑资料',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 7),
+                          ],
                           Text(
                             name,
                             maxLines: 1,
@@ -482,27 +614,152 @@ class _AccountCard extends StatelessWidget {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(left: 58, right: 16),
-            child: Divider(
-              height: 0.5,
-              thickness: 0.5,
-              color: glassHairline(context),
+          if (!compact)
+            Padding(
+              padding: const EdgeInsets.only(left: 58, right: 16),
+              child: Divider(
+                height: 0.5,
+                thickness: 0.5,
+                color: glassHairline(context),
+              ),
             ),
-          ),
-          SettingsRow(
-            icon: Icons.star_rounded,
-            iconColor: const Color(0xFFC8A348),
-            title: '会员权益',
-            subtitle: membershipLoading
-                ? '正在读取会员状态'
-                : loggedIn
-                    ? membershipText
-                    : '登录后查看会员状态',
-            value: loggedIn ? null : '登录',
-            onTap: onMembershipTap,
-          ),
+          if (!compact)
+            SettingsRow(
+              icon: Icons.star_rounded,
+              iconColor: const Color(0xFFC8A348),
+              title: '会员权益',
+              subtitle: membershipLoading
+                  ? '正在读取会员状态'
+                  : loggedIn
+                      ? membershipText
+                      : '登录后查看会员状态',
+              value: loggedIn ? null : '登录',
+              onTap: onMembershipTap,
+            ),
         ],
+      ),
+    );
+  }
+}
+
+/// Watches settings only when this group is visible; account cards need auth only.
+class _ProfilePreferenceRows extends StatelessWidget {
+  const _ProfilePreferenceRows({required this.onOpen});
+  final ValueChanged<Widget> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<SettingsController>();
+    return Column(children: [
+      _ProfileRow(
+        icon: Icons.brightness_6_outlined,
+        title: '外观与显示',
+        value: const {
+          'system': '跟随系统',
+          'dark': '深色',
+          'light': '浅色',
+        }[settings.themeModeId],
+        onTap: () => onOpen(const AppearanceSettingsView()),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(left: 58, right: 16),
+        child:
+            Divider(height: .5, thickness: .5, color: glassHairline(context)),
+      ),
+      _ProfileRow(
+        icon: Icons.play_circle_outline_rounded,
+        title: '播放设置',
+        value: qualityLabelForSource(
+            settings.source, settings.qualityForSource(settings.source)),
+        onTap: () => onOpen(const PlaybackSettingsView()),
+      ),
+    ]);
+  }
+}
+
+class _ProfileRow extends StatelessWidget {
+  const _ProfileRow({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.value,
+    this.onTap,
+    this.minHeight = 45,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final String? value;
+  final VoidCallback? onTap;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return GPressScale(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: minHeight),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: LayoutBuilder(builder: (context, constraints) {
+            const titleStyle = TextStyle(fontSize: 16);
+            final valueStyle =
+                TextStyle(fontSize: 13, color: scheme.onSurfaceVariant);
+            double textWidth(String text, TextStyle style) {
+              final painter = TextPainter(
+                text: TextSpan(
+                    text: text,
+                    style: DefaultTextStyle.of(context).style.merge(style)),
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context),
+                maxLines: 1,
+              )..layout();
+              final width = painter.width;
+              painter.dispose();
+              return width;
+            }
+
+            final stackValue = value != null &&
+                textWidth(title, titleStyle) +
+                        textWidth(value!, valueStyle) +
+                        41 +
+                        (onTap != null ? 25 : 0) >
+                    constraints.maxWidth;
+            return Row(children: [
+              Icon(icon, size: 21, color: scheme.onSurface),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: titleStyle),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(subtitle!,
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
+                    if (stackValue) ...[
+                      const SizedBox(height: 3),
+                      Text(value!, style: valueStyle),
+                    ],
+                  ],
+                ),
+              ),
+              if (value != null && !stackValue) ...[
+                const SizedBox(width: 8),
+                Text(value!, style: valueStyle),
+              ],
+              if (onTap != null) ...[
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded,
+                    size: 19, color: scheme.onSurfaceVariant),
+              ],
+            ]);
+          }),
+        ),
       ),
     );
   }

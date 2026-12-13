@@ -40,6 +40,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('打开资料库'), 240);
     expect(find.text('打开资料库'), findsOneWidget);
     expect(find.text('喜欢的音乐'), findsNothing);
     await tester.tap(find.text('打开资料库'));

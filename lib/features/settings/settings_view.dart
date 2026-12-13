@@ -14,6 +14,8 @@ import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import 'about_view.dart';
+import 'appearance_settings_view.dart';
+import 'playback_settings_view.dart';
 import 'qishui_account_view.dart';
 import 'desktop_settings_view.dart';
 import 'ios_sideload_view.dart';
@@ -34,6 +36,13 @@ class SettingsView extends StatelessWidget {
     final settings = context.watch<SettingsController>();
     final sleepTimer = context.watch<SleepTimer>();
     final desktop = Platform.isMacOS || Platform.isWindows;
+
+    final platform = Theme.of(context).platform;
+    if ((platform == TargetPlatform.android ||
+            platform == TargetPlatform.iOS) &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
+      return _buildMobile(context, settings, sleepTimer);
+    }
 
     return Scaffold(
       appBar: GAppBar(
@@ -285,6 +294,107 @@ class SettingsView extends StatelessWidget {
           ),
         ],
       )),
+    );
+  }
+
+  Widget _buildMobile(BuildContext context, SettingsController settings,
+      SleepTimer sleepTimer) {
+    return Scaffold(
+      appBar: GAppBar(
+        title: '设置',
+        onBack: () => Navigator.of(context).maybePop(),
+      ),
+      body: MusicPageBackground(
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(
+              18, 4, 18, 32 + MediaQuery.paddingOf(context).bottom),
+          children: [
+            const SettingsSection('设置'),
+            SettingsGroup(children: [
+              SettingsRow(
+                icon: Icons.brightness_6_outlined,
+                title: '外观与显示',
+                value: const {
+                  'system': '跟随系统',
+                  'dark': '深色',
+                  'light': '浅色',
+                }[settings.themeModeId],
+                onTap: () => _open(context, const AppearanceSettingsView()),
+              ),
+              SettingsRow(
+                icon: Icons.play_circle_outline_rounded,
+                title: '播放设置',
+                value: qualityLabelForSource(settings.source,
+                    settings.qualityForSource(settings.source)),
+                onTap: () => _open(context, const PlaybackSettingsView()),
+              ),
+              SettingsRow(
+                icon: Icons.inventory_2_outlined,
+                title: '存储与缓存',
+                onTap: () => _open(context, const StorageSettingsView()),
+              ),
+            ]),
+            const SettingsSection('音乐与账户'),
+            SettingsGroup(children: [
+              SettingsRow(
+                icon: Icons.language_rounded,
+                title: '音乐源',
+                subtitle: '首页推荐与发现使用的数据源；搜索独立选择',
+                value: sourceDisplayName(settings.source),
+                onTap: () => _pickSource(context, settings),
+              ),
+              SettingsRow(
+                icon: Icons.account_circle_outlined,
+                title: '黑源账号',
+                onTap: () => _open(context, const QishuiAccountView()),
+              ),
+              SettingsRow(
+                icon: Icons.leaderboard_outlined,
+                title: '听歌排行榜',
+                onTap: () => _open(context, const ListeningRankingView()),
+              ),
+              SettingsRow(
+                icon: Icons.link_rounded,
+                title: '打开分享歌曲',
+                onTap: () => showShareInputSheet(context),
+              ),
+              SettingsRow(
+                icon: Icons.timer_outlined,
+                title: '睡眠定时',
+                value: sleepTimer.isActive ? sleepTimer.displayText : '未开启',
+                onTap: () => _showSleepTimerPicker(context),
+              ),
+            ]),
+            if (Theme.of(context).platform == TargetPlatform.android) ...[
+              const SettingsSection('设备'),
+              SettingsGroup(children: [
+                SettingsRow(
+                  icon: Icons.directions_car_rounded,
+                  title: '车载模式',
+                  subtitle: '适合车机直装的大按钮界面',
+                  trailing: SettingsSwitch(
+                    value: settings.carModeEnabled,
+                    onChanged: settings.setCarModeEnabled,
+                  ),
+                  onToggle: settings.setCarModeEnabled,
+                  toggleValue: settings.carModeEnabled,
+                ),
+                const AndroidMediaStatusRow(),
+                const OriginIslandRow(),
+                const AlertSliderRow(),
+              ]),
+            ],
+            const SettingsSection('支持'),
+            SettingsGroup(children: [
+              SettingsRow(
+                icon: Icons.info_outline_rounded,
+                title: '关于 ${AppConfig.appName}',
+                onTap: () => _open(context, const AboutView()),
+              ),
+            ]),
+          ],
+        ),
+      ),
     );
   }
 
