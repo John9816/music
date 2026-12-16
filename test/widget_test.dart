@@ -60,6 +60,21 @@ Future<void> _sendSystemBack(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _tapProfileRow(WidgetTester tester, String label) async {
+  final row =
+      find.descendant(of: find.byType(ProfileView), matching: find.text(label));
+  final scrollable = find.descendant(
+      of: find.byType(ProfileView),
+      matching: find.byWidgetPredicate((widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down));
+  expect(scrollable, findsOneWidget);
+  await tester.scrollUntilVisible(row, 180, scrollable: scrollable.first);
+  await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+  await tester.pumpAndSettle();
+  expect(row.hitTestable(), findsOneWidget);
+  await tester.tap(row.hitTestable());
+}
+
 void main() {
   test('Android update manifest uses canonical ABI names', () {
     expect(
@@ -2721,11 +2736,13 @@ void main() {
             .descendant(
                 of: find.byType(ProfileView), matching: find.byType(Scrollable))
             .first);
+    await Scrollable.ensureVisible(tester.element(find.text('打开资料库')),
+        alignment: .5);
+    await tester.pumpAndSettle();
     expect(find.text('打开资料库'), findsOneWidget);
     expect(find.text('喜欢的音乐'), findsNothing);
     expect(find.text('播放历史'), findsNothing);
-    expect(find.byTooltip('设置'), findsOneWidget);
-    await tester.tap(find.byTooltip('设置'));
+    await _tapProfileRow(tester, '更多设置');
     await tester.pumpAndSettle();
     expect(find.text('外观与显示'), findsOneWidget);
     await tester.tap(find.text('播放设置'));
@@ -2736,20 +2753,7 @@ void main() {
     expect(find.byType(SettingsView), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    final profileScroll = find
-        .descendant(
-          of: find.byType(ProfileView),
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    await tester.scrollUntilVisible(
-      find.text('工具箱'),
-      260,
-      scrollable: profileScroll,
-    );
-    await tester.drag(profileScroll, const Offset(0, -100));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('工具箱').last);
+    await _tapProfileRow(tester, '工具箱');
     await tester.pumpAndSettle();
     expect(find.text('工具箱'), findsOneWidget);
 
@@ -2844,7 +2848,7 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('设置'));
+    await _tapProfileRow(tester, '更多设置');
     await tester.pumpAndSettle();
     expect(find.text('外观与显示'), findsOneWidget);
 
@@ -2920,7 +2924,7 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('设置'));
+    await _tapProfileRow(tester, '更多设置');
     await tester.pumpAndSettle();
     await _sendSystemBack(tester);
     expect(find.byType(ProfileView), findsOneWidget);

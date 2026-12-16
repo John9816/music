@@ -227,7 +227,9 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
     if (!mounted) return;
     final future = _startLoad();
     if (identical(_future, future)) return;
-    setState(() => _future = future);
+    setState(() {
+      _future = future;
+    });
   }
 
   Future<void> _loadFavoriteState() async {

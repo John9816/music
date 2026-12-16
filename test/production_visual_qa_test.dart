@@ -217,7 +217,20 @@ void main() {
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'profile-phone-$mode');
-      await tester.tap(find.byTooltip('设置'));
+      final moreSettings = find.text('更多设置');
+      await tester.scrollUntilVisible(moreSettings, 180,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ProfileView),
+                  matching: find.byWidgetPredicate((widget) =>
+                      widget is Scrollable &&
+                      widget.axisDirection == AxisDirection.down))
+              .first);
+      await Scrollable.ensureVisible(tester.element(moreSettings),
+          alignment: .5);
+      await tester.pumpAndSettle();
+      expect(moreSettings.hitTestable(), findsOneWidget);
+      await tester.tap(moreSettings.hitTestable());
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'settings-phone-$mode');
     });

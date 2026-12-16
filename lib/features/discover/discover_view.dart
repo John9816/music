@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/api/music_api.dart';
 import '../../core/api/user_api.dart';
+import '../../core/config/app_config.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/models/playlist.dart';
 import '../../core/models/song.dart';
@@ -14,15 +15,22 @@ import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
+import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/record_sleeve.dart';
 import '../../widgets/playlist_card.dart';
+import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
+import '../../widgets/tunefree_glyphs.dart';
 import '../playlists/playlist_detail_view.dart';
+import '../playlists/playlists_view.dart';
+import '../profile/user_library_view.dart';
 import '../search/artist_names_link.dart';
 import '../roaming/roaming_view.dart';
 import '../profile/login_view.dart';
+import 'charts_view.dart';
+import 'mobile_feature_card.dart';
 
 /// 发现页：问候 + 主推横幅 + 最新专辑 + 每日推荐
 class DiscoverView extends StatefulWidget {
@@ -56,6 +64,9 @@ class _DiscoverViewState extends State<DiscoverView> {
   final _daily = _DiscoverSection<Song>();
   final _albums = _DiscoverSection<Album>();
   final _playlists = _DiscoverSection<Playlist>();
+  final _charts = _DiscoverSection<Playlist>();
+  String? _playlistCategory;
+  int _playlistRequestVersion = 0;
   final _recent = _DiscoverSection<Song>();
   bool _mobileSectionsStarted = false;
   AuthController? _recentAuth;
@@ -82,6 +93,7 @@ class _DiscoverViewState extends State<DiscoverView> {
     if (!_mobileSectionsStarted) {
       _mobileSectionsStarted = true;
       _reloadPlaylists();
+      _reloadCharts();
     }
     final auth = context.watch<AuthController?>();
     final token = auth?.token;
@@ -130,13 +142,40 @@ class _DiscoverViewState extends State<DiscoverView> {
         ),
       );
 
-  Future<void> _reloadPlaylists() => _loadSection(
-        _playlists,
-        () => _api.getRecommendedPlaylists(
-          source: context.read<SettingsController>().source,
-          limit: 10,
-        ),
-      );
+  Future<void> _reloadPlaylists({bool replace = false}) {
+    if (!replace && _playlists.loading != null) return _playlists.loading!;
+    final version = ++_playlistRequestVersion;
+    final source = context.read<SettingsController>().source;
+    final category = _playlistCategory;
+    final future = Future<List<Playlist>>.sync(() => category == null
+        ? _api.getRecommendedPlaylists(source: source, limit: 10)
+        : _api.getTopPlaylists(
+            source: source,
+            category: category == '全部' ? null : category,
+            limit: 10)).then<void>((data) {
+      if (!mounted || version != _playlistRequestVersion) return;
+      setState(() {
+        _playlists.data = data;
+        _playlists.loading = null;
+      });
+    }, onError: (Object error, StackTrace _) {
+      if (!mounted || version != _playlistRequestVersion) return;
+      setState(() {
+        _playlists.error = error;
+        _playlists.loading = null;
+      });
+    });
+    setState(() {
+      _playlists.error = null;
+      _playlists.loading = future;
+    });
+    return future;
+  }
+
+  Future<void> _reloadCharts() => _loadSection(
+      _charts,
+      () =>
+          _api.getTopLists(source: context.read<SettingsController>().source));
 
   bool _isCurrentRecent(
           AuthController auth, String token, int generation, int version) =>
@@ -226,7 +265,11 @@ class _DiscoverViewState extends State<DiscoverView> {
     await Future.wait([
       _reloadDaily(),
       _reloadAlbums(),
-      if (_androidHomeLayout(context)) ...[_reloadPlaylists(), _reloadRecent()],
+      if (_androidHomeLayout(context)) ...[
+        _reloadPlaylists(),
+        _reloadRecent(),
+        _reloadCharts()
+      ],
     ]);
   }
 
@@ -289,11 +332,9 @@ class _DiscoverViewState extends State<DiscoverView> {
     final daily = _daily.data;
     final albums = _albums.data;
     final androidHome = _androidHomeLayout(context);
-    final pinnedHeader =
-        androidHome && widget.onSearch != null && widget.onBrowse != null;
+    final pinnedHeader = androidHome;
     final headerHeight = pinnedHeader
-        ? topSystemInset(context) +
-            math.max(54.0, MediaQuery.textScalerOf(context).scale(17) + 20)
+        ? topSystemInset(context) + MobilePageToolbar.heightOf(context)
         : 0.0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncAlbumScrollState();
@@ -307,6 +348,7 @@ class _DiscoverViewState extends State<DiscoverView> {
             backgroundColor: Colors.transparent,
             body: RefreshIndicator(
               onRefresh: _reload,
+              edgeOffset: headerHeight,
               child: CustomScrollView(
                 controller: _pageScroll,
                 key: const PageStorageKey('discover-scroll'),
@@ -314,7 +356,7 @@ class _DiscoverViewState extends State<DiscoverView> {
                 slivers: [
                   SliverToBoxAdapter(
                     child: pinnedHeader
-                        ? SizedBox(height: headerHeight + 12)
+                        ? SizedBox(height: headerHeight + 28)
                         : _buildHeader(
                             context,
                             refreshing: _daily.loading != null ||
@@ -471,100 +513,375 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   Widget _buildAndroidHeader(BuildContext context, double height) {
-    final scheme = Theme.of(context).colorScheme;
-    final top = topSystemInset(context);
-    return SizedBox(
-      height: height,
-      child: Stack(fit: StackFit.expand, children: [
-        GStatusBarBackdrop(
-          background: scheme.brightness == Brightness.dark
-              ? scheme.surface
-              : scheme.surfaceContainerLowest,
-          height: height,
-          artwork: 1,
-        ),
-        SafeArea(
-          top: false,
-          bottom: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(12, top, 12, 0),
-            child: Row(children: [
-              IconButton(
-                tooltip: '发现',
-                onPressed: widget.onBrowse,
-                icon: const Icon(Icons.explore_outlined, size: 22),
-              ),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text('探索',
-                      maxLines: 1,
-                      textAlign: TextAlign.center,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: TypeScale.semibold,
-                        color: scheme.onSurface,
-                      )),
-                ),
-              ),
-              IconButton(
+    final settings = context.watch<SettingsController>();
+    final source = settings.source;
+    final color = switch (source) {
+      'qq' => const Color(0xFF31C75A),
+      'kuwo' => const Color(0xFFF8C82B),
+      _ => const Color(0xFFFF2D55),
+    };
+    final label = switch (source) {
+      'netease' => '红源',
+      'qq' => '绿源',
+      'kuwo' => '黄源',
+      _ => AppConfig.browsingMusicSources[source] ?? source
+    };
+    return MobilePageToolbar(
+      title: '探索',
+      leading: PopupMenuButton<String>(
+        tooltip: '选择音乐源',
+        onSelected: settings.setSource,
+        itemBuilder: (_) => AppConfig.browsingMusicSources.entries
+            .map((entry) =>
+                PopupMenuItem(value: entry.key, child: Text(entry.value)))
+            .toList(),
+        child: SizedBox(
+            height: 40,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                  width: 12.5,
+                  height: 12.5,
+                  decoration:
+                      BoxDecoration(color: color, shape: BoxShape.circle)),
+              const SizedBox(width: 7),
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600)),
+            ])),
+      ),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+            width: 40,
+            height: 40,
+            child: IconButton(
+                tooltip: '音乐漫游',
+                onPressed: () => showMusicRoaming(context),
+                padding: EdgeInsets.zero,
+                icon: RoamingWaveGlyph(
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSurface))),
+        SizedBox(
+            width: 40,
+            height: 40,
+            child: IconButton(
                 tooltip: '搜索',
                 onPressed: widget.onSearch,
-                icon: const Icon(Icons.search_rounded, size: 22),
-              ),
-            ]),
-          ),
-        ),
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.search_rounded, size: 22))),
       ]),
     );
   }
 
   List<Widget> _buildAndroidSections(BuildContext context, List<Song>? daily) {
+    final albums = _albums.data;
+    final charts = _charts.data;
     return [
-      const SliverToBoxAdapter(child: SectionHeader('专属精选')),
+      SliverToBoxAdapter(
+        child: _mobileSection(
+          context,
+          '专属精选',
+          first: true,
+          trailing: Semantics(
+            button: true,
+            label: '往期',
+            child: GPressScale(
+              key: const ValueKey('home-daily-archive'),
+              onTap: () => _openArchiveHistory(context),
+              borderRadius: BorderRadius.circular(20),
+              child: _headerPill(
+                context,
+                '往期',
+                Icons.chevron_right_rounded,
+                leadingIcon: Icons.history_rounded,
+              ),
+            ),
+          ),
+        ),
+      ),
       SliverToBoxAdapter(
           child: Column(children: [
         if (_daily.error != null)
           _buildSectionError(context,
               title: '专属精选', hasData: daily != null, onRetry: _reloadDaily),
         if (daily != null && daily.isNotEmpty)
-          _buildHero(context, daily)
+          _buildMobileFeatures(context, daily)
         else if (_daily.loading != null)
           _buildHeroSkeleton(context)
         else if (daily != null)
           const GEmptyState(
               icon: Icons.music_off_rounded, text: '暂时没有推荐歌曲，稍后再来看看'),
       ])),
-      const SliverToBoxAdapter(child: SectionHeader('最近播放')),
+      SliverToBoxAdapter(child: _mobileSection(context, '最近播放')),
       SliverToBoxAdapter(child: _buildRecent(context)),
-      const SliverToBoxAdapter(child: SectionHeader('此刻想听')),
+      SliverToBoxAdapter(child: _mobileSection(context, '此刻想听')),
       SliverToBoxAdapter(child: _buildMobileRoaming(context)),
-      const SliverToBoxAdapter(child: SectionHeader('精选歌单')),
+      SliverToBoxAdapter(
+          child: _mobileSection(context, '精选歌单',
+              trailing: _playlistHeaderActions(context))),
       SliverToBoxAdapter(child: _buildRecommendedPlaylists(context)),
-      const SliverToBoxAdapter(child: SectionHeader('常听艺人的新作')),
-      const SliverToBoxAdapter(
-          child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        child: Text('暂时无法获取常听艺人的新作'),
-      )),
-      const SliverToBoxAdapter(child: SectionHeader('新歌速递', subtitle: '最新歌曲')),
-      if (daily == null)
-        SliverToBoxAdapter(
-            child: _daily.loading != null
-                ? const GSkeletonList(itemCount: 3)
-                : _buildSectionError(context,
-                    title: '新歌速递', hasData: false, onRetry: _reloadDaily))
-      else if (daily.isEmpty)
-        const SliverToBoxAdapter(
-            child: GEmptyState(
-                icon: Icons.music_off_rounded, text: '暂时没有新歌，稍后再来看看'))
-      else
-        SliverList.builder(
-            itemCount: daily.length,
-            itemBuilder: (context, index) => SongRow(
-                song: daily[index], onTap: () => _play(context, daily, index))),
+      SliverToBoxAdapter(child: _mobileSection(context, '常听艺人的新作')),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: MusicGlassSurface(
+            radius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.album_outlined,
+                    size: 19,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '暂时无法获取常听艺人的新作',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: _mobileSection(
+          context,
+          '新歌速递',
+          trailing: daily != null && daily.isNotEmpty
+              ? Semantics(
+                  button: true,
+                  label: '查看全部新歌速递',
+                  child: GPressScale(
+                    key: const ValueKey('home-new-songs-all'),
+                    onTap: () => _openNewSongsPlaylist(context, daily),
+                    borderRadius: BorderRadius.circular(20),
+                    child: _headerPill(
+                        context, '全部', Icons.chevron_right_rounded),
+                  ),
+                )
+              : null,
+        ),
+      ),
+      SliverToBoxAdapter(child: _buildMobileNewSongs(context, daily)),
+      SliverToBoxAdapter(
+        child: _mobileSection(
+          context,
+          '新碟上架',
+          trailing: Semantics(
+            button: true,
+            label: '查看全部新碟上架',
+            child: GPressScale(
+              key: const ValueKey('home-albums-all'),
+              onTap: () => _openAllAlbums(context, albums),
+              borderRadius: BorderRadius.circular(20),
+              child: _headerPill(context, '全部', Icons.chevron_right_rounded),
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(child: _buildMobileNewAlbums(context)),
+      SliverToBoxAdapter(
+        child: _mobileSection(
+          context,
+          '榜单',
+          trailing: Semantics(
+            button: true,
+            label: '查看全部榜单',
+            child: GPressScale(
+              key: const ValueKey('home-charts-all'),
+              onTap: () => _openAllCharts(context, charts),
+              borderRadius: BorderRadius.circular(20),
+              child: _headerPill(context, '全部', Icons.chevron_right_rounded),
+            ),
+          ),
+        ),
+      ),
+      SliverToBoxAdapter(child: _buildCharts(context)),
     ];
+  }
+
+  Widget _mobileSection(BuildContext context, String title,
+          {bool first = false, Widget? trailing}) =>
+      Padding(
+          padding: EdgeInsets.fromLTRB(
+              18, first ? 9.1 : 25.4, 18, first ? 19.4 : 10.9),
+          child: Semantics(
+              label: title,
+              header: true,
+              child: trailing == null
+                  ? ExcludeSemantics(
+                      child: Text(title,
+                          style: const TextStyle(
+                              fontSize: 20,
+                              height: 1.13,
+                              fontWeight: FontWeight.w700)))
+                  : MediaQuery.textScalerOf(context).scale(14) > 18.2
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                              _sectionTitle(title),
+                              const SizedBox(height: 8),
+                              trailing
+                            ])
+                      : Row(children: [
+                          Expanded(child: _sectionTitle(title)),
+                          trailing
+                        ])));
+
+  Widget _sectionTitle(String title) => ExcludeSemantics(
+      child: Text(title,
+          style: const TextStyle(
+              fontSize: 20, height: 1.13, fontWeight: FontWeight.w700)));
+
+  Widget _playlistHeaderActions(BuildContext context) {
+    final source = context.watch<SettingsController>().source;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      PopupMenuButton<String>(
+        key: const ValueKey('home-playlist-filter'),
+        tooltip: '选择歌单分类',
+        onSelected: (value) {
+          final category = value == '推荐' ? null : value;
+          if (category == _playlistCategory) return;
+          setState(() {
+            _playlistCategory = category;
+            _playlists.data = null;
+          });
+          _reloadPlaylists(replace: true);
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: '推荐', child: Text('推荐')),
+          const PopupMenuItem(value: '全部', child: Text('全部')),
+          if (source == 'netease')
+            for (final group in _api.getPlaylistCategories())
+              for (final category in group.categories)
+                PopupMenuItem(value: category.name, child: Text(category.name)),
+        ],
+        child: _headerPill(context, _playlistCategory ?? '推荐',
+            Icons.keyboard_arrow_down_rounded),
+      ),
+      const SizedBox(width: 5.4),
+      Semantics(
+          button: true,
+          label: '查看全部歌单',
+          child: GestureDetector(
+              key: const ValueKey('home-playlist-all'),
+              onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                  builder: (_) => const PlaylistsView(title: '歌单'))),
+              child: _headerPill(context, '全部', Icons.chevron_right_rounded))),
+    ]);
+  }
+
+  Widget _headerPill(BuildContext context, String label, IconData icon) =>
+      DecoratedBox(
+          decoration: BoxDecoration(
+              color: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: .055),
+              borderRadius: BorderRadius.circular(20)),
+          child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                Icon(icon,
+                    size: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ])));
+
+  Widget _buildCharts(BuildContext context) {
+    final charts = _charts.data;
+    return Column(children: [
+      if (_charts.error != null)
+        _buildSectionError(context,
+            title: '榜单', hasData: charts != null, onRetry: _reloadCharts),
+      if (charts == null && _charts.loading != null)
+        _buildMobileCardSkeleton(context)
+      else if (charts != null && charts.isEmpty)
+        const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Text('暂时没有榜单，稍后再来看看'))
+      else if (charts != null)
+        SizedBox(
+            height: _playlistCardHeight(context),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              itemCount: charts.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 11),
+              itemBuilder: (_, index) => SizedBox(
+                  width: 151,
+                  child: PlaylistCard(
+                      playlist: charts[index],
+                      onTap: () {
+                        final chart = charts[index];
+                        Navigator.of(context).push<void>(MaterialPageRoute(
+                            builder: (_) => PlaylistDetailView(
+                                playlist: chart,
+                                musicApi: _api,
+                                loader: () => _api.getTopListDetail(chart.id,
+                                    source: chart.source ??
+                                        context
+                                            .read<SettingsController>()
+                                            .source))));
+                      })),
+            )),
+    ]);
+  }
+
+  Widget _buildMobileFeatures(BuildContext context, List<Song> daily) {
+    final extra = (MediaQuery.textScalerOf(context).scale(28) - 28)
+        .clamp(0, double.infinity);
+    final width = extra > 5.6
+        ? MediaQuery.sizeOf(context).width - 36
+        : MediaQuery.sizeOf(context).width * .756;
+    return SizedBox(
+        height: _mobileFeatureHeight(context),
+        child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            children: [
+              SizedBox(
+                  width: width,
+                  child: MobileFeatureCard(
+                      title: '每日推荐',
+                      subtitle: '从 ${daily.first.artistNames} 出发，发现更多喜欢',
+                      detail: '${daily.length} 首 · 稳一点',
+                      onTap: () => _openDailyPlaylist(context, daily),
+                      onPlay: () => _play(context, daily, 0))),
+              const SizedBox(width: 11),
+              SizedBox(
+                  width: width,
+                  child: MobileFeatureCard(
+                      title: '为你推荐',
+                      roaming: true,
+                      subtitle: '连接你的黑源账号',
+                      detail: '音乐漫游 · 随时开听',
+                      onTap: () => showMusicRoaming(context))),
+            ]));
+  }
+
+  double _mobileFeatureHeight(BuildContext context) =>
+      170.9 +
+      (MediaQuery.textScalerOf(context).scale(28) - 28)
+              .clamp(0, double.infinity) *
+          7;
+
+  void _openDailyPlaylist(BuildContext context, List<Song> daily) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => PlaylistDetailView(
+            playlist: Playlist(id: 0, name: '每日推荐'),
+            loader: () async => daily,
+            musicApi: _api)));
   }
 
   Widget _buildRecent(BuildContext context) {
@@ -604,9 +921,9 @@ class _DiscoverViewState extends State<DiscoverView> {
       else if (songs != null)
         SizedBox(
           height: 151 +
-              14 +
-              MediaQuery.textScalerOf(context).scale(15) * 1.2 +
-              MediaQuery.textScalerOf(context).scale(13) * 1.2,
+              8.1 +
+              MediaQuery.textScalerOf(context).scale(13) * 1.3 +
+              MediaQuery.textScalerOf(context).scale(11) * 1.3,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -622,19 +939,18 @@ class _DiscoverViewState extends State<DiscoverView> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         AsyncCover(
-                            url: song.album.picUrl, size: 151, radius: 10),
-                        const SizedBox(height: 8),
+                            url: song.album.picUrl, size: 151, radius: 8),
+                        const SizedBox(height: 4),
                         Text(song.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 15, height: 1.2)),
-                        const SizedBox(height: 3),
+                            style: const TextStyle(fontSize: 13, height: 1.3)),
                         Text(song.artistNames,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                fontSize: 13,
-                                height: 1.2,
+                                fontSize: 11,
+                                height: 1.3,
                                 color: Theme.of(context)
                                     .colorScheme
                                     .onSurfaceVariant)),
@@ -649,36 +965,57 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   Widget _buildMobileRoaming(BuildContext context) {
     final roaming = context.watch<RoamingController?>();
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: MusicGlassSurface(
+      child: DecoratedBox(
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFFF325D), Color(0xFFBA2445)])),
           child: GPressScale(
-        onTap: () => showMusicRoaming(context),
-        child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(children: [
-              Icon(Icons.radio_rounded, size: 32, color: scheme.primary),
-              const SizedBox(width: 16),
-              Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(roaming?.active == true ? '继续音乐漫游' : '音乐漫游 · 随时开听',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: TypeScale.semibold)),
-                    const SizedBox(height: 6),
-                    Text(
-                        roaming?.active == true
-                            ? roaming!.modeName
-                            : '连接黑源账号，开始音乐漫游',
-                        style: TextStyle(
-                            fontSize: 13, color: scheme.onSurfaceVariant)),
-                  ])),
-              const SizedBox(width: 8),
-              Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
-            ])),
-      )),
+            onTap: () => showMusicRoaming(context),
+            borderRadius: BorderRadius.circular(14),
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 109.4),
+                child: Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.auto_awesome,
+                              size: 23, color: Colors.white),
+                          const SizedBox(height: 12),
+                          Text(
+                              roaming?.active == true
+                                  ? '继续音乐漫游'
+                                  : '连接黑源账号',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: TypeScale.semibold)),
+                          const SizedBox(height: 5),
+                          Row(children: [
+                            Expanded(
+                              child: Text(
+                                  roaming?.active == true
+                                      ? roaming!.modeName
+                                      : '按你的口味连续推荐，上滑就换下一首',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color:
+                                          Colors.white.withValues(alpha: .82))),
+                            ),
+                            const SizedBox(width: 8),
+                            Icon(Icons.chevron_right_rounded,
+                                size: 20,
+                                color: Colors.white.withValues(alpha: .85)),
+                          ]),
+                        ]))),
+          )),
     );
   }
 
@@ -766,32 +1103,24 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   Widget _buildHeroSkeleton(BuildContext context) {
     if (_androidCompactLayout(context)) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-        child: SizedBox(
-          height: _featureHeight(context),
-          child: const Padding(
-            padding: EdgeInsets.all(16),
-            child: Row(children: [
-              GSkeleton(width: 104, height: 104, radius: 12),
-              SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    GSkeleton(width: 54, height: 12),
-                    SizedBox(height: 10),
-                    GSkeleton(width: double.infinity, height: 22),
-                    SizedBox(height: 14),
-                    GSkeleton(width: 72, height: 14),
-                  ],
-                ),
-              ),
-            ]),
-          ),
-        ),
-      );
+      final large = MediaQuery.textScalerOf(context).scale(28) > 33.6;
+      final width = MediaQuery.sizeOf(context).width;
+      return SizedBox(
+          height: _mobileFeatureHeight(context),
+          child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              children: [
+                GSkeleton(
+                    width: large ? width - 36 : width * .756,
+                    height: _mobileFeatureHeight(context),
+                    radius: 14),
+                const SizedBox(width: 11),
+                GSkeleton(
+                    width: large ? width - 36 : width * .756,
+                    height: _mobileFeatureHeight(context),
+                    radius: 14),
+              ]));
     }
     if (MediaQuery.sizeOf(context).width < GBreakpoints.compact) {
       return Padding(

@@ -22,49 +22,101 @@ class _ListeningRankingViewState extends State<ListeningRankingView> {
   String? _error;
   ListenRanking? _ranking;
   MyListenTime? _mine;
+  bool _mineLoading = false;
+  bool _mineFailed = false;
+  AuthController? _auth;
+  String? _authToken;
+  int? _authSession;
+  int _requestGeneration = 0;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final auth = context.watch<AuthController>();
+    if (identical(_auth, auth) &&
+        _authToken == auth.token &&
+        _authSession == auth.sessionGeneration) {
+      return;
+    }
+    _auth = auth;
+    _authToken = auth.token;
+    _authSession = auth.sessionGeneration;
     _load();
   }
 
   Future<void> _load() async {
     if (!mounted) return;
+    final auth = context.read<AuthController>();
+    final token = auth.token;
+    final session = auth.sessionGeneration;
+    final request = ++_requestGeneration;
+    final period = _period == 0 ? 'week' : 'month';
+
+    // Both success and failure must belong to the current request and session.
+    bool isCurrent() =>
+        mounted &&
+        request == _requestGeneration &&
+        identical(context.read<AuthController>(), auth) &&
+        auth.token == token &&
+        auth.sessionGeneration == session;
+
     setState(() {
       _loading = true;
       _error = null;
+      _mine = null;
+      _mineFailed = false;
+      _mineLoading = auth.isLoggedIn && token != null;
     });
-    final period = _period == 0 ? 'week' : 'month';
-    final auth = context.read<AuthController>();
-    try {
-      final results = await Future.wait([
-        _api.getListeningRanking(period: period, limit: 50),
-        if (auth.isLoggedIn && auth.token != null)
-          _api.getMyListenTime(auth.token!).catchError((_) => const MyListenTime(
-                totalSec: 0,
-                weekSec: 0,
-                monthSec: 0,
-                weekRank: 0,
-                monthRank: 0,
-                weekParticipants: 0,
-                monthParticipants: 0,
-              )),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _ranking = results[0] as ListenRanking;
-        _mine = results.length > 1 ? results[1] as MyListenTime : null;
-      });
-    } catch (error) {
-      _showError(error);
+
+    Future<void> loadRanking() async {
+      try {
+        final ranking =
+            await _api.getListeningRanking(period: period, limit: 50);
+        if (!isCurrent()) return;
+        setState(() {
+          _loading = false;
+          _ranking = ranking;
+        });
+      } catch (error) {
+        if (!isCurrent()) return;
+        setState(() {
+          _loading = false;
+          _error = error.toString();
+        });
+      }
     }
+
+    Future<void> loadMine() async {
+      try {
+        final mine = await _api.getMyListenTime(token!);
+        if (!isCurrent()) return;
+        setState(() {
+          _mineLoading = false;
+          _mine = mine;
+        });
+      } catch (_) {
+        if (!isCurrent()) return;
+        setState(() {
+          _mineLoading = false;
+          _mineFailed = true;
+        });
+      }
+    }
+
+    await Future.wait([loadRanking(), if (_mineLoading) loadMine()]);
+  }
+
+  void _retryMine() {
+    if (_mineLoading) return;
+    _load();
   }
 
   void _switchPeriod(int value) {
     if (value == _period) return;
-    setState(() => _period = value);
+    setState(() {
+      _period = value;
+      _ranking = null;
+    });
     _load();
   }
 
@@ -88,7 +140,11 @@ class _ListeningRankingViewState extends State<ListeningRankingView> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
           children: [
-            _MyListenCard(mine: _mine),
+            _MyListenCard(
+              mine: _mine,
+              failed: _mineFailed,
+              onRetry: _retryMine,
+            ),
             const SizedBox(height: 18),
             Center(
               child: GSegmented(
@@ -160,17 +216,18 @@ class _ListeningRankingViewState extends State<ListeningRankingView> {
     if (myId == null || item.userId == null) return false;
     return item.userId.toString() == myId;
   }
-
-  void _showError(Object error) {
-    if (!mounted) return;
-    setState(() => _error = error.toString());
-  }
 }
 
 class _MyListenCard extends StatelessWidget {
-  const _MyListenCard({required this.mine});
+  const _MyListenCard({
+    required this.mine,
+    required this.failed,
+    required this.onRetry,
+  });
 
   final MyListenTime? mine;
+  final bool failed;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -185,9 +242,22 @@ class _MyListenCard extends StatelessWidget {
               Icon(Icons.person_outline_rounded, color: scheme.outline),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  '登录后可查看我的听歌时长与排名',
-                  style: TextStyle(color: scheme.onSurfaceVariant),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      !loggedIn
+                          ? '登录后可查看我的听歌时长与排名'
+                          : failed
+                              ? '暂时无法获取我的听歌数据'
+                              : '正在获取我的听歌数据',
+                      style: TextStyle(color: scheme.onSurfaceVariant),
+                    ),
+                    if (loggedIn && failed) ...[
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: onRetry, child: const Text('重试')),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -205,20 +275,17 @@ class _MyListenCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.insights_rounded,
-                    size: 18, color: scheme.primary),
+                Icon(Icons.insights_rounded, size: 18, color: scheme.primary),
                 const SizedBox(width: 8),
                 Text('我的听歌数据',
                     style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface)),
+                        fontWeight: FontWeight.w600, color: scheme.onSurface)),
               ],
             ),
             const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(
-                    child: _stat('累计', _duration(mine!.totalSec))),
+                Expanded(child: _stat('累计', _duration(mine!.totalSec))),
                 Expanded(child: _stat('本周', _duration(mine!.weekSec))),
                 Expanded(child: _stat('本月', _duration(mine!.monthSec))),
               ],
@@ -245,8 +312,7 @@ class _MyListenCard extends StatelessWidget {
   Widget _stat(String label, String value) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
           const SizedBox(height: 4),
           Text(value,
               style:

@@ -614,8 +614,9 @@ void main() {
               of: surroundingLine,
               matching: find.byType(AnimatedDefaultTextStyle))
           .first;
-      expect(
-          tester.widget<AnimatedDefaultTextStyle>(textStyle).style.color!.a, 0);
+      expect(tester.widget<AnimatedDefaultTextStyle>(textStyle).style.color!.a,
+          closeTo(.38, .01),
+          reason: 'The Android reference retains blurred surrounding lyrics');
 
       await tester.drag(find.byType(ListView), const Offset(0, -120));
       await tester.pumpAndSettle();
@@ -627,8 +628,8 @@ void main() {
       await tester.tap(find.text('回到当前'));
       await tester.pumpAndSettle();
 
-      expect(
-          tester.widget<AnimatedDefaultTextStyle>(textStyle).style.color!.a, 0);
+      expect(tester.widget<AnimatedDefaultTextStyle>(textStyle).style.color!.a,
+          closeTo(.38, .01));
       final currentFilter = find.ancestor(
           of: find.text('Lyric line 6'), matching: find.byType(ImageFiltered));
       expect(tester.widget<ImageFiltered>(currentFilter).enabled, isFalse);
@@ -654,6 +655,20 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(find.byTooltip('播放'), findsOneWidget);
+  });
+
+  testWidgets('Android transport uses the reference bare play glyph',
+      (tester) async {
+    await _pumpPlayer(tester);
+    final play = find.byTooltip('播放');
+    final containers = tester.widgetList<Container>(
+        find.descendant(of: play, matching: find.byType(Container)));
+    expect(
+        containers.where((container) =>
+            container.decoration is BoxDecoration &&
+            (container.decoration as BoxDecoration).shape == BoxShape.circle),
+        isEmpty);
+    expect(tester.getSize(play), const Size(72.6, 72.6));
   });
 
   testWidgets('untimed lyrics can scroll without overflowing the player',
@@ -886,11 +901,11 @@ void main() {
 
     await tester.tap(find.byTooltip('关闭播放队列').last);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('playback-queue-page')), findsNothing);
+    expect(find.byKey(const ValueKey('playback-queue-inline')), findsNothing);
 
     await tester.tap(queue);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('playback-queue-page')), findsOneWidget);
+    expect(find.byKey(const ValueKey('playback-queue-inline')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1177,15 +1192,18 @@ void main() {
     });
   }
 
-  testWidgets('Android queue fills screen and selects a scrolled song',
+  testWidgets(
+      'Android queue stays inside the player and selects a scrolled song',
       (tester) async {
     final harness =
         await _pumpPlayer(tester, queueLength: 30, reducedMotion: true);
     await tester.tap(find.byTooltip('播放队列'));
     await tester.pumpAndSettle();
-    final page = find.byKey(const ValueKey('playback-queue-page'));
+    final page = find.byKey(const ValueKey('playback-queue-inline'));
     expect(page, findsOneWidget);
-    expect(tester.getSize(page), const Size(390, 844));
+    expect(tester.getSize(page).height, lessThan(500));
+    expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile-player-volume')), findsOneWidget);
     expect(find.byType(DraggableScrollableSheet), findsNothing);
     expect(find.text('接下来播放'), findsOneWidget);
     expect(find.text('30 首'), findsOneWidget);
@@ -1311,7 +1329,7 @@ void main() {
       await tester.tap(find.byTooltip('播放队列'));
       await tester.pumpAndSettle();
       final auth = tester
-          .element(find.byKey(const ValueKey('playback-queue-page')))
+          .element(find.byKey(const ValueKey('playback-queue-inline')))
           .read<AuthController>() as _InteractionAuth;
       await tester.tap(find.byTooltip('存为歌单'));
       await tester.pumpAndSettle();

@@ -177,15 +177,10 @@ class _MiniPlayerState extends State<MiniPlayer> {
     }
     if (!desktop) {
       if (widget.integrated) {
-        return ColoredBox(
-          color: Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xff391f26)
-              : Theme.of(context).colorScheme.surfaceContainer,
-          child: SizedBox(
-            key: const ValueKey('mobile-mini-player-surface'),
-            height: height,
-            child: _compactBar(context, current),
-          ),
+        return SizedBox(
+          key: const ValueKey('mobile-mini-player-surface'),
+          height: height,
+          child: _compactBar(context, current),
         );
       }
       return FloatingDockSurface(
@@ -433,7 +428,9 @@ class _MiniPlayerState extends State<MiniPlayer> {
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     return LayoutBuilder(
       builder: (context, constraints) => Padding(
-        padding: EdgeInsets.symmetric(horizontal: widget.integrated ? 25.4 : 6),
+        padding: widget.integrated
+            ? const EdgeInsets.only(left: 27.4, right: 25.4)
+            : const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           children: [
             Expanded(
@@ -453,7 +450,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
               ),
             _PlayButton(
                 player: player,
-                size: 28,
+                size: widget.integrated ? 23 : 28,
                 targetExtent: widget.integrated ? 40 : null),
             if (widget.integrated ||
                 (!widget.integrated && touch) ||
@@ -864,7 +861,7 @@ class _CompactTrackIdentity extends StatelessWidget {
               size: coverSize,
               radius: 9,
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: coverSize == 36 ? 11 : 8),
             Expanded(
               child: AnimatedSwitcher(
                 duration: PlatformMotion.duration(context, Motion.normal),
@@ -886,17 +883,17 @@ class _CompactTrackIdentity extends StatelessWidget {
                         color: error == null
                             ? Theme.of(context).colorScheme.onSurface
                             : Theme.of(context).colorScheme.error,
-                        fontSize: 15.5,
+                        fontSize: coverSize == 36 ? 13 : 15.5,
                         fontWeight: TypeScale.semibold,
                         height: 1.2,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(song.artistNames.isEmpty ? '未知歌手' : song.artistNames,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: coverSize == 36 ? 11 : 12.5,
                             height: 1.2,
                             color: Theme.of(context)
                                 .colorScheme

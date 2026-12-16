@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/membership_api.dart';
+import '../../core/api/notification_api.dart';
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/models/membership.dart';
@@ -10,7 +11,9 @@ import '../../core/config/audio_quality_policy.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
+import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/system_chrome.dart';
+import '../../widgets/tunefree_glyphs.dart';
 import '../../widgets/user_avatar.dart';
 import '../library/downloads_view.dart';
 import '../library/library_view.dart';
@@ -28,6 +31,7 @@ import 'edit_profile_view.dart';
 import 'login_view.dart';
 import 'user_library_view.dart';
 import 'user_playlists_view.dart';
+import 'profile_summary_card.dart';
 
 /// 个人中心。嵌入主框架时保留侧栏和全局播放栏。
 class ProfileView extends StatefulWidget {
@@ -53,9 +57,11 @@ class _ProfileViewState extends State<ProfileView> {
   String? _membershipToken;
   int? _membershipGeneration;
   int _membershipRequestVersion = 0;
+  int _notificationRequestVersion = 0;
   Membership? _membership;
   bool _membershipLoading = false;
   bool _membershipError = false;
+  int _unreadNotifications = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -104,9 +110,11 @@ class _ProfileViewState extends State<ProfileView> {
       _membershipToken = token;
       _membershipGeneration = generation;
       final requestVersion = ++_membershipRequestVersion;
+      final notifVersion = ++_notificationRequestVersion;
       _membership = null;
       _membershipLoading = false;
       _membershipError = false;
+      _unreadNotifications = 0;
       if (token != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_isCurrentMembershipRequest(
@@ -117,6 +125,14 @@ class _ProfileViewState extends State<ProfileView> {
           )) {
             _loadMembership();
           }
+          if (_isCurrentNotificationRequest(
+            auth,
+            token,
+            generation,
+            notifVersion,
+          )) {
+            _loadUnreadNotifications();
+          }
         });
       }
     }
@@ -125,8 +141,8 @@ class _ProfileViewState extends State<ProfileView> {
     final mobile = (platform == TargetPlatform.android ||
             platform == TargetPlatform.iOS) &&
         MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
-    final padding = EdgeInsets.fromLTRB(mobile ? 18 : 20, 4, mobile ? 18 : 20,
-        40 + FloatingDockInsets.bottomOf(context));
+    final padding = EdgeInsets.fromLTRB(mobile ? 18 : 20, mobile ? 19.7 : 4,
+        mobile ? 18 : 20, 40 + FloatingDockInsets.bottomOf(context));
     final rows = mobile
         ? _mobileRows(context, auth, name)
         : <Widget>[
@@ -224,15 +240,28 @@ class _ProfileViewState extends State<ProfileView> {
             ),
           ];
     if (pinnedHeader == null) return ListView(padding: padding, children: rows);
-    return CustomScrollView(slivers: [
-      PinnedHeaderSliver(
-        child: GSystemBarGlass(
-          background: Theme.of(context).colorScheme.surfaceContainerLowest,
+    final headerHeight =
+        topSystemInset(context) + MobilePageToolbar.heightOf(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(child: SizedBox(height: headerHeight)),
+            SliverPadding(
+              padding: padding,
+              sliver: SliverList.list(children: rows),
+            ),
+          ],
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
           child: pinnedHeader,
         ),
-      ),
-      SliverPadding(padding: padding, sliver: SliverList.list(children: rows)),
-    ]);
+      ],
+    );
   }
 
   List<Widget> _mobileRows(
@@ -253,27 +282,22 @@ class _ProfileViewState extends State<ProfileView> {
         onMembershipTap: null,
       ),
       const SizedBox(height: 18),
-      MusicGlassSurface(
-        radius: BorderRadius.circular(24),
-        child: _ProfileRow(
-          icon: Icons.insights_rounded,
-          title: '查看听歌数据报告',
-          subtitle: auth.isLoggedIn ? '听歌时长与周/月排名' : '登录后查看听歌时长与排名',
-          minHeight: 78,
-          onTap: auth.isLoggedIn
-              ? () => _openPage(context, const ListeningRankingView())
-              : () => _openLogin(context),
-        ),
+      ProfileSummaryCard(
+        onTap: auth.isLoggedIn
+            ? () => _openPage(context, const ListeningRankingView())
+            : () => _openLogin(context),
       ),
-      const SettingsSection('账户'),
-      SettingsGroup(children: [
+      const _ProfileSection('账户'),
+      _ProfileGroup(children: [
         _ProfileRow(
-          icon: Icons.star_outline_rounded,
+          icon: Icons.workspace_premium_rounded,
+          iconWidget: const VipBadgeGlyph(color: Colors.white, fontSize: 7.4),
+          iconColor: const Color(0xFFC8A348),
           title: '会员权益',
           value: _membershipLoading
               ? '正在读取会员状态'
               : auth.isLoggedIn
-                  ? _membershipText()
+                  ? _membershipDisplayName()
                   : '登录后查看会员状态',
           onTap: auth.isLoggedIn
               ? (_membershipError ? _loadMembership : null)
@@ -281,25 +305,33 @@ class _ProfileViewState extends State<ProfileView> {
         ),
         const _ProfileRow(
           icon: Icons.card_giftcard_outlined,
+          iconColor: Color(0xFFFF6849),
           title: '推荐有礼',
           value: '暂不可用',
         ),
         _ProfileRow(
-          icon: Icons.notifications_none_rounded,
+          icon: Icons.notifications_rounded,
+          iconColor: const Color(0xFFFF3B30),
           title: '通知',
+          badgeCount: _unreadNotifications,
           onTap: auth.isLoggedIn
-              ? () => _openPage(context, const NotificationsView())
+              ? () async {
+                  await _openPage(context, const NotificationsView());
+                  if (mounted) _loadUnreadNotifications();
+                }
               : () => _openLogin(context),
         ),
         _ProfileRow(
-          icon: Icons.account_circle_outlined,
+          icon: Icons.music_note_rounded,
+          iconColor: const Color(0xFFFF2D63),
           title: '黑源账号',
           onTap: auth.isLoggedIn
               ? () => _openPage(context, const QishuiAccountView())
               : () => _openLogin(context),
         ),
         _ProfileRow(
-          icon: Icons.shield_outlined,
+          icon: Icons.lock_rounded,
+          iconColor: const Color(0xFF2FC559),
           title: '账号安全',
           onTap: auth.isLoggedIn
               ? () => _openPage(context, const AccountSecurityView())
@@ -307,33 +339,38 @@ class _ProfileViewState extends State<ProfileView> {
         ),
         const _ProfileRow(
           icon: Icons.ios_share_rounded,
+          iconColor: Color(0xFFFF2D63),
           title: '我的分享',
           value: '暂不可用',
         ),
       ]),
-      const SettingsSection('设置'),
-      SettingsGroup(children: [
+      const _ProfileSection('设置'),
+      _ProfileGroup(children: [
         _ProfilePreferenceRows(onOpen: (page) => _openPage(context, page)),
         _ProfileRow(
           icon: Icons.inventory_2_outlined,
+          iconColor: const Color(0xFF8E8E93),
           title: '存储与缓存',
           onTap: () => _openPage(context, const StorageSettingsView()),
         ),
         _ProfileRow(
           icon: Icons.tune_rounded,
+          iconColor: const Color(0xFF8E8E93),
           title: '更多设置',
           onTap: () => _openSettings(context),
         ),
       ]),
-      const SettingsSection('我的音乐'),
-      SettingsGroup(children: [
+      const _ProfileSection('我的音乐'),
+      _ProfileGroup(children: [
         _ProfileRow(
           icon: Icons.library_music_rounded,
+          iconColor: const Color(0xFFFF2D63),
           title: '打开资料库',
           onTap: widget.onOpenLibrary ?? () => _openLibrary(context),
         ),
         _ProfileRow(
           icon: Icons.handyman_outlined,
+          iconColor: const Color(0xFF625BE8),
           title: '工具箱',
           onTap: () => _openPage(context, const ToolsView()),
         ),
@@ -486,6 +523,41 @@ class _ProfileViewState extends State<ProfileView> {
     }
   }
 
+  bool _isCurrentNotificationRequest(
+    AuthController auth,
+    String token,
+    int generation,
+    int requestVersion,
+  ) {
+    return mounted &&
+        identical(_membershipAuth, auth) &&
+        _membershipToken == token &&
+        _membershipGeneration == generation &&
+        auth.token == token &&
+        auth.sessionGeneration == generation &&
+        _notificationRequestVersion == requestVersion;
+  }
+
+  Future<void> _loadUnreadNotifications() async {
+    final auth = _membershipAuth;
+    final token = _membershipToken;
+    final generation = _membershipGeneration;
+    if (auth == null || token == null || generation == null) return;
+    final requestVersion = ++_notificationRequestVersion;
+    try {
+      final items = await NotificationApi().getNotifications(token);
+      if (_isCurrentNotificationRequest(
+          auth, token, generation, requestVersion)) {
+        final unread = items.where((item) => !item.read).length;
+        if (unread != _unreadNotifications) {
+          setState(() => _unreadNotifications = unread);
+        }
+      }
+    } catch (_) {
+      // Unread count is advisory; never fabricate numbers or disrupt profile.
+    }
+  }
+
   String _membershipText() {
     if (_membershipLoading) return '加载中...';
     if (_membershipError) return '状态获取失败，点击重试';
@@ -499,6 +571,15 @@ class _ProfileViewState extends State<ProfileView> {
         '${expiresAt.year}-${expiresAt.month.toString().padLeft(2, '0')}'
         '-${expiresAt.day.toString().padLeft(2, '0')}';
     return '${membership.typeName ?? '会员'} · 有效期至 $date';
+  }
+
+  String _membershipDisplayName() {
+    final text = _membershipText();
+    if (_membershipLoading || _membershipError || _membership?.active != true) {
+      return text;
+    }
+    final name = _membership?.typeName;
+    return name == null || name == '永久' ? '永久会员' : name;
   }
 }
 
@@ -530,6 +611,100 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (compact) {
+      return MusicGlassSurface(
+        key: const ValueKey('profile-account-card'),
+        radius: BorderRadius.circular(16),
+        tint: scheme.surfaceContainer,
+        child: Semantics(
+          label: '编辑资料',
+          button: true,
+          child: GPressScale(
+            onTap: onAccountTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 104.9),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                child: Row(children: [
+                  UserAvatar(
+                    radius: 32.55,
+                    name: name,
+                    showInitial: loggedIn,
+                    imageUrl: loggedIn ? avatarUrl : null,
+                    backgroundColor: scheme.surfaceContainerHighest,
+                    foregroundColor: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 18),
+                  Expanded(
+                      child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 22.6,
+                              height: 1.2,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 5),
+                      Text(loggedIn ? email ?? name : '登录后同步收藏与歌单',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13,
+                              height: 1.3,
+                              color: scheme.onSurfaceVariant)),
+                      if (loggedIn) ...[
+                        const SizedBox(height: 7),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 3),
+                          decoration: BoxDecoration(
+                              color: const Color(0xFFC8A348)
+                                  .withValues(alpha: .16),
+                              borderRadius: BorderRadius.circular(16)),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            const VipBadgeGlyph(
+                                color: Color(0xFFC8A348), fontSize: 7.5),
+                            const SizedBox(width: 6),
+                            Flexible(
+                                child: Text(
+                                    membershipText.contains('状态获取失败')
+                                        ? '会员状态暂不可用'
+                                        : membershipActive
+                                            ? membershipText
+                                                        .split(' · ')
+                                                        .first ==
+                                                    '永久'
+                                                ? '永久会员'
+                                                : membershipText
+                                                    .split(' · ')
+                                                    .first
+                                            : membershipText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        height: 1.3,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFFC8A348)))),
+                          ]),
+                        ),
+                      ],
+                    ],
+                  )),
+                  const SizedBox(width: 8),
+                  Icon(Icons.chevron_right_rounded,
+                      size: 19, color: scheme.onSurfaceVariant),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return MusicGlassSurface(
       radius: BorderRadius.circular(24),
       tint: PlatformMotion.isAndroid(context) ? scheme.primaryContainer : null,
@@ -653,6 +828,7 @@ class _ProfilePreferenceRows extends StatelessWidget {
     return Column(children: [
       _ProfileRow(
         icon: Icons.brightness_6_outlined,
+        iconColor: const Color(0xFF625BE8),
         title: '外观与显示',
         value: const {
           'system': '跟随系统',
@@ -668,6 +844,7 @@ class _ProfilePreferenceRows extends StatelessWidget {
       ),
       _ProfileRow(
         icon: Icons.play_circle_outline_rounded,
+        iconColor: const Color(0xFF34C759),
         title: '播放设置',
         value: qualityLabelForSource(
             settings.source, settings.qualityForSource(settings.source)),
@@ -681,18 +858,20 @@ class _ProfileRow extends StatelessWidget {
   const _ProfileRow({
     required this.icon,
     required this.title,
-    this.subtitle,
     this.value,
     this.onTap,
-    this.minHeight = 45,
+    this.iconColor,
+    this.iconWidget,
+    this.badgeCount = 0,
   });
 
   final IconData icon;
   final String title;
-  final String? subtitle;
   final String? value;
   final VoidCallback? onTap;
-  final double minHeight;
+  final Color? iconColor;
+  final Widget? iconWidget;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
@@ -700,11 +879,11 @@ class _ProfileRow extends StatelessWidget {
     return GPressScale(
       onTap: onTap,
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minHeight),
+        constraints: const BoxConstraints(minHeight: 45),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: LayoutBuilder(builder: (context, constraints) {
-            const titleStyle = TextStyle(fontSize: 16);
+            const titleStyle = TextStyle(fontSize: 14, height: 1.3);
             final valueStyle =
                 TextStyle(fontSize: 13, color: scheme.onSurfaceVariant);
             double textWidth(String text, TextStyle style) {
@@ -728,19 +907,22 @@ class _ProfileRow extends StatelessWidget {
                         (onTap != null ? 25 : 0) >
                     constraints.maxWidth;
             return Row(children: [
-              Icon(icon, size: 21, color: scheme.onSurface),
+              Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                      color: iconColor ?? scheme.primary,
+                      borderRadius: BorderRadius.circular(7)),
+                  child: Center(
+                    child: iconWidget ??
+                        Icon(icon, size: 19, color: Colors.white),
+                  )),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: titleStyle),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 3),
-                      Text(subtitle!,
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant)),
-                    ],
                     if (stackValue) ...[
                       const SizedBox(height: 3),
                       Text(value!, style: valueStyle),
@@ -748,11 +930,33 @@ class _ProfileRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (value != null && !stackValue) ...[
+              if (badgeCount > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  key: const ValueKey('profile-notifications-badge'),
+                  constraints: const BoxConstraints(minWidth: 22, minHeight: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF3B30),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Center(
+                    child: Text(
+                      badgeCount > 99 ? '99+' : '$badgeCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ] else if (value != null && !stackValue) ...[
                 const SizedBox(width: 8),
                 Text(value!, style: valueStyle),
               ],
-              if (onTap != null) ...[
+              ...[
                 const SizedBox(width: 6),
                 Icon(Icons.chevron_right_rounded,
                     size: 19, color: scheme.onSurfaceVariant),
@@ -772,6 +976,9 @@ class _ProfileHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (PlatformMotion.isAndroid(context)) {
+      return const MobilePageToolbar(title: '我的');
+    }
     return GPageHeader(
       title: '我的',
       inlineActions: true,
@@ -785,4 +992,36 @@ class _ProfileHeader extends StatelessWidget {
       ],
     );
   }
+}
+
+class _ProfileSection extends StatelessWidget {
+  const _ProfileSection(this.title);
+  final String title;
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.fromLTRB(14, 18, 14, 8),
+      child: Text(title,
+          style: TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              color: Theme.of(context).colorScheme.onSurfaceVariant)));
+}
+
+class _ProfileGroup extends StatelessWidget {
+  const _ProfileGroup({required this.children});
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => MusicGlassSurface(
+      radius: BorderRadius.circular(16),
+      tint: Theme.of(context).colorScheme.surfaceContainer,
+      child: Column(children: [
+        for (var i = 0; i < children.length; i++) ...[
+          children[i],
+          if (i < children.length - 1)
+            Padding(
+                padding: const EdgeInsets.only(left: 52),
+                child: Divider(
+                    height: .5, thickness: .5, color: glassHairline(context))),
+        ],
+      ]));
 }

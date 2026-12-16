@@ -20,6 +20,30 @@ void main() {
     http.runWithClient(
       () => ApiClient.instance,
       () => MockClient((request) {
+        if (request.url.path == '/api/user/music/history') {
+          return Future.value(http.Response(
+              jsonEncode({
+                'code': 0,
+                'data': {'items': []}
+              }),
+              200));
+        }
+        if (request.url.path == '/api/user/music/listening/me') {
+          return Future.value(http.Response(
+              jsonEncode({
+                'code': 0,
+                'data': {'totalSec': 0}
+              }),
+              200));
+        }
+        if (request.url.path == '/api/notifications') {
+          return Future.value(http.Response(
+              jsonEncode({
+                'code': 0,
+                'data': {'items': []}
+              }),
+              200));
+        }
         expectSync(request.url.path, '/api/user/membership');
         final response = Completer<http.Response>();
         _requests.add((
@@ -62,7 +86,7 @@ void main() {
 
       _requests.last.response.complete(_membership('当前会员'));
       await tester.pumpAndSettle();
-      expect(find.text('当前会员 · 长期有效'), findsOneWidget);
+      expect(find.text('当前会员'), findsNWidgets(2));
       expect(find.text('正在读取会员状态'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -83,7 +107,7 @@ void main() {
           .complete(oldFails ? _failure() : _membership('旧账号会员'));
       await tester.pumpAndSettle();
 
-      expect(find.text('新账号会员 · 长期有效'), findsOneWidget);
+      expect(find.text('新账号会员'), findsNWidgets(2));
       expect(find.textContaining('旧账号会员'), findsNothing);
       expect(find.text('状态获取失败，点击重试'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -121,7 +145,7 @@ void main() {
     expect(_requests, hasLength(2));
     _requests.last.response.complete(_membership('恢复会员'));
     await tester.pumpAndSettle();
-    expect(find.text('恢复会员 · 长期有效'), findsOneWidget);
+    expect(find.text('恢复会员'), findsNWidgets(2));
     await tester.tap(find.text('会员权益'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
@@ -138,7 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     auth.rename('新昵称');
     await tester.pumpAndSettle();
-    expect(find.text('当前会员 · 长期有效'), findsOneWidget);
+    expect(find.text('当前会员'), findsNWidgets(2));
     expect(_requests, hasLength(1));
     expect(tester.takeException(), isNull);
   });

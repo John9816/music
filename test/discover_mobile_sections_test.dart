@@ -10,14 +10,14 @@ import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/playlists/playlist_detail_view.dart';
-import 'package:duck_music/widgets/glass.dart';
+import 'package:duck_music/features/playlists/playlists_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Android home exposes the six sections in reference order',
+  testWidgets('Android home exposes the seven sections in reference order',
       (tester) async {
     await _pump(tester, _MobileMusicApi());
     final headers = tester
@@ -25,11 +25,53 @@ void main() {
         .slivers
         .whereType<SliverToBoxAdapter>()
         .map((sliver) => sliver.child)
-        .whereType<SectionHeader>()
-        .map((header) => header.title);
-    expect(headers,
-        orderedEquals(['专属精选', '最近播放', '此刻想听', '精选歌单', '常听艺人的新作', '新歌速递']));
+        .whereType<Padding>()
+        .map((padding) => padding.child)
+        .whereType<Semantics>()
+        .where((semantics) => semantics.properties.header == true)
+        .map((semantics) => semantics.properties.label);
+    expect(
+        headers,
+        orderedEquals(
+            ['专属精选', '最近播放', '此刻想听', '精选歌单', '常听艺人的新作', '新歌速递', '榜单']));
     expect(find.text('最新专辑'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('featured playlist header selects a real category and opens all',
+      (tester) async {
+    final api = _MobileMusicApi();
+    await _pump(tester, api);
+    await _showPlaylist(tester);
+    final selector = find.byKey(const ValueKey('home-playlist-filter'));
+    expect(find.descendant(of: selector, matching: find.text('推荐')),
+        findsOneWidget);
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('华语').last);
+    await tester.pumpAndSettle();
+    expect(api.categoryRequests, [('netease', '华语')]);
+    expect(find.descendant(of: selector, matching: find.text('华语')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home-playlist-all')));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistsView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('charts follow new songs and open the real chart detail',
+      (tester) async {
+    final api = _MobileMusicApi();
+    await _pump(tester, api);
+    await tester.scrollUntilVisible(find.text('真实榜单'), 240,
+        scrollable: _pageScroll);
+    await Scrollable.ensureVisible(tester.element(find.text('真实榜单')),
+        alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('真实榜单').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistDetailView), findsOneWidget);
+    expect(api.chartRequests, [(88, 'qq')]);
     expect(tester.takeException(), isNull);
   });
 
@@ -46,6 +88,35 @@ void main() {
     expect(api.playlistRequests.single, ('remote-list', 'qq'));
     expect(tester.takeException(), isNull);
   });
+
+  for (final failSecondPage in [false, true]) {
+    testWidgets(
+        'featured playlist loads all pages; second page fails=$failSecondPage',
+        (tester) async {
+      final api = _PagedMusicApi(failSecondPage);
+      await _pump(tester, api);
+      await _showPlaylist(tester);
+      await tester.tap(find.text('远方的歌单').hitTestable());
+      await tester.pumpAndSettle();
+      expect(api.offsets, [0, 100]);
+      expect(api.playlistRequests, [('remote-list', 'qq'), ('remote-list', 'qq')]);
+      if (failSecondPage) {
+        expect(find.text('加载失败，请检查网络后重试'), findsOneWidget);
+        expect(find.text('今日新歌'), findsNothing);
+        api.failSecondPage = false;
+        await tester.tap(find.text('重试').hitTestable());
+        await tester.pumpAndSettle();
+        expect(api.offsets, [0, 100, 0, 100]);
+        expect(find.text('加载失败，请检查网络后重试'), findsNothing);
+        expect(find.text('今日新歌'), findsOneWidget);
+        expect(find.text('第二页歌曲'), findsOneWidget);
+      } else {
+        expect(find.text('今日新歌'), findsOneWidget);
+        expect(find.text('第二页歌曲'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('same-token new session ignores old recent-history completion',
       (tester) async {
@@ -232,6 +303,8 @@ final _songs = [
 
 class _MobileMusicApi extends MusicApi {
   final playlistRequests = <(String, String)>[];
+  final categoryRequests = <(String, String?)>[];
+  final chartRequests = <(int, String)>[];
   int dailyLoads = 0, albumLoads = 0, playlistLoads = 0;
   Future<List<Playlist>> Function()? loadPlaylists;
   final playlists = [
@@ -258,10 +331,56 @@ class _MobileMusicApi extends MusicApi {
   }
 
   @override
+  Future<List<Playlist>> getTopPlaylists(
+      {String source = 'netease',
+      String? category,
+      int offset = 0,
+      int limit = 20}) async {
+    categoryRequests.add((source, category));
+    return playlists;
+  }
+
+  @override
+  Future<List<Playlist>> getTopLists({String source = 'netease'}) async =>
+      [Playlist(id: 88, name: '真实榜单', source: 'qq')];
+
+  @override
+  Future<List<Song>> getTopListDetail(int id,
+      {String source = 'netease'}) async {
+    chartRequests.add((id, source));
+    return _songs;
+  }
+
+  @override
   Future<PlaylistSongPage> getPlaylistPage(String id,
       {required String source, int offset = 0, int limit = 100}) async {
     playlistRequests.add((id, source));
     return PlaylistSongPage(
         songs: _songs, hasMore: false, nextOffset: _songs.length);
+  }
+}
+
+class _PagedMusicApi extends _MobileMusicApi {
+  _PagedMusicApi(this.failSecondPage);
+  bool failSecondPage;
+  final offsets = <int>[];
+  @override
+  Future<PlaylistSongPage> getPlaylistPage(String id,
+      {required String source, int offset = 0, int limit = 100}) async {
+    offsets.add(offset);
+    playlistRequests.add((id, source));
+    if (offset == 0) {
+      return PlaylistSongPage(songs: _songs, hasMore: true, nextOffset: 100);
+    }
+    if (failSecondPage) throw StateError('second page offline');
+    return PlaylistSongPage(songs: [
+      Song(
+          id: 'second-page',
+          name: '第二页歌曲',
+          source: source,
+          artists: const [],
+          album: const Album(id: 0, name: ''),
+          durationMs: 180000)
+    ], hasMore: false, nextOffset: 200);
   }
 }

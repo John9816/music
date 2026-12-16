@@ -1,0 +1,156 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/api/music_social_api.dart';
+import '../../core/api/user_api.dart';
+import '../../core/auth/auth_controller.dart';
+import '../../widgets/glass.dart';
+
+class ProfileSummaryCard extends StatefulWidget {
+  const ProfileSummaryCard(
+      {super.key, required this.onTap, this.userApi, this.socialApi});
+  final VoidCallback onTap;
+  final UserApi? userApi;
+  final MusicSocialApi? socialApi;
+  @override
+  State<ProfileSummaryCard> createState() => _ProfileSummaryCardState();
+}
+
+class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
+  late final _userApi = widget.userApi ?? UserApi();
+  late final _socialApi = widget.socialApi ?? MusicSocialApi();
+  AuthController? _auth;
+  String? _token;
+  int? _session;
+  int _version = 0;
+  int? _songCount, _seconds;
+  bool _failed = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final auth = context.watch<AuthController>();
+    if (identical(_auth, auth) &&
+        _token == auth.token &&
+        _session == auth.sessionGeneration) {
+      return;
+    }
+    _auth = auth;
+    _token = auth.token;
+    _session = auth.sessionGeneration;
+    _load();
+  }
+
+  void _load() {
+    final auth = _auth!;
+    final token = _token;
+    final session = _session;
+    final version = ++_version;
+    _songCount = null;
+    _seconds = null;
+    _failed = false;
+    if (token == null) return;
+    bool current() =>
+        mounted &&
+        identical(_auth, auth) &&
+        identical(context.read<AuthController>(), auth) &&
+        _token == token &&
+        auth.token == token &&
+        auth.sessionGeneration == session &&
+        _version == version;
+    _userApi.getHistory(token).then((items) {
+      if (!current()) return;
+      final keys = items
+          .map((item) => '${item['source']}:${item['songId'] ?? item['id']}')
+          .toSet();
+      setState(() => _songCount = keys.length);
+    }, onError: (Object _, StackTrace __) {
+      if (current()) setState(() => _failed = true);
+    });
+    _socialApi.getMyListenTime(token).then((data) {
+      if (current()) setState(() => _seconds = data.totalSec);
+    }, onError: (Object _, StackTrace __) {
+      if (current()) setState(() => _failed = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final loggedIn = context.watch<AuthController>().isLoggedIn;
+    final onTap = _failed
+        ? () {
+            if (_failed) setState(_load);
+          }
+        : widget.onTap;
+    return MusicGlassSurface(
+      key: const ValueKey('profile-summary-card'),
+      radius: BorderRadius.circular(16),
+      tint: scheme.surfaceContainer,
+      child: Semantics(
+        button: true,
+        label: _failed ? '听歌数据获取失败，点击重试' : '查看听歌数据报告',
+        child: GPressScale(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 78.6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 14),
+              child: loggedIn
+                  ? IntrinsicHeight(
+                      child: Row(children: [
+                      Expanded(
+                          child: _stat(context, _songCount?.toString() ?? '—',
+                              ' 首', '听过的歌曲')),
+                      Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: VerticalDivider(
+                              width: .5,
+                              thickness: .5,
+                              color: scheme.onSurfaceVariant
+                                  .withValues(alpha: .5))),
+                      Expanded(
+                          child: _stat(
+                              context,
+                              _seconds == null
+                                  ? '—'
+                                  : (_seconds! ~/ 3600).toString(),
+                              _seconds == null
+                                  ? ' 小时'
+                                  : ' 小时 ${_seconds! ~/ 60 % 60} 分',
+                              '累计收听')),
+                    ]))
+                  : Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('查看听歌数据报告', style: TextStyle(fontSize: 14)),
+                      const SizedBox(height: 5),
+                      Text('登录后查看听歌时长与排名',
+                          style: TextStyle(
+                              fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _stat(BuildContext context, String number, String unit, String label) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Text.rich(TextSpan(children: [
+        TextSpan(
+            text: number,
+            style: const TextStyle(
+                fontSize: 24, height: 1.2, fontWeight: FontWeight.w700)),
+        TextSpan(
+            text: unit,
+            style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+      ])),
+      const SizedBox(height: 8),
+      Text(_failed && number == '—' ? '获取失败，点击重试' : label,
+          style: TextStyle(
+              fontSize: 11, height: 1.3, color: scheme.onSurfaceVariant),
+          textAlign: TextAlign.center),
+    ]);
+  }
+}

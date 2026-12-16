@@ -6,14 +6,23 @@ import 'glass.dart';
 
 /// 歌单卡片：封面 + 播放量角标 + 名称（大厂风格）
 class PlaylistCard extends StatelessWidget {
-  const PlaylistCard({super.key, required this.playlist, this.onTap});
+  const PlaylistCard({
+    super.key,
+    required this.playlist,
+    this.onTap,
+    this.showPlayCount = true,
+    this.maxTitleLines = 2,
+  });
 
   final Playlist playlist;
   final VoidCallback? onTap;
+  final bool showPlayCount;
+  final int maxTitleLines;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     return GPressScale(
       onTap: onTap,
       child: Column(
@@ -25,13 +34,26 @@ class PlaylistCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                AsyncCover(
-                  url: playlist.coverUrl,
-                  size: double.infinity,
-                  radius: 10,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: dark
+                        ? Border.all(
+                            color: Colors.white.withValues(alpha: 0.06),
+                            width: 0.5,
+                          )
+                        : null,
+                  ),
+                  child: AsyncCover(
+                    url: playlist.coverUrl,
+                    size: double.infinity,
+                    radius: 10,
+                  ),
                 ),
                 // 播放量角标（右下）
-                if (playlist.playCount != null && playlist.playCount! > 0)
+                if (showPlayCount &&
+                    playlist.playCount != null &&
+                    playlist.playCount! > 0)
                   Positioned(
                     right: 8,
                     bottom: 8,
@@ -70,11 +92,11 @@ class PlaylistCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             playlist.name,
-            maxLines: 2,
+            maxLines: maxTitleLines,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 13,
-              fontWeight: TypeScale.semibold,
+              fontWeight: maxTitleLines == 1 ? TypeScale.medium : TypeScale.semibold,
               color: scheme.onSurface,
               height: 1.25,
             ),

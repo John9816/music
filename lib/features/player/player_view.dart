@@ -23,10 +23,12 @@ import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/record_sleeve.dart';
 import '../../widgets/system_chrome.dart';
+import '../../widgets/tunefree_glyphs.dart';
 import '../../widgets/playback_mode_button.dart';
 import '../profile/login_view.dart';
 import '../profile/profile_view.dart';
 import '../search/artist_names_link.dart';
+import '../settings/lyric_settings_view.dart';
 import '../../widgets/song_action_menu.dart';
 import 'queue_view.dart';
 import 'karaoke_lyric_text.dart';
@@ -421,6 +423,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
   final _pagesKey = GlobalKey();
   final _controlsKey = GlobalKey();
   int _page = 0;
+  bool _queueVisible = false;
   late final AnimationController _lyricsTransition;
   late final Animation<double> _controlsVisibility;
   bool _addingPlaylist = false;
@@ -485,6 +488,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
   }
 
   void _showPage(int page) {
+    if (_queueVisible) setState(() => _queueVisible = false);
     if (!_pageController.hasClients ||
         ((_pageController.page ?? 0) - page).abs() < .001) {
       return;
@@ -499,7 +503,10 @@ class _MobilePlayerState extends State<_MobilePlayer>
   }
 
   void _pageChanged(int page) {
-    setState(() => _page = page);
+    setState(() {
+      _page = page;
+      _queueVisible = false;
+    });
     final duration = PlatformMotion.duration(context, Motion.tab);
     if (duration == Duration.zero) {
       _lyricsTransition.value = page.toDouble();
@@ -541,6 +548,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
           data: theme,
           child: Builder(builder: (context) {
             final lyrics = _page == 1;
+            final queue = _queueVisible && !lyrics;
             final android = PlatformMotion.isAndroid(context);
             final skin = context
                 .select<SettingsController, PlayerSkin>((s) => s.playerSkin);
@@ -548,9 +556,10 @@ class _MobilePlayerState extends State<_MobilePlayer>
                 skin != PlayerSkin.classic && skin != PlayerSkin.poster;
             if (!lyrics && dynamicStage) _scheduleStageMeasure();
             return PopScope<void>(
-              canPop: !lyrics,
+              canPop: !lyrics && !queue,
               onPopInvokedWithResult: (didPop, _) {
                 if (!didPop && lyrics) _showPage(0);
+                if (!didPop && queue) setState(() => _queueVisible = false);
               },
               child: Stack(fit: StackFit.expand, children: [
                 if (lightCover)
@@ -558,7 +567,8 @@ class _MobilePlayerState extends State<_MobilePlayer>
                 else
                   ReferenceArtworkBackground(
                       coverUrl: widget.song.album.picUrl,
-                      poster: skin == PlayerSkin.poster && !lyrics),
+                      poster: android && (lyrics || queue) ||
+                          skin == PlayerSkin.poster && !lyrics),
                 if (dynamicStage)
                   // Keep one renderer alive while lyrics slide over it. Its sky
                   // fills the page; only the lyric composition uses safe insets.
@@ -718,11 +728,20 @@ class _MobilePlayerState extends State<_MobilePlayer>
                         compact: compact || skin != PlayerSkin.classic,
                         onMore: _showMore,
                         onLyrics: () => _showPage(1),
+                        queueVisible: queue,
+                        onQueue: android &&
+                                constraints.maxHeight >= 560 &&
+                                MediaQuery.textScalerOf(context).scale(14) <=
+                                    19.6 &&
+                                !landscape
+                            ? () => setState(() => _queueVisible = !queue)
+                            : () => showQueueSheet(context),
                         onDevice: _showDevice),
                   );
                   final topBar = _MobilePlayerTopBar(
                       song: widget.song,
-                      showingLyrics: lyrics,
+                      showingLyrics: lyrics || queue,
+                      showingQueue: queue,
                       onShowCover: () => _showPage(0));
                   final headerDuration =
                       PlatformMotion.duration(context, Motion.tab);
@@ -750,12 +769,20 @@ class _MobilePlayerState extends State<_MobilePlayer>
                     Expanded(
                         child: landscape && !lyrics
                             ? Row(children: [
-                                Expanded(child: pages),
+                                Expanded(
+                                    child: queue
+                                        ? const PlaybackQueuePage(
+                                            embedded: true)
+                                        : pages),
                                 Expanded(child: controls)
                               ])
                             : LayoutBuilder(
                                 builder: (context, body) => Column(children: [
-                                      Expanded(child: pages),
+                                      Expanded(
+                                          child: queue
+                                              ? const PlaybackQueuePage(
+                                                  embedded: true)
+                                              : pages),
                                       SizeTransition(
                                         sizeFactor: _controlsVisibility,
                                         alignment:
@@ -956,9 +983,11 @@ class _MobilePlayerTopBar extends StatelessWidget {
   const _MobilePlayerTopBar(
       {required this.song,
       required this.showingLyrics,
+      this.showingQueue = false,
       required this.onShowCover});
   final Song song;
   final bool showingLyrics;
+  final bool showingQueue;
   final VoidCallback onShowCover;
   @override
   Widget build(BuildContext context) {
@@ -986,23 +1015,11 @@ class _MobilePlayerTopBar extends StatelessWidget {
                             decoration: BoxDecoration(
                                 color: scheme.onSurface.withValues(alpha: .34),
                                 borderRadius: BorderRadius.circular(3))),
-                        if (android) ...[
-                          const SizedBox(height: 6),
-                          Flexible(
-                              child: ExcludeSemantics(
-                                  child: Text('正在播放',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                          color: scheme.onSurfaceVariant,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600)))),
-                        ],
                       ]),
                 ),
               ),
             )),
-            if (android)
+            if (!android)
               Positioned(
                 right: 12,
                 top: 0,
@@ -1020,13 +1037,26 @@ class _MobilePlayerTopBar extends StatelessWidget {
       return Column(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
           height: 31,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: GToolbarButton(
-              icon: Icons.keyboard_arrow_down_rounded,
-              tooltip: '返回封面',
-              backgroundColor: Colors.transparent,
-              onTap: onShowCover,
+          width: double.infinity,
+          child: Tooltip(
+            message: '返回封面',
+            child: Semantics(
+              button: true,
+              label: '返回封面',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onShowCover,
+                child: Center(
+                  child: Container(
+                    width: 32,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface.withValues(alpha: .34),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1054,25 +1084,20 @@ class _MobilePlayerTopBar extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(song.name,
-                        maxLines: 2,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 22.6,
+                            fontSize: 16,
                             fontWeight: FontWeight.w600,
                             color: scheme.onSurface)),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                          color: scheme.onSurface.withValues(alpha: .08),
-                          borderRadius: BorderRadius.circular(12)),
-                      child: ArtistNamesLink(
-                        artists: song.artists,
-                        source: song.source,
-                        style: TextStyle(
-                            fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
+                    const SizedBox(height: 5),
+                    ArtistNamesLink(
+                      artists: song.artists,
+                      source: song.source,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 13, color: scheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -1149,13 +1174,17 @@ class _MobileControls extends StatelessWidget {
       required this.compact,
       required this.onMore,
       required this.onLyrics,
-      required this.onDevice});
+      required this.onDevice,
+      required this.onQueue,
+      this.queueVisible = false});
   final Song song;
   final PlayerSkin skin;
   final String lrc;
   final String? error;
   final bool compact;
   final VoidCallback onMore, onLyrics, onDevice;
+  final VoidCallback onQueue;
+  final bool queueVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -1177,7 +1206,7 @@ class _MobileControls extends StatelessWidget {
                 message: error!,
                 actionLabel: _playbackActionLabel(player),
                 onAction: () => _handlePlaybackError(context, player)),
-          if (skin == PlayerSkin.poster)
+          if (skin == PlayerSkin.poster || queueVisible)
             _PosterNextLine(song: song, lrc: lrc, onMore: onMore)
           else
             _MobileSongSummary(song: song, compact: compact, onMore: onMore),
@@ -1193,9 +1222,11 @@ class _MobileControls extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   _ImmersiveIconButton(
-                      icon: CupertinoIcons.backward_end_fill,
+                      icon: android
+                          ? CupertinoIcons.backward_fill
+                          : CupertinoIcons.backward_end_fill,
                       tooltip: '上一首',
-                      size: 28,
+                      size: android ? 32.5 : 28,
                       buttonSize: android ? 57.7 : 56,
                       onTap: player.previous),
                   _PlayPauseButton(
@@ -1208,9 +1239,11 @@ class _MobileControls extends StatelessWidget {
                       large: true,
                       compact: compact),
                   _ImmersiveIconButton(
-                      icon: CupertinoIcons.forward_end_fill,
+                      icon: android
+                          ? CupertinoIcons.forward_fill
+                          : CupertinoIcons.forward_end_fill,
                       tooltip: '下一首',
-                      size: 28,
+                      size: android ? 32.5 : 28,
                       buttonSize: android ? 57.7 : 56,
                       onTap: player.next),
                 ]),
@@ -1223,25 +1256,28 @@ class _MobileControls extends StatelessWidget {
             SizedBox(height: compact ? 6 : 12),
           _PlayerUtilityTray(children: [
             _PlayerUtilityAction(
-                icon: Icons.lyrics_outlined,
+                icon: android
+                    ? CupertinoIcons.chat_bubble_text
+                    : Icons.lyrics_outlined,
+                iconWidget: android ? const LyricQuoteBubbleGlyph(size: 24) : null,
                 label: '歌词',
                 compact: compact,
                 tooltip: android ? '显示歌词' : '查看歌词',
                 onTap: onLyrics),
             _PlayerUtilityAction(
-                icon: PlatformMotion.isAndroid(context)
-                    ? Icons.speaker_outlined
-                    : Icons.airplay_rounded,
+                icon: Icons.airplay_rounded,
+                iconWidget: android ? const AudioOutputGlyph(size: 24) : null,
                 label: '设备',
                 compact: compact,
                 tooltip: android ? '音频输出' : '播放设备',
                 onTap: onDevice),
             _PlayerUtilityAction(
-                icon: Icons.queue_music_rounded,
+                icon: CupertinoIcons.list_bullet,
                 label: '队列',
                 compact: compact,
-                tooltip: '播放队列',
-                onTap: () => showQueueSheet(context)),
+                tooltip: queueVisible ? '关闭播放队列' : '播放队列',
+                selected: queueVisible,
+                onTap: onQueue),
           ]),
         ]),
       ),
@@ -1277,29 +1313,43 @@ class _PlayerUtilityTray extends StatelessWidget {
 class _PlayerUtilityAction extends StatelessWidget {
   const _PlayerUtilityAction({
     required this.icon,
+    this.iconWidget,
     required this.label,
     required this.tooltip,
     required this.onTap,
     this.compact = false,
+    this.selected = false,
   });
 
   final IconData icon;
+  final Widget? iconWidget;
   final String label;
   final String tooltip;
   final VoidCallback onTap;
   final bool compact;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.onSurfaceVariant;
     if (PlatformMotion.isAndroid(context)) {
-      return _ImmersiveIconButton(
+      final button = _ImmersiveIconButton(
           icon: icon,
+          iconWidget: iconWidget,
           tooltip: tooltip,
           size: 24,
           buttonSize: 40,
           exactSize: true,
+          color: selected ? Colors.black : null,
           onTap: onTap);
+      return selected
+          ? DecoratedBox(
+              decoration: const BoxDecoration(
+                  color: Colors.white, shape: BoxShape.circle),
+              child: IconTheme(
+                  data: const IconThemeData(color: Colors.black),
+                  child: button))
+          : button;
     }
     return Tooltip(
       message: tooltip,
@@ -1376,8 +1426,17 @@ class _MobileVolumeBarState extends State<_MobileVolumeBar> {
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
             overlayShape: SliderComponentShape.noOverlay,
           ),
-          child:
-              Slider(value: value, padding: EdgeInsets.zero, onChanged: change),
+          child: Row(children: [
+            Icon(CupertinoIcons.speaker_fill,
+                size: 18, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Slider(
+                    value: value, padding: EdgeInsets.zero, onChanged: change)),
+            const SizedBox(width: 8),
+            Icon(CupertinoIcons.speaker_3_fill,
+                size: 20, color: scheme.onSurfaceVariant),
+          ]),
         ),
       ),
     );
@@ -1822,15 +1881,47 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
                         child: SizedBox(
                           height: android ? 24 : 48,
                           child: Center(
-                            child: Text(
-                              widget.qualityLabel,
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: timeStyle.copyWith(
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
+                            child: android
+                                ? Container(
+                                    key: const ValueKey('mobile-quality-pill'),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: scheme.onSurface
+                                          .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        QualityWaveGlyph(
+                                            size: 11,
+                                            color: scheme.onSurfaceVariant),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            widget.qualityLabel,
+                                            textAlign: TextAlign.center,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: timeStyle.copyWith(
+                                              fontSize: 10.5,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : Text(
+                                    widget.qualityLabel,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: timeStyle.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
                           ),
                         ),
                       ),
@@ -2000,22 +2091,28 @@ class _PlaybackQualitySheet extends StatelessWidget {
 class _ImmersiveIconButton extends StatelessWidget {
   const _ImmersiveIconButton({
     required this.icon,
+    this.iconWidget,
     required this.tooltip,
     required this.onTap,
     this.size = 22,
     this.buttonSize = 46,
     this.exactSize = false,
+    this.color,
   });
 
   final IconData icon;
+  final Widget? iconWidget;
   final String tooltip;
   final VoidCallback onTap;
   final double size;
   final double buttonSize;
   final bool exactSize;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
+    final resolvedColor =
+        color ?? Theme.of(context).colorScheme.onSurfaceVariant;
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -2038,11 +2135,18 @@ class _ImmersiveIconButton extends StatelessWidget {
                 ? buttonSize
                 : math.max(
                     PlatformMotion.isAndroid(context) ? 48 : 44, buttonSize),
-            child: Icon(
-              icon,
-              size: size,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            child: iconWidget != null
+                ? Center(
+                    child: IconTheme(
+                      data: IconThemeData(color: resolvedColor, size: size),
+                      child: iconWidget!,
+                    ),
+                  )
+                : Icon(
+                    icon,
+                    size: size,
+                    color: resolvedColor,
+                  ),
           ),
         ),
       ),
@@ -2541,6 +2645,12 @@ class _PlayPauseButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final bare = large && PlatformMotion.isAndroid(context);
+    final foreground = bare
+        ? scheme.onSurface
+        : useAccent
+            ? scheme.onPrimary
+            : scheme.surface;
     final size = large && PlatformMotion.isAndroid(context)
         ? 72.6
         : compact
@@ -2570,10 +2680,12 @@ class _PlayPauseButton extends StatelessWidget {
           child: Container(
             width: size,
             height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: useAccent ? scheme.primary : scheme.onSurface,
-            ),
+            decoration: bare
+                ? null
+                : BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: useAccent ? scheme.primary : scheme.onSurface,
+                  ),
             child: AnimatedSwitcher(
               duration: PlatformMotion.duration(context, Motion.normal),
               reverseDuration: PlatformMotion.duration(context, Motion.fast),
@@ -2595,14 +2707,11 @@ class _PlayPauseButton extends StatelessWidget {
                           dimension: size * .56,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.5,
-                            color:
-                                useAccent ? scheme.onPrimary : scheme.surface,
+                            color: foreground,
                           ),
                         ),
                         Icon(Icons.stop_rounded,
-                            size: size * .29,
-                            color:
-                                useAccent ? scheme.onPrimary : scheme.surface),
+                            size: size * .29, color: foreground),
                       ],
                     )
                   : Icon(
@@ -2610,8 +2719,8 @@ class _PlayPauseButton extends StatelessWidget {
                           ? CupertinoIcons.pause_fill
                           : CupertinoIcons.play_fill,
                       key: ValueKey(playing ? 'pause' : 'play'),
-                      size: size * .46,
-                      color: useAccent ? scheme.onPrimary : scheme.surface,
+                      size: size * (bare ? .65 : .46),
+                      color: foreground,
                     ),
             ),
           ),
@@ -3062,7 +3171,8 @@ class _LyricViewState extends State<_LyricView> {
                       child: SizedBox(
                         height: _lineHeights[i],
                         child: Align(
-                          alignment: widget.immersive
+                          alignment: widget.immersive &&
+                                  !PlatformMotion.isAndroid(context)
                               ? Alignment.center
                               : Alignment.centerLeft,
                           child: _LyricFocusLine(
@@ -3070,7 +3180,8 @@ class _LyricViewState extends State<_LyricView> {
                             style: activeStyle,
                             distance: (i - current).abs(),
                             browsing: _userScrolling,
-                            centered: widget.immersive,
+                            centered: widget.immersive &&
+                                !PlatformMotion.isAndroid(context),
                           ),
                         ),
                       ),
@@ -3098,6 +3209,10 @@ class _LyricViewState extends State<_LyricView> {
                 ),
               );
             }
+            final androidImmersive =
+                widget.immersive && PlatformMotion.isAndroid(context);
+            final bottomInset =
+                math.max(12.0, MediaQuery.paddingOf(context).bottom + 6);
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -3105,13 +3220,19 @@ class _LyricViewState extends State<_LyricView> {
                 if (_userScrolling)
                   Positioned(
                     right: 16,
-                    bottom: 16,
+                    bottom: androidImmersive ? bottomInset + 48 : 16,
                     child: GButton(
                       label: '回到当前',
                       filled: false,
                       small: true,
                       onTap: _resumeFollowing,
                     ),
+                  ),
+                if (androidImmersive)
+                  Positioned(
+                    right: 18,
+                    bottom: bottomInset,
+                    child: const _LyricFloatingActionPill(),
                   ),
               ],
             );
@@ -3264,6 +3385,94 @@ class _CurrentKaraokeLine extends StatelessWidget {
       positionStream: player.positionStream,
       playing: playing,
       textAlign: centered ? TextAlign.center : TextAlign.left,
+    );
+  }
+}
+
+/// Floating bottom-right action pill on the Android lyrics screen matching
+/// the reference AA (lyric appearance) + artwork/skin switcher pill.
+class _LyricFloatingActionPill extends StatelessWidget {
+  const _LyricFloatingActionPill();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      key: const ValueKey('lyric-floating-actions'),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.44),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+          width: 0.7,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: '歌词设置',
+            child: Semantics(
+              button: true,
+              label: '歌词设置',
+              excludeSemantics: true,
+              child: GPressScale(
+                onTap: () => Navigator.of(context).push<void>(
+                  buildAppRoute(context, (_) => const LyricSettingsView()),
+                ),
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(18),
+                ),
+                child: SizedBox(
+                  width: 38,
+                  height: 34,
+                  child: Center(
+                    child: Text(
+                      'AA',
+                      style: TextStyle(
+                        color: scheme.onSurface.withValues(alpha: 0.92),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            width: 0.8,
+            height: 15,
+            color: Colors.white.withValues(alpha: 0.18),
+          ),
+          Tooltip(
+            message: '播放页皮肤',
+            child: Semantics(
+              button: true,
+              label: '播放页皮肤',
+              excludeSemantics: true,
+              child: GPressScale(
+                onTap: () => showPlayerSkins(context),
+                borderRadius: const BorderRadius.horizontal(
+                  right: Radius.circular(18),
+                ),
+                child: SizedBox(
+                  width: 38,
+                  height: 34,
+                  child: Center(
+                    child: Icon(
+                      Icons.photo_outlined,
+                      size: 17,
+                      color: scheme.onSurface.withValues(alpha: 0.92),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -2,7 +2,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
+import '../core/settings/settings_controller.dart';
 import '../core/theme/design_tokens.dart';
 
 /// 顶部/底部系统栏图标的深浅，跟随当前页面底色。
@@ -83,6 +85,7 @@ class GSystemBarGlass extends StatelessWidget {
     this.blur = true,
     this.fadeStart = .72,
     this.edgeAlpha = .16,
+    this.specularEdge = true,
   });
 
   final Color background;
@@ -92,46 +95,103 @@ class GSystemBarGlass extends StatelessWidget {
   final bool blur;
   final double fadeStart;
   final double edgeAlpha;
+  final bool specularEdge;
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = MediaQuery.highContrastOf(context);
+    final highContrast = MediaQuery.highContrastOf(context) ||
+        MediaQuery.of(context).accessibleNavigation;
+    final settings = context.watch<SettingsController?>();
+    final liquid = settings?.liquidNavigation ?? true;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final androidDark = theme.platform == TargetPlatform.android &&
         scheme.brightness == Brightness.dark;
-    final standardChrome = androidDark &&
-        (bottom
-            ? background == DarkPalette.navigation
-            : background == scheme.surface ||
-                background == scheme.surfaceContainerLowest);
-    final base = standardChrome && !bottom ? scheme.surface : background;
+    final base = androidDark && background == DarkPalette.navigation
+        ? const Color(0xFF1C1C1E)
+        : androidDark &&
+                !bottom &&
+                (background == scheme.surface ||
+                    background == scheme.surfaceContainerLowest)
+            ? scheme.surface
+            : background;
     final dark = ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
-    final tint = standardChrome
+    final opaque = highContrast || !liquid || artwork <= 0;
+    final useBlur = blur && !opaque;
+    final strength = opaque ? 0.0 : artwork.clamp(0.0, 1.0);
+    final nearAlpha = opaque
         ? 1.0
-        : 1 - (dark ? .43 : .41) * (highContrast ? 0 : artwork);
-    final paint = DecoratedBox(
+        : bottom
+            ? 1 - (dark ? .18 : .14) * strength
+            : 1 - (dark ? .22 : .20) * strength;
+    final midAlpha = opaque
+        ? 1.0
+        : bottom
+            ? 1 - (dark ? .34 : .28) * strength
+            : 1 - (dark ? .38 : .34) * strength;
+    final farAlpha = opaque
+        ? 1.0
+        : bottom
+            ? 1 - (dark ? .50 : .46) * strength
+            : ui.lerpDouble(1.0, edgeAlpha, strength)!;
+
+    Widget paint = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
           end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
-          stops: [0, fadeStart, 1],
+          stops: [0, bottom ? .56 : fadeStart, 1],
           colors: [
-            base.withValues(alpha: tint),
-            base.withValues(alpha: tint),
-            base.withValues(
-                alpha: standardChrome || highContrast ? 1 : edgeAlpha),
+            base.withValues(alpha: nearAlpha),
+            base.withValues(alpha: midAlpha),
+            base.withValues(alpha: farAlpha),
           ],
         ),
+        border: bottom
+            ? Border(
+                top: BorderSide(
+                  color: opaque
+                      ? scheme.outlineVariant.withValues(alpha: .35)
+                      : Colors.white.withValues(alpha: dark ? .14 : .72),
+                  width: .6,
+                ),
+              )
+            : null,
       ),
-      child: child,
+      child: specularEdge && !opaque
+          ? DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: bottom ? const [0, .18, .48] : const [0, .24, 1],
+                  colors: bottom
+                      ? [
+                          Colors.white.withValues(alpha: dark ? .075 : .26),
+                          Colors.white.withValues(alpha: dark ? .018 : .06),
+                          Colors.transparent,
+                        ]
+                      : [
+                          Colors.white.withValues(alpha: dark ? .04 : .28),
+                          Colors.transparent,
+                          Colors.transparent,
+                        ],
+                ),
+              ),
+              child: child,
+            )
+          : child,
     );
+
     return GStatusBarRegion(
       background: base,
-      child: blur && !highContrast && artwork > 0
+      child: useBlur
           ? ClipRect(
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                filter: ui.ImageFilter.blur(
+                  sigmaX: bottom ? 28 : 24,
+                  sigmaY: bottom ? 28 : 24,
+                ),
                 child: paint,
               ),
             )

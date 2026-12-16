@@ -13,6 +13,7 @@ import '../../core/player/player_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
+import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
 import '../playlists/create_playlist_dialog.dart';
@@ -246,7 +247,12 @@ class _LibraryViewState extends State<LibraryView> {
         final mobile = constraints.maxWidth < 700 ||
             platform == TargetPlatform.android ||
             platform == TargetPlatform.iOS;
-        final padding = desktop && !mobile ? 24.0 : 20.0;
+        final android = platform == TargetPlatform.android && mobile;
+        final padding = android
+            ? 18.0
+            : desktop && !mobile
+                ? 24.0
+                : 20.0;
         return FutureBuilder<_LibraryData>(
           key: ValueKey(_sessionVersion),
           future: _future,
@@ -266,14 +272,20 @@ class _LibraryViewState extends State<LibraryView> {
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
                         SliverToBoxAdapter(
-                          child: _LibraryHeader(
-                            compact: mobile,
-                            onImport: _openImport,
-                            onCreate: _openCreatePlaylist,
-                          ),
+                          child: android
+                              ? SizedBox(
+                                  height: topSystemInset(context) +
+                                      MobilePageToolbar.heightOf(context) +
+                                      14.3)
+                              : _LibraryHeader(
+                                  compact: mobile,
+                                  onImport: _openImport,
+                                  onCreate: _openCreatePlaylist,
+                                ),
                         ),
                         SliverPadding(
-                          padding: EdgeInsets.symmetric(horizontal: padding),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: android ? 0 : padding),
                           sliver: SliverToBoxAdapter(
                             child: _LibraryGrid(
                               flat: mobile,
@@ -308,16 +320,17 @@ class _LibraryViewState extends State<LibraryView> {
                             child: mobile
                                 ? Padding(
                                     padding: EdgeInsets.fromLTRB(
-                                        20,
+                                        android ? 18 : 20,
                                         platform == TargetPlatform.android
-                                            ? 24
+                                            ? 27.4
                                             : 32,
-                                        20,
-                                        14),
+                                        android ? 18 : 20,
+                                        android ? 10.9 : 14),
                                     child: const Text('最近添加',
                                         style: TextStyle(
                                             fontSize: 20,
-                                            fontWeight: FontWeight.w600)),
+                                            height: 1.13,
+                                            fontWeight: FontWeight.w700)),
                                   )
                                 : SectionHeader(
                                     '最近添加',
@@ -380,7 +393,8 @@ class _LibraryViewState extends State<LibraryView> {
                                               : 2;
                                       final coverSize =
                                           (constraints.crossAxisExtent -
-                                                  16 * (columns - 1)) /
+                                                  (android ? 10.9 : 16) *
+                                                      (columns - 1)) /
                                               columns;
                                       final cardHeight = coverSize +
                                           10 +
@@ -392,7 +406,7 @@ class _LibraryViewState extends State<LibraryView> {
                                         gridDelegate:
                                             SliverGridDelegateWithFixedCrossAxisCount(
                                           crossAxisCount: columns,
-                                          crossAxisSpacing: 16,
+                                          crossAxisSpacing: android ? 10.9 : 16,
                                           mainAxisSpacing: 20,
                                           mainAxisExtent: cardHeight,
                                         ),
@@ -442,10 +456,15 @@ class _LibraryViewState extends State<LibraryView> {
                     top: 0,
                     left: 0,
                     right: 0,
-                    child: GStickyTopBar(
-                      controller: _pageScroll,
-                      title: '资料库',
-                    ),
+                    child: android
+                        ? _LibraryHeader(
+                            compact: true,
+                            onImport: _openImport,
+                            onCreate: _openCreatePlaylist)
+                        : GStickyTopBar(
+                            controller: _pageScroll,
+                            title: '资料库',
+                          ),
                   ),
                 ],
               ),
@@ -469,30 +488,47 @@ class _LibraryHeader extends StatelessWidget {
   final VoidCallback onImport, onCreate;
   final bool compact;
   @override
-  Widget build(BuildContext context) => compact
-      ? GPageHeader(title: '资料库', inlineActions: true, actions: [
-          PopupMenuButton<String>(
-            tooltip: '添加到资料库',
-            icon: const Icon(Icons.add_rounded, size: 25),
-            onSelected: (action) =>
-                action == 'create' ? onCreate() : onImport(),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'create', child: Text('新建歌单')),
-              PopupMenuItem(value: 'import', child: Text('导入歌单')),
-            ],
-          ),
-        ])
-      : GPageHeader(title: '资料库', inlineActions: true, actions: [
-          GToolbarButton(
-              icon: CupertinoIcons.add, tooltip: '新建歌单', onTap: onCreate),
-          PopupMenuButton<String>(
-              tooltip: '更多资料库操作',
-              icon: const Icon(Icons.more_horiz),
-              onSelected: (_) => onImport(),
-              itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'import', child: Text('导入歌单')),
-                  ]),
-        ]);
+  Widget build(BuildContext context) =>
+      compact && PlatformMotion.isAndroid(context)
+          ? MobilePageToolbar(
+              title: '资料库',
+              trailing: PopupMenuButton<String>(
+                tooltip: '添加到资料库',
+                icon: const Icon(Icons.add_rounded, size: 25),
+                onSelected: (action) =>
+                    action == 'create' ? onCreate() : onImport(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'create', child: Text('新建歌单')),
+                  PopupMenuItem(value: 'import', child: Text('导入歌单')),
+                ],
+              ),
+            )
+          : compact
+              ? GPageHeader(title: '资料库', inlineActions: true, actions: [
+                  PopupMenuButton<String>(
+                      tooltip: '添加到资料库',
+                      icon: const Icon(Icons.add_rounded, size: 25),
+                      onSelected: (action) =>
+                          action == 'create' ? onCreate() : onImport(),
+                      itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'create', child: Text('新建歌单')),
+                            PopupMenuItem(value: 'import', child: Text('导入歌单'))
+                          ]),
+                ])
+              : GPageHeader(title: '资料库', inlineActions: true, actions: [
+                  GToolbarButton(
+                      icon: CupertinoIcons.add,
+                      tooltip: '新建歌单',
+                      onTap: onCreate),
+                  PopupMenuButton<String>(
+                      tooltip: '更多资料库操作',
+                      icon: const Icon(Icons.more_horiz),
+                      onSelected: (_) => onImport(),
+                      itemBuilder: (_) => [
+                            const PopupMenuItem(
+                                value: 'import', child: Text('导入歌单')),
+                          ]),
+                ]);
 }
 
 class _LibraryGrid extends StatelessWidget {
@@ -579,129 +615,45 @@ class _LibraryGrid extends StatelessWidget {
       ];
       final scheme = Theme.of(context).colorScheme;
       if (Theme.of(context).platform == TargetPlatform.android) {
-        final counts = [
-          '本地',
-          '收藏',
-          playlistCount == null ? '歌单' : '$playlistCount 个',
-          !signedIn
-              ? '登录查看'
-              : favoriteCount == null
-                  ? '收藏'
-                  : '$favoriteCount 首',
-          '最近',
-          downloadingCount > 0
-              ? '$downloadingCount 首下载中'
-              : downloadCount == null
-                  ? '离线'
-                  : '$downloadCount 首',
-        ];
-        Widget destination(int index, {required bool featured}) {
-          final (icon, label, action) = rows[index];
-          final tint =
-              index == 3 ? AppBrand.favoriteRed : legibleAccent(context);
-          final badge = DecoratedBox(
-            decoration: BoxDecoration(
-              color: tint.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: SizedBox.square(
-                dimension: 38, child: Icon(icon, size: 19, color: tint)),
-          );
-          final title = Text(label,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: featured ? 16 : 14,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface));
-          final status = Text(counts[index],
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant));
-          return Semantics(
-            button: true,
-            label: '$label，${counts[index]}',
-            excludeSemantics: true,
-            onTap: action,
-            child: GPressScale(
-              onTap: action,
-              borderRadius: BorderRadius.circular(18),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 53),
-                padding: EdgeInsets.symmetric(
-                    horizontal: 12, vertical: featured ? 12 : 7),
-                decoration: featured
-                    ? BoxDecoration(
-                        color: Color.alphaBlend(tint.withValues(alpha: .07),
-                            scheme.surfaceContainer),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: tint.withValues(alpha: .16)),
-                      )
-                    : null,
-                child: featured
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                            Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  badge,
-                                  Icon(Icons.arrow_outward_rounded,
-                                      size: 16, color: tint),
-                                ]),
-                            const SizedBox(height: 10),
-                            title,
-                            const SizedBox(height: 2),
-                            status,
-                          ])
-                    : Row(children: [
-                        badge,
-                        const SizedBox(width: 11),
-                        Expanded(child: title),
-                        const SizedBox(width: 6),
-                        Flexible(child: status),
-                        const SizedBox(width: 7),
-                        Icon(Icons.chevron_right_rounded,
-                            size: 19, color: scheme.outline),
-                      ]),
+        return Column(children: [
+          for (var i = 0; i < rows.length; i++)
+            GPressScale(
+              key: ValueKey('library-destination-$i'),
+              onTap: rows[i].$3,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 45.1),
+                child: Stack(children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 12),
+                    child: Row(children: [
+                      SizedBox(
+                          width: 22,
+                          child: Icon(rows[i].$1,
+                              size: 21, color: legibleAccent(context))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Text(rows[i].$2,
+                              style:
+                                  const TextStyle(fontSize: 16, height: 1.3))),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 20, color: scheme.onSurfaceVariant),
+                    ]),
+                  ),
+                  if (i < rows.length - 1)
+                    Positioned(
+                        bottom: 0,
+                        left: 52,
+                        right: 0,
+                        child: Divider(
+                            height: .5,
+                            thickness: .5,
+                            color:
+                                scheme.onSurfaceVariant.withValues(alpha: .5))),
+                ]),
               ),
             ),
-          );
-        }
-
-        return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              IntrinsicHeight(
-                  child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                    Expanded(child: destination(3, featured: true)),
-                    const SizedBox(width: 10),
-                    Expanded(child: destination(4, featured: true)),
-                  ])),
-              const SizedBox(height: 12),
-              DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: .28)),
-                  ),
-                  child: Column(children: [
-                    for (final index in [2, 1, 5, 0]) ...[
-                      if (index != 2)
-                        Divider(
-                            height: 1,
-                            indent: 61,
-                            endIndent: 12,
-                            color:
-                                scheme.outlineVariant.withValues(alpha: .25)),
-                      destination(index, featured: false),
-                    ],
-                  ])),
-            ]);
+        ]);
       }
       final subtitles = [
         '手机中的音乐',
@@ -1014,28 +966,28 @@ class _OwnedPlaylistRow extends StatelessWidget {
               child: AsyncCover(
                 url: cover?.toString(),
                 size: double.infinity,
-                radius: 10,
+                radius: 8,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 5),
             Text(
               userPlaylistName(playlist),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: 13,
                 height: 1.25,
                 fontWeight: FontWeight.w500,
                 color: scheme.onSurface,
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 2),
             Text(
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 11,
                 height: 1.2,
                 color: scheme.onSurfaceVariant,
               ),

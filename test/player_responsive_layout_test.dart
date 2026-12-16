@@ -32,8 +32,10 @@ void main() {
           bounds.top, greaterThan(tester.getRect(find.byTooltip('播放')).bottom));
       expect(bounds.bottom,
           lessThanOrEqualTo(tester.getRect(find.byTooltip('显示歌词')).top));
+      final track = tester
+          .getRect(find.descendant(of: volume, matching: find.byType(Slider)));
       await tester
-          .tapAt(Offset(bounds.left + bounds.width * .25, bounds.center.dy));
+          .tapAt(Offset(track.left + track.width * .25, track.center.dy));
       await tester.pumpAndSettle();
       expect(player.volume, closeTo(.25, .03));
       final node = tester.getSemantics(find.bySemanticsLabel('25%, 播放器音量'));
@@ -104,7 +106,7 @@ void main() {
     final header = find.byKey(const ValueKey('lyric-title'));
     final title = find.descendant(of: header, matching: find.text('第一首测试歌曲'));
     expect(title.hitTestable(), findsOneWidget);
-    expect(tester.widget<Text>(title).style!.fontSize, 22.6);
+    expect(tester.widget<Text>(title).style!.fontSize, 16);
     expect(find.descendant(of: header, matching: find.text('测试歌手')),
         findsOneWidget);
     final cover = find.byKey(const ValueKey('lyric-cover-return'));

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api/notification_api.dart';
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/services/desktop_integration_service.dart';
@@ -85,6 +86,8 @@ class _HomeShellState extends State<HomeShell> {
   late final AuthController _auth;
   late int _lastAuthGeneration;
   int _authVersion = 0;
+  int _unreadNotifications = 0;
+  int _notificationRequestVersion = 0;
   bool _favoriteBusy = false;
 
   static const _tabToPageIndex = [0, _libraryIndex, _profileIndex];
@@ -119,9 +122,37 @@ class _HomeShellState extends State<HomeShell> {
     _player.onMembershipRequired = _openMembershipCenter;
     context.read<DesktopIntegrationService>().onFavorite = _toggleFavorite;
     unawaited(_restoreLastPlayback());
+    unawaited(_loadUnreadNotifications());
     unawaited(LocalMusicService.instance.startAutomaticScan());
     _settings.addListener(_onSettingsChanged);
     _auth.addListener(_onAuthChanged);
+  }
+
+  Future<void> _loadUnreadNotifications() async {
+    final token = _auth.token;
+    final generation = _auth.sessionGeneration;
+    final requestVersion = ++_notificationRequestVersion;
+    if (!_auth.isLoggedIn || token == null) {
+      if (mounted && _unreadNotifications != 0) {
+        setState(() => _unreadNotifications = 0);
+      }
+      return;
+    }
+    try {
+      final items = await NotificationApi().getNotifications(token);
+      if (!mounted ||
+          generation != _auth.sessionGeneration ||
+          requestVersion != _notificationRequestVersion ||
+          _auth.token != token) {
+        return;
+      }
+      final unread = items.where((item) => !item.read).length;
+      if (unread != _unreadNotifications) {
+        setState(() => _unreadNotifications = unread);
+      }
+    } catch (_) {
+      // Unread count is advisory; never fabricate numbers or block shell startup.
+    }
   }
 
   Future<void> _restoreLastPlayback() {
@@ -241,12 +272,14 @@ class _HomeShellState extends State<HomeShell> {
     setState(() {
       _authVersion++;
       _activePlaylistId = null;
+      _unreadNotifications = 0;
       if (!_auth.isLoggedIn &&
           (_index == _favoritesIndex || _index == _historyIndex)) {
         _index = _profileIndex;
         _visitedPages.add(_profileIndex);
       }
     });
+    unawaited(_loadUnreadNotifications());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       for (final index in [_favoritesIndex, _historyIndex, _profileIndex]) {
@@ -669,7 +702,9 @@ class _HomeShellState extends State<HomeShell> {
                                           : _BottomNav(
                                               selected: _index,
                                               onSelect: _selectPage,
-                                              hasCurrentSong: hasCurrentSong),
+                                              hasCurrentSong: hasCurrentSong,
+                                              unreadNotifications:
+                                                  _unreadNotifications),
                                     ),
                                   ),
                                 ),
@@ -1720,13 +1755,16 @@ class _SidebarItem extends StatelessWidget {
 
 /// Mobile playback controls and primary navigation.
 class _BottomNav extends StatelessWidget {
-  const _BottomNav(
-      {required this.selected,
-      required this.onSelect,
-      required this.hasCurrentSong});
+  const _BottomNav({
+    required this.selected,
+    required this.onSelect,
+    required this.hasCurrentSong,
+    this.unreadNotifications = 0,
+  });
   final int selected;
   final ValueChanged<int> onSelect;
   final bool hasCurrentSong;
+  final int unreadNotifications;
   static const double _androidGap = 0;
   static bool _compactLandscape(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -1760,6 +1798,7 @@ class _BottomNav extends StatelessWidget {
       final navigation = MobileNavigation(
         selected: tab,
         onSelect: (index) => onSelect(_HomeShellState._tabToPageIndex[index]),
+        unreadNotifications: unreadNotifications,
       );
       return KeyedSubtree(
         key: const ValueKey('android-music-dock'),

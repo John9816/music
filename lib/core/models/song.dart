@@ -69,6 +69,7 @@ class Song {
         sourceId: albumSourceId.isEmpty ? null : albumSourceId,
         name: _stringValue(json['album']),
         picUrl: _nullableString(json['coverUrl']),
+        artistName: artistRaw.isEmpty ? null : artistRaw,
       ),
       durationMs: durationMs,
       availableQualities: (json['availableQualities'] is List
@@ -89,6 +90,22 @@ class Song {
         .where((name) => name.isNotEmpty)
         .map((name) => Artist(id: 0, name: name))
         .toList(growable: false);
+    final albumObj = json['album'];
+    final albumMap =
+        albumObj is Map ? Map<String, dynamic>.from(albumObj) : null;
+    final albumName = albumMap != null
+        ? _stringValue(albumMap['name'])
+        : _stringValue(json['album'] ?? json['albumName']);
+    final picUrl = _nullableString(
+      json['coverUrl'] ??
+          json['albumCover'] ??
+          json['picUrl'] ??
+          json['pic'] ??
+          json['cover'] ??
+          json['albumPic'] ??
+          albumMap?['picUrl'] ??
+          albumMap?['coverUrl'],
+    );
     return Song(
       id: _stringValue(json['songId'] ?? json['id']),
       name: _stringValue(json['name'] ?? json['songName']),
@@ -96,8 +113,8 @@ class Song {
       artists: artists.isEmpty ? const [Artist(id: 0, name: '未知歌手')] : artists,
       album: Album(
         id: 0,
-        name: _stringValue(json['album']),
-        picUrl: _nullableString(json['coverUrl'] ?? json['albumCover']),
+        name: albumName,
+        picUrl: picUrl,
       ),
       durationMs: songDurationMillisecondsFromJson(json),
       libraryId: _nullableString(json['id']),
@@ -168,12 +185,14 @@ class Album {
     required this.name,
     this.sourceId,
     this.picUrl,
+    this.artistName,
   });
 
   final int id;
   final String name;
   final String? sourceId;
   final String? picUrl;
+  final String? artistName;
 
   String get detailId => sourceId ?? id.toString();
 }

@@ -47,7 +47,8 @@ Future<void> showQueueSheet(BuildContext context) {
 }
 
 class PlaybackQueuePage extends StatefulWidget {
-  const PlaybackQueuePage({super.key});
+  const PlaybackQueuePage({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   State<PlaybackQueuePage> createState() => _PlaybackQueuePageState();
@@ -182,165 +183,181 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
     final secondaryText = scheme.brightness == Brightness.light
         ? scheme.onSurface
         : scheme.onSurfaceVariant;
-    return Scaffold(
-      key: const ValueKey('playback-queue-page'),
-      backgroundColor: scheme.surfaceContainerLowest,
-      body: SafeArea(
-        child: Column(children: [
-          SizedBox(
-              height: 44,
-              child: Row(children: [
-                GToolbarButton(
-                    icon: Icons.keyboard_arrow_down_rounded,
-                    tooltip: '关闭播放队列',
-                    onTap: () => Navigator.of(context).pop()),
-                const Expanded(
-                    child: Text('播放队列', textAlign: TextAlign.center)),
-                const SizedBox(width: 44),
-              ])),
-          if (current != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-              child: Row(children: [
-                AsyncCover(url: current.album.picUrl, size: 65.1, radius: 6),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(current.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 22.6, height: 1.2)),
-                    const SizedBox(height: 5),
-                    ArtistNamesLink(
-                        artists: current.artists,
-                        source: current.source,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: secondaryText)),
-                  ],
-                )),
-              ]),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              _QueueModeChip(
-                icon: mode == PlaybackMode.shuffle
-                    ? Icons.shuffle_rounded
-                    : Icons.arrow_forward_rounded,
-                label: mode == PlaybackMode.shuffle ? '随机播放' : '顺序播放',
-                modes: const [PlaybackMode.sequential, PlaybackMode.shuffle],
-                onSelect: _setMode,
-              ),
-              _QueueModeChip(
-                  icon: mode.icon,
-                  label: mode == PlaybackMode.sequential
-                      ? '不循环'
-                      : mode == PlaybackMode.singleLoop
-                          ? '单曲循环'
-                          : '列表循环',
-                  modes: const [
-                    PlaybackMode.sequential,
-                    PlaybackMode.listLoop,
-                    PlaybackMode.singleLoop
-                  ],
-                  onSelect: _setMode),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+    final content = Column(children: [
+      if (!widget.embedded)
+        SizedBox(
+            height: 44,
             child: Row(children: [
-              const Expanded(
-                  child: Text('接下来播放',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 18))),
-              Text('${queue.length} 首',
-                  style: TextStyle(fontSize: 12, color: secondaryText)),
-              const SizedBox(width: 8),
-              _QueueAction(
-                  icon: Icons.my_location_rounded,
-                  label: '定位当前播放歌曲',
-                  onTap: queue.isEmpty ? null : _locateCurrent),
-              _QueueAction(
-                  icon: Icons.playlist_add_rounded,
-                  label: _saving ? '正在存为歌单' : '存为歌单',
-                  onTap: queue.isEmpty || _saving ? null : _saveQueue),
-              _QueueAction(
-                  icon: Icons.delete_outline_rounded,
-                  label: '清空播放队列',
-                  onTap: queue.isEmpty || _clearing ? null : _clearQueue),
-            ]),
+              GToolbarButton(
+                  icon: Icons.keyboard_arrow_down_rounded,
+                  tooltip: '关闭播放队列',
+                  onTap: () => Navigator.of(context).pop()),
+              const Expanded(child: Text('播放队列', textAlign: TextAlign.center)),
+              const SizedBox(width: 44),
+            ])),
+      if (!widget.embedded && current != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+          child: Row(children: [
+            AsyncCover(url: current.album.picUrl, size: 65.1, radius: 6),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(current.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 22.6, height: 1.2)),
+                const SizedBox(height: 5),
+                ArtistNamesLink(
+                    artists: current.artists,
+                    source: current.source,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: secondaryText)),
+              ],
+            )),
+          ]),
+        ),
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+            widget.embedded ? 21.7 : 18, widget.embedded ? 2.3 : 0, 18, 0),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          _QueueModeChip(
+            icon: mode == PlaybackMode.shuffle
+                ? Icons.shuffle_rounded
+                : Icons.arrow_forward_rounded,
+            label: mode == PlaybackMode.shuffle ? '随机播放' : '顺序播放',
+            modes: const [PlaybackMode.sequential, PlaybackMode.shuffle],
+            onSelect: _setMode,
           ),
-          Expanded(
-              child: queue.isEmpty
-                  ? const Center(child: Text('播放队列为空'))
-                  : ListView.builder(
-                      controller: _scroll,
-                      itemExtent: _rowHeight,
-                      itemCount: queue.length,
-                      itemBuilder: (context, i) {
-                        final song = queue[i];
-                        final selected = i == index;
-                        return Semantics(
-                          selected: selected,
-                          button: true,
-                          label:
-                              '${selected ? '正在播放' : '播放'}${song.name}，${song.artistNames}',
-                          child: GPressScale(
-                            key: ValueKey((song.source, song.id, i)),
-                            onTap: () => player.playAt(i),
-                            child: Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
-                              child: Row(children: [
-                                AsyncCover(
-                                    url: song.album.picUrl,
-                                    size: 39.7,
-                                    radius: 4),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                    child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(song.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            fontSize: 15,
-                                            height: 1.2,
-                                            color: selected
-                                                ? legibleAccent(context)
-                                                : scheme.onSurface)),
-                                    const SizedBox(height: 2),
-                                    ArtistNamesLink(
-                                        artists: song.artists,
-                                        source: song.source,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            height: 1.2,
-                                            color: secondaryText)),
-                                  ],
-                                )),
-                                if (selected) const _NowPlayingEQ(),
-                                SongActionButton(
-                                    song: song,
-                                    queueIndex: i,
-                                    onPlay: () => player.playAt(i)),
-                              ]),
-                            ),
-                          ),
-                        );
-                      },
-                    )),
+          _QueueModeChip(
+              icon: mode.icon,
+              label: mode == PlaybackMode.sequential
+                  ? '不循环'
+                  : mode == PlaybackMode.singleLoop
+                      ? '单曲循环'
+                      : '列表循环',
+              modes: const [
+                PlaybackMode.sequential,
+                PlaybackMode.listLoop,
+                PlaybackMode.singleLoop
+              ],
+              onSelect: _setMode),
         ]),
       ),
-    );
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+        child: Row(children: [
+          const Expanded(
+              child: Text('接下来播放',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+          Text('${queue.length} 首',
+              style: TextStyle(fontSize: 12, color: secondaryText)),
+          const SizedBox(width: 8),
+          _QueueAction(
+              icon: Icons.my_location_rounded,
+              label: '定位当前播放歌曲',
+              embedded: widget.embedded,
+              onTap: queue.isEmpty ? null : _locateCurrent),
+          if (widget.embedded) const SizedBox(width: 6),
+          _QueueAction(
+              icon: Icons.playlist_add_rounded,
+              label: _saving ? '正在存为歌单' : '存为歌单',
+              embedded: widget.embedded,
+              onTap: queue.isEmpty || _saving ? null : _saveQueue),
+          if (widget.embedded) const SizedBox(width: 6),
+          _QueueAction(
+              icon: Icons.delete_outline_rounded,
+              label: '清空播放队列',
+              embedded: widget.embedded,
+              onTap: queue.isEmpty || _clearing ? null : _clearQueue),
+        ]),
+      ),
+      Expanded(
+          child: queue.isEmpty
+              ? const Center(child: Text('播放队列为空'))
+              : ListView.builder(
+                  controller: _scroll,
+                  itemExtent: _rowHeight,
+                  itemCount: queue.length,
+                  itemBuilder: (context, i) {
+                    final song = queue[i];
+                    final selected = i == index;
+                    return Semantics(
+                      selected: selected,
+                      button: true,
+                      label:
+                          '${selected ? '正在播放' : '播放'}${song.name}，${song.artistNames}',
+                      child: GPressScale(
+                        key: ValueKey((song.source, song.id, i)),
+                        onTap: () => player.playAt(i),
+                        child: Container(
+                          margin: widget.embedded
+                              ? const EdgeInsets.symmetric(horizontal: 14)
+                              : null,
+                          padding: EdgeInsets.symmetric(
+                              horizontal: widget.embedded ? 8 : 14),
+                          decoration: widget.embedded && selected
+                              ? BoxDecoration(
+                                  color: Colors.white.withValues(alpha: .12),
+                                  borderRadius: BorderRadius.circular(12))
+                              : null,
+                          child: Row(children: [
+                            AsyncCover(
+                                url: song.album.picUrl, size: 39.7, radius: 4),
+                            const SizedBox(width: 12),
+                            Expanded(
+                                child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(song.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: widget.embedded ? 13 : 15,
+                                        height: 1.2,
+                                        color: selected && !widget.embedded
+                                            ? legibleAccent(context)
+                                            : scheme.onSurface)),
+                                const SizedBox(height: 2),
+                                ArtistNamesLink(
+                                    artists: song.artists,
+                                    source: song.source,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: widget.embedded ? 11 : 12,
+                                        height: 1.2,
+                                        color: secondaryText)),
+                              ],
+                            )),
+                            if (selected) const _NowPlayingEQ(),
+                            SongActionButton(
+                                song: song,
+                                queueIndex: i,
+                                onPlay: () => player.playAt(i)),
+                          ]),
+                        ),
+                      ),
+                    );
+                  },
+                )),
+    ]);
+    if (widget.embedded) {
+      return Material(
+          type: MaterialType.transparency,
+          child: SizedBox(
+              key: const ValueKey('playback-queue-inline'), child: content));
+    }
+    return Scaffold(
+        key: const ValueKey('playback-queue-page'),
+        backgroundColor: scheme.surfaceContainerLowest,
+        body: SafeArea(child: content));
   }
 }
 
@@ -381,20 +398,55 @@ class _QueueModeChip extends StatelessWidget {
 }
 
 class _QueueAction extends StatelessWidget {
-  const _QueueAction(
-      {required this.icon, required this.label, required this.onTap});
+  const _QueueAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.embedded = false,
+  });
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final bool embedded;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-        tooltip: label,
-        onPressed: onTap,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 28.9, height: 40),
-        icon: Icon(icon, size: 22),
+  Widget build(BuildContext context) {
+    if (embedded) {
+      return Tooltip(
+        message: label,
+        child: Semantics(
+          button: true,
+          label: label,
+          enabled: onTap != null,
+          excludeSemantics: true,
+          child: GPressScale(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.12),
+              ),
+              child: Icon(
+                icon,
+                size: 18,
+                color: onTap == null ? Colors.white38 : Colors.white,
+              ),
+            ),
+          ),
+        ),
       );
+    }
+    return IconButton(
+      tooltip: label,
+      onPressed: onTap,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 28.9, height: 40),
+      icon: Icon(icon, size: 22),
+    );
+  }
 }
 
 class _QueueSheet extends StatelessWidget {

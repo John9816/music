@@ -16,10 +16,12 @@ class PlaylistsView extends StatefulWidget {
     super.key,
     this.title = '发现',
     this.subtitle,
+    this.initialCategory,
   });
 
   final String title;
   final String? subtitle;
+  final String? initialCategory;
 
   @override
   State<PlaylistsView> createState() => _PlaylistsViewState();
@@ -49,6 +51,16 @@ class _PlaylistsViewState extends State<PlaylistsView> {
   @override
   void initState() {
     super.initState();
+    final initial = widget.initialCategory?.trim();
+    if (initial != null && initial.isNotEmpty && initial != '全部') {
+      _cat = initial;
+      for (var i = 0; i < _groups.length; i++) {
+        if (_groups[i].categories.any((c) => c.name == initial)) {
+          _groupIndex = i;
+          break;
+        }
+      }
+    }
     _chartsFuture = _api.getTopLists(source: _source());
     _loadPlaylists();
   }

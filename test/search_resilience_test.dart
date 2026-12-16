@@ -74,6 +74,11 @@ void main() {
     expect(_resultPosition(tester).pixels, greaterThan(200));
     expect(find.byType(TextField).hitTestable(), findsOneWidget);
     expect(find.text('歌曲').hitTestable(), findsOneWidget);
+    final picker = find.byKey(const ValueKey('search-source-picker'));
+    expect(picker.hitTestable(), findsOneWidget);
+
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
     final source = find.byKey(const ValueKey('search_source_qishui'));
     expect(source.hitTestable(), findsOneWidget);
 

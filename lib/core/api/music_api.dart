@@ -500,9 +500,20 @@ class MusicApi {
   }
 
   List<Album> _albumList(Map<String, dynamic> data) {
-    return _jsonList(data['list'])
-        .map((e) => _albumFromSong(Map<String, dynamic>.from(e as Map)))
-        .toList();
+    final seen = <String>{};
+    final result = <Album>[];
+    for (final raw in _jsonList(data['list'])) {
+      final album = _albumFromSong(Map<String, dynamic>.from(raw as Map));
+      final dedupeKey = album.sourceId != null && album.sourceId!.isNotEmpty
+          ? 'id:${album.sourceId}'
+          : album.id != 0
+              ? 'id:${album.id}'
+              : 'name:${album.name.trim().toLowerCase()}';
+      if (album.name.trim().isNotEmpty && seen.add(dedupeKey)) {
+        result.add(album);
+      }
+    }
+    return result;
   }
 
   Album _albumFromSong(Map<String, dynamic> json) {
@@ -514,6 +525,7 @@ class MusicApi {
       sourceId: sourceId.isEmpty ? null : sourceId,
       name: albumName.isEmpty ? (json['name']?.toString() ?? '') : albumName,
       picUrl: _textOrNull(json['coverUrl']),
+      artistName: _textOrNull(json['artist'] ?? json['artistName']),
     );
   }
 }

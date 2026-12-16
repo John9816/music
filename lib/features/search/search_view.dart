@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -16,8 +17,11 @@ import '../../widgets/music_page_background.dart';
 import '../../widgets/playlist_card.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/system_chrome.dart';
+import '../../widgets/tunefree_glyphs.dart';
 import '../../core/utils/image_cache_manager.dart';
 import '../playlists/playlist_detail_view.dart';
+import '../playlists/playlists_view.dart';
+import '../roaming/roaming_view.dart';
 import 'artist_names_link.dart';
 
 /// 搜索类型
@@ -735,21 +739,239 @@ class _SearchViewState extends State<SearchView> {
         _SearchType.playlist => _playlists.length,
       };
 
+  void _openCategory(String category) {
+    if (_settings.searchSource == 'netease') {
+      Navigator.of(context).push(
+        buildAppRoute(
+          context,
+          (_) => PlaylistsView(
+            title: category,
+            initialCategory: category,
+          ),
+        ),
+      );
+      return;
+    }
+    _submit(category);
+  }
+
+  Widget _buildAndroidReferenceToolbar() {
+    final settings = context.watch<SettingsController>();
+    final scheme = Theme.of(context).colorScheme;
+    final sourceColor = switch (settings.searchSource) {
+      'qq' => const Color(0xFF31C75A),
+      'kuwo' => const Color(0xFFF8C82B),
+      'qishui' => const Color(0xFF6E6E73),
+      _ => const Color(0xFFFF2D55),
+    };
+    final sourceLabel = AppConfig.musicSources[settings.searchSource] ??
+        settings.searchSource;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(11, 2, 11, 4),
+      child: Row(children: [
+        Expanded(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 40),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainer.withValues(
+                    alpha: scheme.brightness == Brightness.dark ? .86 : .94,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: scheme.brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: .07)
+                        : scheme.outlineVariant.withValues(alpha: .28),
+                    width: .5,
+                  ),
+                ),
+                child: TextField(
+                  controller: _controller,
+                  focusNode: widget.focusNode,
+                  style: TextStyle(fontSize: 14.5, color: scheme.onSurface),
+                  cursorColor: scheme.primary,
+                  textAlignVertical: TextAlignVertical.center,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '搜索音乐',
+                    hintStyle: TextStyle(
+                        fontSize: 14.5, color: scheme.onSurfaceVariant),
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    prefixIcon: Tooltip(
+                      message: '返回',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          FocusScope.of(context).unfocus();
+                          if (_keyword.isNotEmpty) {
+                            _clearSearch();
+                          } else if (widget.onCancel != null) {
+                            widget.onCancel!();
+                          } else {
+                            Navigator.of(context).maybePop();
+                          }
+                        },
+                        child: SizedBox(
+                          width: 38,
+                          height: 40,
+                          child: Icon(Icons.chevron_left_rounded,
+                              size: 24, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                    prefixIconConstraints:
+                        const BoxConstraints.tightFor(width: 38, height: 40),
+                    suffixIcon: _keyword.isEmpty
+                        ? Tooltip(
+                            message: '音乐漫游',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => showMusicRoaming(context),
+                              child: SizedBox(
+                                width: 38,
+                                height: 40,
+                                child: Center(
+                                  child: RoamingWaveGlyph(
+                                      size: 20, color: scheme.primary),
+                                ),
+                              ),
+                            ),
+                          )
+                        : Tooltip(
+                            message: '清除搜索',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: _clearSearch,
+                              child: SizedBox(
+                                width: 38,
+                                height: 40,
+                                child: Icon(Icons.cancel_rounded,
+                                    size: 18, color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                          ),
+                    suffixIconConstraints:
+                        const BoxConstraints.tightFor(width: 38, height: 40),
+                  ),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (value) {
+                    final trimmed = value.trim();
+                    if (trimmed.isNotEmpty) _submit(trimmed);
+                  },
+                  onChanged: _onChanged,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 7.5),
+        PopupMenuButton<String>(
+          key: const ValueKey('search-source-picker'),
+          tooltip: '选择搜索音源',
+          onSelected: settings.setSearchSource,
+          itemBuilder: (_) {
+            const dotColors = {
+              'netease': Color(0xFFFF2D55),
+              'qq': Color(0xFF31C75A),
+              'kuwo': Color(0xFFF8C82B),
+              'qishui': Color(0xFF6E6E73),
+            };
+            return AppConfig.musicSources.entries.map((entry) {
+              final selected = entry.key == settings.searchSource;
+              return PopupMenuItem<String>(
+                key: ValueKey('search_source_${entry.key}'),
+                value: entry.key,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: dotColors[entry.key] ?? const Color(0xFFFF2D55),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    entry.value,
+                    style: TextStyle(
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: selected ? legibleAccent(context) : null,
+                    ),
+                  ),
+                ]),
+              );
+            }).toList();
+          },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            child: Center(
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainer.withValues(
+                    alpha: scheme.brightness == Brightness.dark ? .86 : .94,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: scheme.brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: .07)
+                        : scheme.outlineVariant.withValues(alpha: .28),
+                    width: .5,
+                  ),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                    width: 7.5,
+                    height: 7.5,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: sourceColor,
+                    ),
+                  ),
+                  const SizedBox(width: 5.5),
+                  Text(
+                    sourceLabel,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 16, color: scheme.onSurfaceVariant),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
   Widget _buildToolbar({required bool wide}) {
+    if (!wide && PlatformMotion.isAndroid(context)) {
+      return _buildAndroidReferenceToolbar();
+    }
     final scheme = Theme.of(context).colorScheme;
     final inset = wide || Theme.of(context).platform == TargetPlatform.macOS
         ? GToolbar.horizontalInset(context)
         : 20.0;
-    final mobileAndroid = !wide && PlatformMotion.isAndroid(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
           inset + macOSWindowControlsInset(context), 0, inset, 4),
       child: Row(children: [
         Expanded(
           child: MusicGlassSurface(
-            blur: !mobileAndroid,
-            tint: mobileAndroid ? scheme.surfaceContainer : null,
-            radius: BorderRadius.circular(mobileAndroid ? 18 : 999),
+            blur: true,
+            radius: BorderRadius.circular(999),
             child: TextField(
               controller: _controller,
               focusNode: widget.focusNode,
@@ -808,25 +1030,15 @@ class _SearchViewState extends State<SearchView> {
       {required bool wide, required bool pinControls}) {
     final scheme = Theme.of(context).colorScheme;
     final android = PlatformMotion.isAndroid(context);
+    final mobileAndroid = !wide && android;
     final pinnedGlass = android && pinControls;
     final top = android ? topSystemInset(context) : 0.0;
     final controlsContent = Column(children: [
-      if (!wide &&
-          android &&
-          _keyword.isEmpty &&
-          MediaQuery.viewInsetsOf(context).bottom == 0 &&
-          MediaQuery.sizeOf(context).height >= 560)
-        Align(
-            alignment: Alignment.centerLeft,
-            child: MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                child: const GPageHeader(title: '搜索音乐'))),
       KeyedSubtree(
         key: const ValueKey('search-input-toolbar'),
         child: _buildToolbar(wide: wide),
       ),
-      _buildSourcePicker(showLabel: true),
+      if (!mobileAndroid) _buildSourcePicker(showLabel: true),
       if (_keyword.isNotEmpty)
         Row(children: [
           Expanded(child: _buildTypeTabs()),
@@ -843,6 +1055,8 @@ class _SearchViewState extends State<SearchView> {
         ? GSystemBarGlass(
             key: _controlsKey,
             background: scheme.surfaceContainerLowest,
+            fadeStart: .80,
+            edgeAlpha: .22,
             child: Padding(
               padding: EdgeInsets.only(top: pinnedGlass ? top : 0),
               child: controlsContent,
@@ -857,6 +1071,51 @@ class _SearchViewState extends State<SearchView> {
             ),
             child: controlsContent,
           );
+    final textScaler = MediaQuery.textScalerOf(context);
+    final pinnedOverlayHeight = top +
+        math.max(54.0, textScaler.scale(14.5) * 1.4 + 28) +
+        (_keyword.isNotEmpty
+            ? math.max(52.0, textScaler.scale(14) * 1.4 + 32)
+            : 0.0);
+    final scrollView = CustomScrollView(
+      key: const ValueKey('search-results-scroll'),
+      controller: _scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        if (pinnedGlass)
+          SliverToBoxAdapter(child: SizedBox(height: pinnedOverlayHeight))
+        else if (pinControls)
+          PinnedHeaderSliver(child: controls)
+        else
+          SliverToBoxAdapter(child: controls),
+        if (_keyword.isEmpty)
+          SliverToBoxAdapter(
+              child: _buildHome(shrinkWrap: true, wide: wide))
+        else if (_searching && _currentResultsEmpty)
+          SliverToBoxAdapter(
+              child: Semantics(
+            label: '正在搜索',
+            liveRegion: true,
+            child: const GSkeletonList(itemCount: 8),
+          ))
+        else if (_pageError != null && _currentResultsEmpty)
+          SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: GEmptyState(
+                  icon: Icons.error_outline_rounded,
+                  title: '搜索失败，请重试',
+                  text: '也可以在上方切换音源，再搜一次。',
+                  onRetry: _retrySearch,
+                ),
+              ))
+        else
+          ..._buildResultSlivers(compact: !wide),
+        SliverToBoxAdapter(
+            child: SizedBox(height: FloatingDockInsets.bottomOf(context))),
+      ],
+    );
     return MusicPageBackground(
         child: Scaffold(
       backgroundColor: Colors.transparent,
@@ -865,43 +1124,20 @@ class _SearchViewState extends State<SearchView> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1320),
-            child: CustomScrollView(
-              key: const ValueKey('search-results-scroll'),
-              controller: _scrollController,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              slivers: [
-                if (pinControls)
-                  PinnedHeaderSliver(child: controls)
-                else
-                  SliverToBoxAdapter(child: controls),
-                if (_keyword.isEmpty)
-                  SliverToBoxAdapter(child: _buildHome(shrinkWrap: true))
-                else if (_searching && _currentResultsEmpty)
-                  SliverToBoxAdapter(
-                      child: Semantics(
-                    label: '正在搜索',
-                    liveRegion: true,
-                    child: const GSkeletonList(itemCount: 8),
-                  ))
-                else if (_pageError != null && _currentResultsEmpty)
-                  SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: GEmptyState(
-                          icon: Icons.error_outline_rounded,
-                          title: '搜索失败，请重试',
-                          text: '也可以在上方切换音源，再搜一次。',
-                          onRetry: _retrySearch,
-                        ),
-                      ))
-                else
-                  ..._buildResultSlivers(compact: !wide),
-                SliverToBoxAdapter(
-                    child:
-                        SizedBox(height: FloatingDockInsets.bottomOf(context))),
-              ],
-            ),
+            child: pinnedGlass
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      scrollView,
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: controls,
+                      ),
+                    ],
+                  )
+                : scrollView,
           ),
         ),
       ),
@@ -1242,13 +1478,15 @@ class _SearchViewState extends State<SearchView> {
     await prefs.setStringList(_historyKey, _history);
   }
 
-  Widget _buildHome({bool shrinkWrap = false}) {
+  Widget _buildHome({bool shrinkWrap = false, bool wide = false}) {
     final scheme = Theme.of(context).colorScheme;
+    final mobileAndroid = !wide && PlatformMotion.isAndroid(context);
     return ListView(
         shrinkWrap: shrinkWrap,
         primary: shrinkWrap ? false : null,
         physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        padding: EdgeInsets.fromLTRB(
+            mobileAndroid ? 18 : 20, mobileAndroid ? 14 : 8, mobileAndroid ? 18 : 20, 32),
         children: [
           if (_history.isNotEmpty) ...[
             Row(children: [
@@ -1281,26 +1519,62 @@ class _SearchViewState extends State<SearchView> {
                         tooltip: '删除搜索记录 $keyword',
                         onPressed: () => _removeHistory(keyword)),
                   ])),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
           ],
-          const Padding(
-              padding: EdgeInsets.only(bottom: 14),
-              child: Text('搜索推荐',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
-          LayoutBuilder(builder: (context, c) {
-            final columns = c.maxWidth >= 720 ? 4 : 2;
-            final width = (c.maxWidth - 12 * (columns - 1)) / columns;
-            return Wrap(spacing: 12, runSpacing: 12, children: [
-              for (var i = 0; i < _hotKeywords.length; i++)
-                SizedBox(
-                    width: width,
-                    height: 64 +
-                        (MediaQuery.textScalerOf(context).scale(15) - 15) * 2,
-                    child: _HotSearchCard(
-                        label: _hotKeywords[i],
-                        onTap: () => _submit(_hotKeywords[i]))),
-            ]);
-          }),
+          if (mobileAndroid) ...[
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text(
+                '分类浏览',
+                style: TextStyle(
+                    fontSize: 20, height: 1.13, fontWeight: FontWeight.w700),
+              ),
+            ),
+            LayoutBuilder(builder: (context, c) {
+              const spacing = 11.0;
+              final columns = c.maxWidth >= 520 ? 3 : 2;
+              final cardWidth = (c.maxWidth - spacing * (columns - 1)) / columns;
+              final extraText =
+                  (MediaQuery.textScalerOf(context).scale(16) - 16)
+                      .clamp(0.0, double.infinity);
+              final cardHeight = (cardWidth / 1.77).clamp(84.0, 140.0) + extraText;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: 12,
+                children: [
+                  for (final item in _browseCategories)
+                    SizedBox(
+                      width: cardWidth,
+                      height: cardHeight,
+                      child: _BrowseCategoryCard(
+                        category: item,
+                        onTap: () => _openCategory(item.name),
+                      ),
+                    ),
+                ],
+              );
+            }),
+          ] else ...[
+            const Padding(
+                padding: EdgeInsets.only(bottom: 14),
+                child: Text('搜索推荐',
+                    style:
+                        TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
+            LayoutBuilder(builder: (context, c) {
+              final columns = c.maxWidth >= 720 ? 4 : 2;
+              final width = (c.maxWidth - 12 * (columns - 1)) / columns;
+              return Wrap(spacing: 12, runSpacing: 12, children: [
+                for (var i = 0; i < _hotKeywords.length; i++)
+                  SizedBox(
+                      width: width,
+                      height: 64 +
+                          (MediaQuery.textScalerOf(context).scale(15) - 15) * 2,
+                      child: _HotSearchCard(
+                          label: _hotKeywords[i],
+                          onTap: () => _submit(_hotKeywords[i]))),
+              ]);
+            }),
+          ],
         ]);
   }
 }
@@ -1486,6 +1760,213 @@ class _AlbumRow extends StatelessWidget {
       subtitle: Text(details.isEmpty ? '查看专辑' : details.join(' · '),
           style: const TextStyle(fontSize: 14)),
       trailing: const Icon(Icons.chevron_right, size: 18),
+    );
+  }
+}
+
+class _BrowseCategorySpec {
+  const _BrowseCategorySpec(
+    this.name, {
+    required this.colors,
+    required this.accent,
+    required this.icon,
+  });
+
+  final String name;
+  final List<Color> colors;
+  final Color accent;
+  final IconData icon;
+}
+
+const _browseCategories = <_BrowseCategorySpec>[
+  _BrowseCategorySpec(
+    '综艺',
+    colors: [Color(0xFF47080F), Color(0xFF8C1421), Color(0xFF2B0508)],
+    accent: Color(0xFFFF6B7A),
+    icon: Icons.mic_rounded,
+  ),
+  _BrowseCategorySpec(
+    '流行',
+    colors: [Color(0xFF5A1E30), Color(0xFFD65A7D), Color(0xFF3E1522)],
+    accent: Color(0xFFFFC1D4),
+    icon: Icons.album_rounded,
+  ),
+  _BrowseCategorySpec(
+    '怀旧',
+    colors: [Color(0xFF4E2A06), Color(0xFFB56713), Color(0xFF2C1603)],
+    accent: Color(0xFFFFD07B),
+    icon: Icons.radio_rounded,
+  ),
+  _BrowseCategorySpec(
+    '清晨',
+    colors: [Color(0xFF6B3A2E), Color(0xFFE0813C), Color(0xFF4D2922)],
+    accent: Color(0xFFFFE5A0),
+    icon: Icons.wb_sunny_rounded,
+  ),
+  _BrowseCategorySpec(
+    '华语',
+    colors: [Color(0xFF3E050B), Color(0xFF9F1622), Color(0xFF280307)],
+    accent: Color(0xFFFF888E),
+    icon: Icons.music_note_rounded,
+  ),
+  _BrowseCategorySpec(
+    '影视原声',
+    colors: [Color(0xFF1F143B), Color(0xFF4C3384), Color(0xFF150E2A)],
+    accent: Color(0xFFB8A3FF),
+    icon: Icons.movie_filter_rounded,
+  ),
+  _BrowseCategorySpec(
+    '摇滚',
+    colors: [Color(0xFF4A0C0C), Color(0xFFA6291A), Color(0xFF230505)],
+    accent: Color(0xFFFF9666),
+    icon: Icons.electric_bolt_rounded,
+  ),
+  _BrowseCategorySpec(
+    '夜晚',
+    colors: [Color(0xFF0A1626), Color(0xFF18365C), Color(0xFF07101C)],
+    accent: Color(0xFF99C8FF),
+    icon: Icons.nightlight_round,
+  ),
+  _BrowseCategorySpec(
+    '清新',
+    colors: [Color(0xFF0B3B2B), Color(0xFF257A4B), Color(0xFF07251B)],
+    accent: Color(0xFF9AF0B3),
+    icon: Icons.eco_rounded,
+  ),
+  _BrowseCategorySpec(
+    '欧美',
+    colors: [Color(0xFF0E214B), Color(0xFF254D9E), Color(0xFF091430)],
+    accent: Color(0xFF8AB8FF),
+    icon: Icons.headphones_rounded,
+  ),
+  _BrowseCategorySpec(
+    'ACG',
+    colors: [Color(0xFF2B184B), Color(0xFF7D3EB8), Color(0xFF1C1033)],
+    accent: Color(0xFFE3A8FF),
+    icon: Icons.auto_awesome,
+  ),
+  _BrowseCategorySpec(
+    '民谣',
+    colors: [Color(0xFF472A10), Color(0xFF9E6126), Color(0xFF291808)],
+    accent: Color(0xFFFFCF91),
+    icon: Icons.queue_music_rounded,
+  ),
+  _BrowseCategorySpec(
+    '学习',
+    colors: [Color(0xFF102A3A), Color(0xFF21627A), Color(0xFF0A1B26)],
+    accent: Color(0xFF88E1F5),
+    icon: Icons.menu_book_rounded,
+  ),
+  _BrowseCategorySpec(
+    '浪漫',
+    colors: [Color(0xFF49132E), Color(0xFFB3386F), Color(0xFF2B0B1B)],
+    accent: Color(0xFFFFA8CE),
+    icon: Icons.favorite_rounded,
+  ),
+];
+
+class _BrowseCategoryCard extends StatelessWidget {
+  const _BrowseCategoryCard({
+    required this.category,
+    required this.onTap,
+  });
+
+  final _BrowseCategorySpec category;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '浏览${category.name}',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: GPressScale(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: category.colors,
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned(
+                  right: -18,
+                  top: -16,
+                  child: Container(
+                    width: 92,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          category.accent.withValues(alpha: 0.42),
+                          category.accent.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 10,
+                  top: 8,
+                  bottom: 8,
+                  child: Center(
+                    child: Transform.rotate(
+                      angle: 0.16,
+                      child: Icon(
+                        category.icon,
+                        size: 54,
+                        color: category.accent.withValues(alpha: 0.34),
+                      ),
+                    ),
+                  ),
+                ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.35, 1.0],
+                      colors: [Colors.transparent, Color(0xA6000000)],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 10,
+                  child: Text(
+                    category.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                      shadows: [
+                        Shadow(
+                          color: Color(0x66000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

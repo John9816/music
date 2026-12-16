@@ -138,7 +138,11 @@ void main() {
             .descendant(
                 of: find.byType(ProfileView), matching: find.byType(Scrollable))
             .first);
-    await tester.tap(find.text('打开资料库'));
+    await Scrollable.ensureVisible(tester.element(find.text('打开资料库')),
+        alignment: .5);
+    await tester.pumpAndSettle();
+    expect(find.text('打开资料库').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('打开资料库').hitTestable());
     await tester.pumpAndSettle();
     expect(tester.state(find.byType(LibraryView)), same(library));
     expect(find.byTooltip('返回'), findsNothing);

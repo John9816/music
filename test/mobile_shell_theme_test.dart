@@ -9,6 +9,7 @@ import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/home/home_shell.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
+import 'package:duck_music/features/profile/profile_view.dart';
 import 'package:duck_music/features/settings/settings_view.dart';
 import 'package:duck_music/widgets/glass.dart' show GAppBar;
 import 'package:flutter/material.dart';
@@ -163,7 +164,20 @@ void main() {
         );
         await tester.tap(find.text('我的').last);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('设置'));
+        final moreSettings = find.text('更多设置');
+        final profileScroll = find.descendant(
+            of: find.byType(ProfileView),
+            matching: find.byWidgetPredicate((widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down));
+        expect(profileScroll, findsOneWidget);
+        await tester.scrollUntilVisible(moreSettings, 180,
+            scrollable: profileScroll.first);
+        await Scrollable.ensureVisible(tester.element(moreSettings),
+            alignment: .5);
+        await tester.pumpAndSettle();
+        expect(moreSettings.hitTestable(), findsOneWidget);
+        await tester.tap(moreSettings.hitTestable());
         await tester.pumpAndSettle();
 
         expect(find.byType(SettingsView), findsOneWidget);

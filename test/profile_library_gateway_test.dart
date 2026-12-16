@@ -41,9 +41,13 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('打开资料库'), 240);
+    await Scrollable.ensureVisible(tester.element(find.text('打开资料库')),
+        alignment: .5);
+    await tester.pumpAndSettle();
     expect(find.text('打开资料库'), findsOneWidget);
     expect(find.text('喜欢的音乐'), findsNothing);
-    await tester.tap(find.text('打开资料库'));
+    expect(find.text('打开资料库').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('打开资料库').hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(LibraryView), findsOneWidget);
     expect(tester.takeException(), isNull);
