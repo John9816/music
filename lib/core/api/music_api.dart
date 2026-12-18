@@ -287,6 +287,10 @@ class MusicApi {
       final page = await _public.trackPage(id.toString(), 0, 300);
       if (page != null) return page.songs;
     }
+    if (source == 'qq' && id > 0) {
+      final songs = await _public.qqSongs(chart: id);
+      if (songs != null) return songs;
+    }
     final data = await _client.getJson('api/v1/music/toplist/detail', params: {
       'source': source,
       'page': '1',
@@ -433,6 +437,11 @@ class MusicApi {
     if (source == 'netease') {
       final rows = await _public.albumPage(id, offset, limit);
       if (rows != null) return rows;
+    }
+    if (source == 'qq') {
+      final songs =
+          await _public.qqSongs(album: id, offset: offset, limit: limit);
+      if (songs != null) return songs;
     }
     final data = await _client.getJson('api/v1/music/album/detail', params: {
       'source': source,
@@ -588,6 +597,32 @@ class MusicApi {
     String source = _defaultSource,
     bool requireVerified = false,
   }) async {
+    if (source == 'netease' && RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
+      try {
+        final result = await _client
+            .getPublicCatalog(Uri.https('music.163.com', '/api/song/lyric/v1', {
+          'id': id,
+          'lv': '-1',
+          'kv': '-1',
+          'tv': '-1',
+          'yv': '-1',
+          'rv': '-1',
+        }));
+        if (result['code'] == 200) {
+          final yrc = result['yrc'];
+          final words = yrc is Map ? yrc['lyric'] : null;
+          if (words is String && parseKaraokeLrc(words).isNotEmpty) {
+            return words;
+          }
+          final lrc = result['lrc'];
+          final lines = lrc is Map ? lrc['lyric'] : null;
+          if (lines is String &&
+              parseLrc(lines).any((line) => line.text.isNotEmpty)) {
+            return lines;
+          }
+        }
+      } on Exception {/* Existing backend handles unavailable lyrics. */}
+    }
     final data = await _client.getJson('api/v1/music/lyric', params: {
       'source': source,
       'id': id,

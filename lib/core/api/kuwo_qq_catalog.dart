@@ -4,6 +4,79 @@ typedef _Row = Map<String, dynamic>;
 
 /// Normalize anonymous catalog responses to the same fields as the V1 models.
 extension KuwoQqCatalog on PublicMusicCatalog {
+  Future<List<Song>?> qqSongs(
+      {int? chart, String? album, int offset = 0, int limit = 300}) async {
+    if (offset < 0 ||
+        limit < 1 ||
+        limit > 300 ||
+        (chart == null &&
+            !RegExp(r'^[A-Za-z0-9]{14}$').hasMatch(album ?? ''))) {
+      return null;
+    }
+    final request = chart != null
+        ? {
+            'module': 'musicToplist.ToplistInfoServer',
+            'method': 'GetDetail',
+            'param': {'topId': chart, 'offset': offset, 'num': limit}
+          }
+        : {
+            'module': 'music.musichallAlbum.AlbumSongList',
+            'method': 'GetAlbumSongList',
+            'param': {'albumMid': album, 'begin': offset, 'num': limit}
+          };
+    try {
+      final response = await client
+          .getPublicCatalog(Uri.https('u.y.qq.com', '/cgi-bin/musicu.fcg', {
+        'data': jsonEncode({'req_1': request})
+      }));
+      final result = response['req_1'];
+      if (response['code'] != 0 || result is! Map || result['code'] != 0) {
+        return null;
+      }
+      final data = result['data'];
+      if (data is! Map) return null;
+      final meta = chart != null ? data['data'] : data;
+      if (meta is! Map) return null;
+      if (chart != null
+          ? _number(meta['topId']) != chart
+          : (meta['albumMid'] != album ||
+              _number(meta['curBegin']) != offset)) {
+        return null;
+      }
+      final rows = data[chart != null ? 'songInfoList' : 'songList'];
+      final total = _number(meta['totalNum']);
+      if (rows is! List ||
+          total == null ||
+          total < 0 ||
+          rows.length != (total - offset).clamp(0, limit)) {
+        return null;
+      }
+      final songs = <Song>[];
+      for (final row in rows) {
+        if (row is! _Row) return null;
+        final track = chart != null ? row : row['songInfo'];
+        if (track is! _Row ||
+            _first(track, 'mid') == null ||
+            _first(track, 'name') == null) {
+          return null;
+        }
+        final record = track['album'];
+        songs.add(Song.fromV1(_qqRow({
+          ...track,
+          'songmid': track['mid'],
+          'mid': null,
+          if (record is Map) ...{
+            'albummid': record['mid'],
+            'albumname': record['name']
+          },
+        }, 'song')));
+      }
+      return songs;
+    } on Exception {
+      return null;
+    }
+  }
+
   Future<Song?> qqTrack(String mid) async {
     if (!RegExp(r'^[A-Za-z0-9]{14}$').hasMatch(mid)) return null;
     try {

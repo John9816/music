@@ -59,6 +59,28 @@ class ApiClient {
   /// First-party public catalogs must never inherit application credentials
   /// or trigger session renewal on an upstream 401.
   Future<Map<String, dynamic>> getPublicCatalog(Uri uri) async {
+    final qqSearch = uri.host == 'c.y.qq.com' &&
+        uri.path == '/soso/fcgi-bin/search_for_qq_cp';
+    if (qqSearch && (_qqSearchCooldown?.elapsed.inSeconds ?? 60) < 60) {
+      throw ApiException('QQ 搜索暂时不可用');
+    }
+    try {
+      final data = await _fetchCatalog(uri);
+      if (qqSearch) {
+        _qqSearchCooldown = null;
+      }
+      return data;
+    } on Exception {
+      if (qqSearch) {
+        _qqSearchCooldown = Stopwatch()..start();
+      }
+      rethrow;
+    }
+  }
+
+  Stopwatch? _qqSearchCooldown;
+
+  Future<Map<String, dynamic>> _fetchCatalog(Uri uri) async {
     if (uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.port != 443 ||
@@ -82,7 +104,10 @@ class ApiClient {
         .timeout(uri.host == 'c.y.qq.com' &&
                 uri.path == '/soso/fcgi-bin/search_for_qq_cp'
             ? const Duration(milliseconds: 800)
-            : const Duration(seconds: 4));
+            : uri.path == '/api/song/lyric/v1' ||
+                    uri.path == '/cgi-bin/musicu.fcg'
+                ? const Duration(milliseconds: 1500)
+                : const Duration(seconds: 4));
     if (response.statusCode != 200) {
       throw ApiException('官方曲库暂时不可用', statusCode: response.statusCode);
     }
