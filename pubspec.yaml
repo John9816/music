@@ -23,6 +23,7 @@ dependencies:
   http_parser: ^4.1.2
   # Equalizer adapter corrects this version's Android millibel conversion.
   just_audio: 0.9.46
+  uuid: ^4.6.0
   path_provider: ^2.1.0
   provider: ^6.0.5
   shared_preferences: ^2.2.0
@@ -37,6 +38,7 @@ dependencies:
   media_kit_libs_windows_video: ^1.0.11
   liquid_glass_widgets: 1.17.0
   webview_flutter: 4.14.1
+  record: ^6.1.2
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +49,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/app_icon.png
+    - assets/browse/
     - assets/player/folia/
     - assets/player/tfn/folia/
     - assets/player/tfn/nebbia/

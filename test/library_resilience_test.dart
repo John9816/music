@@ -135,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('继续编辑的歌单'), findsOneWidget);
 
-    await tester.tap(find.text('创建'));
+    await tester.tap(find.text('创建歌单'));
     await tester.pumpAndSettle();
 
     expect(api.createdName, '继续编辑的歌单');

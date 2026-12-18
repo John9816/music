@@ -23,7 +23,7 @@ class SharedPreferencesLastPlaybackStore implements LastPlaybackStore {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      return _songFromJson(Map<String, dynamic>.from(decoded));
+      return songFromSnapshot(Map<String, dynamic>.from(decoded));
     } catch (_) {
       return null;
     }
@@ -32,7 +32,7 @@ class SharedPreferencesLastPlaybackStore implements LastPlaybackStore {
   @override
   Future<void> save(Song song) async {
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(key, jsonEncode(_songToJson(song)));
+    await preferences.setString(key, jsonEncode(songSnapshot(song)));
   }
 
   @override
@@ -42,7 +42,7 @@ class SharedPreferencesLastPlaybackStore implements LastPlaybackStore {
   }
 }
 
-Map<String, dynamic> _songToJson(Song song) => {
+Map<String, dynamic> songSnapshot(Song song) => {
       'id': song.id,
       'name': song.name,
       'source': song.source,
@@ -67,7 +67,7 @@ Map<String, dynamic> _songToJson(Song song) => {
       },
     };
 
-Song? _songFromJson(Map<String, dynamic> json) {
+Song? songFromSnapshot(Map<String, dynamic> json) {
   final id = _text(json['id']);
   final name = _text(json['name']);
   final source = _text(json['source']);

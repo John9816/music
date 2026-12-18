@@ -15,6 +15,7 @@ class PhoneSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final headerHeight =
         topSystemInset(context) + MobilePageToolbar.heightOf(context);
+    final insets = MediaQuery.paddingOf(context);
     return _ReferenceSettingsScope(
       child: Scaffold(
         body: MusicPageBackground(
@@ -23,12 +24,10 @@ class PhoneSettingsPage extends StatelessWidget {
             children: [
               ListView(
                 padding: EdgeInsets.fromLTRB(
-                  18,
+                  insets.left + 18,
                   headerHeight + 19.7,
-                  18,
-                  32 +
-                      FloatingDockInsets.bottomOf(context) +
-                      MediaQuery.paddingOf(context).bottom,
+                  insets.right + 18,
+                  32 + FloatingDockInsets.bottomOf(context) + insets.bottom,
                 ),
                 children: children,
               ),

@@ -392,19 +392,21 @@ void main() {
           ));
           await _pumpUntil(tester, () => client.requestsFor(url).isNotEmpty);
           client.requestsFor(url).single.complete(status: 503);
-          final hero = find
-              .byWidgetPredicate((widget) =>
-                  widget is AsyncCover && widget.size == double.infinity)
-              .first;
+          final hero = library
+              ? find.byKey(const ValueKey('user-library-hero-artwork'))
+              : find
+                  .byWidgetPredicate((widget) =>
+                      widget is AsyncCover && widget.size == double.infinity)
+                  .first;
           final retryIcon = find.descendant(
               of: hero, matching: find.byIcon(Icons.refresh_rounded));
           await _pumpUntil(tester, () => retryIcon.evaluate().isNotEmpty);
           final heroTitle = library
               ? find.text(title).last
               : find.byKey(const ValueKey('mobile-playlist-hero-title'));
-          expect(tester.getBottomLeft(retryIcon).dy,
-              lessThanOrEqualTo(tester.getTopLeft(heroTitle).dy),
-              reason: 'The retry icon must remain above the title.');
+          final retryBounds = tester.getRect(retryIcon);
+          final titleBounds = tester.getRect(heroTitle);
+          expect(retryBounds.bottom, lessThanOrEqualTo(titleBounds.top));
           await tester.tap(retryIcon);
           await _pumpUntil(tester, () => client.requestsFor(url).length == 2);
           client.requestsFor(url).last.complete(bytes: artwork);

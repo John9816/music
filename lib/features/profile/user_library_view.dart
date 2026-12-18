@@ -8,9 +8,11 @@ import '../../core/services/user_playlist_library.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/collection_detail_app_bar.dart';
 import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_favorite_button.dart';
 import '../../widgets/song_row.dart';
+import '../library/collection_header.dart';
 
 /// 通用的用户歌曲列表页（收藏 / 播放历史 / 歌单详情等）。
 class UserLibraryView extends StatefulWidget {
@@ -18,6 +20,7 @@ class UserLibraryView extends StatefulWidget {
     super.key,
     required this.title,
     required this.loader,
+    this.coverUrl,
     this.embedded = false,
     this.active = true,
     this.onRemove,
@@ -27,6 +30,7 @@ class UserLibraryView extends StatefulWidget {
   });
 
   final String title;
+  final String? coverUrl;
   final Future<List<Song>> Function() loader;
   final bool embedded;
   final bool active;
@@ -46,8 +50,10 @@ enum UserLibraryKind { favorites, history, playlist }
 class _UserLibraryViewState extends State<UserLibraryView> {
   Future<List<Song>>? _future;
   Future<List<Song>>? _loadingFuture;
+  final _scroll = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  String _sortMode = 'default';
   bool _mutating = false;
   bool _selectionMode = false;
   bool _searchOpen = false;
@@ -85,6 +91,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
   @override
   void dispose() {
     UserPlaylistLibrary.instance.removeListener(_onLibraryChanged);
+    _scroll.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -122,6 +129,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
   }
 
   void _toggleSearch() {
+    if (!_searchOpen && _scroll.hasClients) _scroll.jumpTo(0);
     setState(() {
       _searchOpen = !_searchOpen;
       if (!_searchOpen) {
@@ -133,51 +141,21 @@ class _UserLibraryViewState extends State<UserLibraryView> {
 
   @override
   Widget build(BuildContext context) {
+    final mobile = MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+    final bar = CollectionDetailAppBar(
+        onBack: widget.embedded ? null : () => Navigator.of(context).maybePop(),
+        searchOpen: _searchOpen,
+        onSearch: _toggleSearch,
+        onSort: _showSortMenu);
+    final body = SafeArea(top: false, child: _buildBody());
     final content = Material(
-      color: _libraryBackground(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GAppBar(
-            onBack:
-                widget.embedded ? null : () => Navigator.of(context).maybePop(),
-            actions: [
-              GToolbarButton(
-                icon: _searchOpen ? Icons.close_rounded : Icons.search_rounded,
-                tooltip: _searchOpen ? '关闭搜索' : '搜索歌曲',
-                backgroundColor: Colors.transparent,
-                onTap: _toggleSearch,
-              ),
-              Builder(
-                builder: (buttonContext) => GToolbarButton(
-                  icon: Icons.more_horiz_rounded,
-                  tooltip: '更多',
-                  backgroundColor: Colors.transparent,
-                  onTap: () => _showMoreActions(buttonContext),
-                ),
-              ),
-              if (widget.onRemove != null)
-                GToolbarButton(
-                  icon: _selectionMode
-                      ? Icons.close_rounded
-                      : Icons.checklist_rounded,
-                  tooltip: _selectionMode ? '退出管理' : '管理歌曲',
-                  backgroundColor: Colors.transparent,
-                  onTap: _selectionMode ? _exitSelection : _enterSelection,
-                ),
-              if (widget.onSync != null)
-                GToolbarButton(
-                  icon: Icons.sync_rounded,
-                  tooltip: '同步歌单',
-                  backgroundColor: Colors.transparent,
-                  onTap: _syncPlaylist,
-                ),
-            ],
-          ),
-          Expanded(child: _buildBody()),
-        ],
-      ),
-    );
+        color: _libraryBackground(context),
+        child: mobile
+            ? Stack(fit: StackFit.expand, children: [
+                body,
+                Positioned(top: 0, left: 0, right: 0, child: bar)
+              ])
+            : Column(children: [bar, Expanded(child: body)]));
     if (widget.embedded) return content;
     return Scaffold(body: content);
   }
@@ -282,6 +260,8 @@ class _UserLibraryViewState extends State<UserLibraryView> {
     bool refreshFailed = false,
   }) {
     final visible = _visibleSongs(songs);
+    final phone = Theme.of(context).platform == TargetPlatform.android &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
     final title = switch (widget.kind) {
       UserLibraryKind.favorites => '我喜欢的音乐',
       UserLibraryKind.history => '播放历史',
@@ -289,7 +269,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
     };
     final emptyTitle = _query.trim().isEmpty
         ? switch (widget.kind) {
-            UserLibraryKind.favorites => '还没有喜欢的歌曲',
+            UserLibraryKind.favorites => '还没有喜欢的音乐',
             UserLibraryKind.history => '还没有播放记录',
             UserLibraryKind.playlist => '歌单为空',
           }
@@ -301,6 +281,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
         children: [
           const Positioned.fill(child: _LibraryTintBackground()),
           CustomScrollView(
+            controller: _scroll,
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
@@ -312,6 +293,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
                 sliver: SliverToBoxAdapter(
                   child: _LibraryHero(
                     title: title,
+                    coverUrl: widget.coverUrl,
                     songs: songs,
                     history: history,
                     kind: widget.kind,
@@ -333,8 +315,13 @@ class _UserLibraryViewState extends State<UserLibraryView> {
                       ? () => _clearHistory(songs)
                       : null,
                   onFilter: _toggleSearch,
+                  onMore: _showMoreActions,
+                  showMore: !_favorites || songs.isNotEmpty,
                 ),
               ),
+              if (_favorites && songs.isEmpty && !loading && !_searchOpen)
+                const SliverToBoxAdapter(
+                    child: CollectionHint('在歌曲菜单或播放页点亮红心，歌曲就会出现在这里。')),
               SliverToBoxAdapter(
                 child: Offstage(
                   offstage: !_searchOpen,
@@ -369,49 +356,56 @@ class _UserLibraryViewState extends State<UserLibraryView> {
               else if (visible.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
-                  child: _LibraryEmptyState(
-                    icon: _query.trim().isEmpty
-                        ? switch (widget.kind) {
-                            UserLibraryKind.history => Icons.history_rounded,
-                            UserLibraryKind.favorites =>
-                              Icons.favorite_border_rounded,
-                            UserLibraryKind.playlist =>
-                              Icons.queue_music_rounded,
-                          }
-                        : Icons.search_off_rounded,
-                    title: emptyTitle,
-                    subtitle: _query.trim().isEmpty
-                        ? switch (widget.kind) {
-                            UserLibraryKind.history => '播放过的歌曲会按时间出现在这里',
-                            UserLibraryKind.favorites =>
-                              '在歌曲菜单或播放器中点亮喜欢，音乐会出现在这里',
-                            UserLibraryKind.playlist =>
-                              '在歌曲菜单中选择“收藏到歌单”，添加到这个歌单',
-                          }
-                        : '换个歌曲或歌手名称试试',
-                  ),
+                  child: _favorites && _query.trim().isEmpty
+                      ? CollectionEmpty(
+                          icon: Icons.favorite_border_rounded, text: emptyTitle)
+                      : _LibraryEmptyState(
+                          icon: _query.trim().isEmpty
+                              ? switch (widget.kind) {
+                                  UserLibraryKind.history =>
+                                    Icons.history_rounded,
+                                  UserLibraryKind.favorites =>
+                                    Icons.favorite_border_rounded,
+                                  UserLibraryKind.playlist =>
+                                    Icons.queue_music_rounded,
+                                }
+                              : Icons.search_off_rounded,
+                          title: emptyTitle,
+                          subtitle: _query.trim().isEmpty
+                              ? switch (widget.kind) {
+                                  UserLibraryKind.history => '播放过的歌曲会按时间出现在这里',
+                                  UserLibraryKind.favorites => '',
+                                  UserLibraryKind.playlist =>
+                                    '在歌曲菜单中选择“收藏到歌单”，添加到这个歌单',
+                                }
+                              : '换个歌曲或歌手名称试试',
+                        ),
                 )
               else ...[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 8, 18, 8),
-                    child: Text(
-                      history ? _historyGroupTitle(visible) : '歌曲',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: TypeScale.bold,
+                if (MediaQuery.sizeOf(context).width >= GBreakpoints.sidebar)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 8, 18, 8),
+                      child: Text(
+                        history ? _historyGroupTitle(visible) : '歌曲',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: TypeScale.bold,
+                        ),
                       ),
                     ),
                   ),
-                ),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                  padding: phone
+                      ? const EdgeInsets.fromLTRB(11, 7, 6, 30)
+                      : const EdgeInsets.fromLTRB(12, 10, 12, 30),
                   sliver: SliverList.builder(
                     itemCount: visible.length,
                     itemBuilder: (context, index) {
                       final song = visible[index];
-                      final queueIndex = songs.indexOf(song);
+
                       return _LibrarySongRow(
+                        history: history,
                         index: widget.kind == UserLibraryKind.favorites
                             ? index + 1
                             : null,
@@ -422,7 +416,7 @@ class _UserLibraryViewState extends State<UserLibraryView> {
                             ? () => _toggleSelection(song)
                             : () => context
                                 .read<PlayerController>()
-                                .playQueue(songs, index: queueIndex),
+                                .playQueue(visible, index: index),
                         onDelete: widget.onRemove == null || _selectionMode
                             ? null
                             : () => _removeSong(song),
@@ -435,6 +429,8 @@ class _UserLibraryViewState extends State<UserLibraryView> {
                   ),
                 ),
               ],
+              if (phone && _favorites && songs.isEmpty && !loading && !_searchOpen)
+                const SliverToBoxAdapter(child: SizedBox(height: 33)),
             ],
           ),
           if (refreshing)
@@ -478,48 +474,49 @@ class _UserLibraryViewState extends State<UserLibraryView> {
     );
   }
 
-  void _showMoreActions(BuildContext buttonContext) {
-    final button = buttonContext.findRenderObject() as RenderBox;
-    final overlay =
-        Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
-    final anchor = button.localToGlobal(
-      Offset(0, button.size.height),
-      ancestor: overlay,
-    );
-    final items = <PopupMenuEntry<String>>[
-      const PopupMenuItem(value: 'refresh', child: Text('刷新列表')),
-      if (_history && widget.onClear != null)
-        const PopupMenuItem(value: 'clear', child: Text('清空播放历史')),
-    ];
+  Future<void> _showSortMenu() async {
+    final value = await showCollectionSort(context);
+    if (mounted && value != null) setState(() => _sortMode = value);
+  }
+
+  void _showMoreActions() {
     showMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        anchor & Size(button.size.width, 0),
-        Offset.zero & overlay.size,
-      ),
+      position:
+          const RelativeRect.fromLTRB(150, kToolbarHeight, 0, double.infinity),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      items: items,
+      items: <PopupMenuEntry<String>>[
+        const PopupMenuItem(value: 'refresh', child: Text('刷新列表')),
+        if (_visibleSongs(_loadedSongs).isNotEmpty)
+          const PopupMenuItem(value: 'download', child: Text('全部下载')),
+        if (widget.onRemove != null)
+          PopupMenuItem(
+              value: 'manage', child: Text(_selectionMode ? '退出管理' : '管理歌曲')),
+        if (widget.onSync != null)
+          const PopupMenuItem(value: 'sync', child: Text('同步歌单')),
+        if (_history && widget.onClear != null)
+          const PopupMenuItem(value: 'clear', child: Text('清空播放历史')),
+      ],
     ).then((value) {
       if (!mounted) return;
       if (value == 'refresh') _reload();
+      if (value == 'download') _downloadAll(_visibleSongs(_loadedSongs));
+      if (value == 'manage') {
+        _selectionMode ? _exitSelection() : _enterSelection();
+      }
+      if (value == 'sync') _syncPlaylist();
       if (value == 'clear') _clearHistory(_loadedSongs);
     });
   }
 
-  List<Song> _visibleSongs(List<Song> songs) {
-    final normalized = _query.trim().toLowerCase();
-    if (normalized.isEmpty) return songs;
-    return songs
-        .where((song) =>
-            song.name.toLowerCase().contains(normalized) ||
-            song.artistNames.toLowerCase().contains(normalized))
-        .toList();
-  }
+  List<Song> _visibleSongs(List<Song> songs) =>
+      visibleCollectionSongs(songs, _query, _sortMode);
 
   Widget _searchField({required bool history}) {
     final scheme = Theme.of(context).colorScheme;
     return TextField(
       controller: _searchController,
+      autofocus: _searchOpen,
       onChanged: (value) => setState(() => _query = value),
       style: TextStyle(fontSize: 14, color: scheme.onSurface),
       cursorColor: scheme.primary,
@@ -745,6 +742,7 @@ class _LibraryTintBackground extends StatelessWidget {
 class _LibraryHero extends StatelessWidget {
   const _LibraryHero({
     required this.title,
+    this.coverUrl,
     required this.songs,
     required this.history,
     required this.kind,
@@ -752,6 +750,7 @@ class _LibraryHero extends StatelessWidget {
   });
 
   final String title;
+  final String? coverUrl;
   final List<Song> songs;
   final bool history;
   final UserLibraryKind kind;
@@ -763,15 +762,22 @@ class _LibraryHero extends StatelessWidget {
     final desktop = MediaQuery.sizeOf(context).width >= GBreakpoints.sidebar;
     final coverSize = desktop ? 200.0 : 132.0;
     final song = songs.isEmpty ? null : songs.first;
+    final artwork =
+        coverUrl?.trim().isNotEmpty == true ? coverUrl : song?.album.picUrl;
     final label = switch (kind) {
       UserLibraryKind.favorites => '我的音乐',
       UserLibraryKind.history => '最近播放',
       UserLibraryKind.playlist => '歌单',
     };
+    final counted = history &&
+        songs.isNotEmpty &&
+        songs.every((song) => (song.playCount ?? 0) > 0);
     final metadata = loading
         ? '正在加载歌曲…'
         : history
-            ? '${songs.length} 首 · 按播放时间排序'
+            ? counted
+                ? '${songs.length} 首歌曲 · 累计播放 ${songs.fold<int>(0, (sum, s) => sum + s.playCount!)} 次'
+                : '${songs.length} 首歌曲'
             : '${songs.length} 首歌曲';
     final placeholderIcon = switch (kind) {
       UserLibraryKind.history => Icons.history_rounded,
@@ -782,82 +788,14 @@ class _LibraryHero extends StatelessWidget {
         ? AppBrand.favoriteRed
         : scheme.primary;
     if (!desktop) {
-      final viewport = MediaQuery.sizeOf(context);
-      final artworkSpace = (viewport.width * 0.46)
-          .clamp(96.0, (viewport.height * 0.30).clamp(96.0, 232.0));
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: loading
-                ? const GSkeleton(radius: 0)
-                : song == null
-                    ? ColoredBox(
-                        color: scheme.primaryContainer,
-                        child: Align(
-                          alignment: const Alignment(0, -0.55),
-                          child: Icon(
-                            placeholderIcon,
-                            size: 80,
-                            color: placeholderColor,
-                          ),
-                        ),
-                      )
-                    : AsyncCover(
-                        url: song.album.picUrl,
-                        size: double.infinity,
-                        radius: 0,
-                        placeholderAlignment: const Alignment(0, -0.6),
-                      ),
-          ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0, 0.4, 0.78, 1],
-                    colors: [
-                      Colors.black.withValues(alpha: 0.12),
-                      scheme.surfaceContainerLowest.withValues(alpha: 0.08),
-                      scheme.surfaceContainerLowest.withValues(alpha: 0.88),
-                      scheme.surfaceContainerLowest,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(height: artworkSpace),
-                Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: TypeScale.bold,
-                    height: 1.2,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '$label · $metadata',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.3,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      );
+      return CollectionHeader(
+          title: title,
+          history: history,
+          detail: songs.isEmpty && !loading && kind != UserLibraryKind.playlist
+              ? ''
+              : metadata,
+          cover: artwork,
+          loading: loading);
     }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -877,7 +815,7 @@ class _LibraryHero extends StatelessWidget {
           ),
           child: loading
               ? const GSkeleton(radius: 18)
-              : song == null
+              : artwork == null || artwork.isEmpty
                   ? DecoratedBox(
                       decoration: BoxDecoration(
                         color: scheme.primaryContainer,
@@ -890,7 +828,7 @@ class _LibraryHero extends StatelessWidget {
                       ),
                     )
                   : AsyncCover(
-                      url: song.album.picUrl,
+                      url: artwork,
                       size: coverSize,
                       radius: desktop ? 18 : 14,
                     ),
@@ -946,6 +884,8 @@ class _LibraryPlayBar extends StatelessWidget {
     required this.onDownload,
     required this.onClear,
     required this.onFilter,
+    required this.onMore,
+    required this.showMore,
   });
 
   final List<Song> songs;
@@ -954,76 +894,26 @@ class _LibraryPlayBar extends StatelessWidget {
   final VoidCallback? onDownload;
   final VoidCallback? onClear;
   final VoidCallback onFilter;
+  final VoidCallback onMore;
+  final bool showMore;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = onPlay != null;
     if (MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
-      final playButton = FilledButton.icon(
-        onPressed: onPlay,
-        style: FilledButton.styleFrom(
-          backgroundColor: scheme.onSurface.withValues(alpha: 0.18),
-          foregroundColor: scheme.onSurface,
-          minimumSize: const Size(144, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          shape: const StadiumBorder(),
-          side: BorderSide(color: scheme.onSurface.withValues(alpha: 0.12)),
-          textStyle: Theme.of(context).textTheme.labelLarge!.copyWith(
-                fontSize: 16,
-                fontWeight: TypeScale.semibold,
-                height: 1.2,
-              ),
-        ),
-        icon: const Icon(Icons.play_arrow_rounded, size: 24),
-        label: const Text('播放全部'),
-      );
-      final download = GIconButton(
-        icon: Icons.download_rounded,
-        tooltip: '全部下载',
-        size: 24,
-        padding: 12,
-        backgroundColor: Colors.transparent,
-        onTap: onDownload,
-        disabled: onDownload == null,
-      );
-      final trailing = GIconButton(
-        icon:
-            onClear == null ? Icons.tune_rounded : Icons.delete_outline_rounded,
-        tooltip: onClear == null ? '筛选歌曲' : '清空播放历史',
-        size: 24,
-        padding: 12,
-        backgroundColor: Colors.transparent,
-        onTap: onClear ?? onFilter,
-      );
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-        child: LayoutBuilder(builder: (context, constraints) {
-          if (constraints.maxWidth <
-              MediaQuery.textScalerOf(context).scale(16) * 4 + 160) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                playButton,
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [download, const SizedBox(width: 16), trailing],
-                ),
-              ],
-            );
-          }
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              download,
-              const SizedBox(width: 12),
-              Flexible(child: playButton),
-              const SizedBox(width: 12),
-              trailing,
-            ],
-          );
-        }),
+      final trailing = IconButton(
+          tooltip: '更多',
+          icon: const Icon(Icons.more_horiz_rounded),
+          onPressed: onMore);
+      return CollectionPlaybackButtons(
+        onPlay: onPlay,
+        onShuffle: enabled
+            ? () => context
+                .read<PlayerController>()
+                .playQueue(List<Song>.of(songs)..shuffle())
+            : null,
+        extra: [if (showMore) trailing],
       );
     }
     return Padding(
@@ -1159,6 +1049,7 @@ class _SongSelectionToolbar extends StatelessWidget {
 
 class _LibrarySongRow extends StatelessWidget {
   const _LibrarySongRow({
+    required this.history,
     required this.song,
     required this.onTap,
     this.index,
@@ -1171,6 +1062,7 @@ class _LibrarySongRow extends StatelessWidget {
   });
 
   final Song song;
+  final bool history;
   final VoidCallback onTap;
   final int? index;
   final VoidCallback? onDelete;
@@ -1181,23 +1073,88 @@ class _LibrarySongRow extends StatelessWidget {
   final VoidCallback? onSelect;
 
   @override
-  Widget build(BuildContext context) => SongRow(
-        song: song,
-        index: index,
-        onTap: onTap,
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        trailing: selectionMode
-            ? Checkbox(value: selected, onChanged: (_) => onSelect?.call())
-            : Row(mainAxisSize: MainAxisSize.min, children: [
-                SongFavoriteButton(song: song),
-                SongActionButton(
-                    song: song,
-                    onPlay: onTap,
-                    onRemove: onDelete,
-                    removeLabel: removeLabel,
-                    showFavoriteAction: showFavoriteAction),
-              ]),
-      );
+  Widget build(BuildContext context) {
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    if ((history || (android && index == null)) &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
+      final scheme = Theme.of(context).colorScheme;
+      return Column(children: [
+        GListTile(
+            margin: EdgeInsets.zero,
+            padding: EdgeInsets.symmetric(vertical: android ? 4.8 : 5),
+            onTap: onTap,
+            leading: AsyncCover(url: song.album.picUrl,
+                size: android ? 40 : 44, radius: 6),
+            title: Text(song.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: android ? 14 : 16,
+                    height: 1.25, fontWeight: FontWeight.w500)),
+            subtitle: Row(children: [
+              if (history && (song.playCount ?? 0) > 0) ...[
+                DecoratedBox(
+                    decoration: BoxDecoration(
+                        color: scheme.onSurface.withValues(alpha: .09),
+                        borderRadius: BorderRadius.circular(12)),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        child: Row(children: [
+                          const Icon(Icons.headphones_outlined, size: 12),
+                          const SizedBox(width: 3),
+                          Text(song.playCount.toString(),
+                              style: const TextStyle(fontSize: 11))
+                        ]))),
+                const SizedBox(width: 6)
+              ],
+              Expanded(
+                  child: Text(
+                      [
+                        song.artistNames,
+                        if (song.album.name.isNotEmpty) song.album.name
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: scheme.onSurfaceVariant, fontSize: 13))),
+            ]),
+            trailing: selectionMode
+                ? Checkbox(value: selected, onChanged: (_) => onSelect?.call())
+                : IconButton(
+                    constraints: android ? const BoxConstraints.tightFor(
+                        width: 42, height: 40) : null,
+                    tooltip: '更多：${song.name}',
+                    icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                    onPressed: () => showSongActions(context,
+                        song: song,
+                        onPlay: onTap,
+                        showFavoriteAction: showFavoriteAction,
+                        onRemove: onDelete,
+                        removeLabel: removeLabel))),
+        Divider(
+            indent: android ? 52 : 56,
+            height: 1,
+            color: scheme.onSurface.withValues(alpha: .12))
+      ]);
+    }
+    return SongRow(
+      song: song,
+      index: index,
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      trailing: selectionMode
+          ? Checkbox(value: selected, onChanged: (_) => onSelect?.call())
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              SongFavoriteButton(song: song),
+              SongActionButton(
+                  song: song,
+                  onPlay: onTap,
+                  onRemove: onDelete,
+                  removeLabel: removeLabel,
+                  showFavoriteAction: showFavoriteAction),
+            ]),
+    );
+  }
 }
 
 class _LibraryEmptyState extends StatelessWidget {
@@ -1268,6 +1225,14 @@ String? userPlaylistId(Map<String, dynamic> json) {
 String userPlaylistName(Map<String, dynamic> json) {
   final name = json['name'] ?? json['playlistName'];
   return name is String && name.trim().isNotEmpty ? name.trim() : '未命名歌单';
+}
+
+String? userPlaylistCoverUrl(Map<String, dynamic> playlist) {
+  for (final field in const ['coverUrl', 'picUrl', 'coverImgUrl', 'cover']) {
+    final url = playlist[field]?.toString().trim();
+    if (url != null && url.isNotEmpty) return url;
+  }
+  return null;
 }
 
 Song itemToSong(Map<String, dynamic> json) {

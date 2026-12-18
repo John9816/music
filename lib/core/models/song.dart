@@ -9,6 +9,7 @@ class Song {
     required this.durationMs,
     this.libraryId,
     this.playedAt,
+    this.playCount,
     this.availableQualities = const [],
   });
 
@@ -20,6 +21,7 @@ class Song {
   final int durationMs;
   final String? libraryId;
   final DateTime? playedAt;
+  final int? playCount;
   final List<String> availableQualities;
 
   String get artistNames => artists.map((a) => a.name).join(' / ');
@@ -119,6 +121,7 @@ class Song {
       durationMs: songDurationMillisecondsFromJson(json),
       libraryId: _nullableString(json['id']),
       playedAt: DateTime.tryParse(_stringValue(json['playedAt'])),
+      playCount: int.tryParse(_stringValue(json['playCount'])),
     );
   }
 }

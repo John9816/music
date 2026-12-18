@@ -17,7 +17,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Android home exposes the seven sections in reference order',
+  testWidgets('Android home exposes its music sections in display order',
       (tester) async {
     await _pump(tester, _MobileMusicApi());
     final headers = tester
@@ -32,8 +32,10 @@ void main() {
         .map((semantics) => semantics.properties.label);
     expect(
         headers,
-        orderedEquals(
-            ['专属精选', '最近播放', '此刻想听', '精选歌单', '常听艺人的新作', '新歌速递', '榜单']));
+        orderedEquals([
+          '专属精选', '最近播放', '此刻想听', '精选歌单',
+          '常听艺人的新作', '新歌速递', '新碟上架', '榜单',
+        ]));
     expect(find.text('最新专辑'), findsNothing);
     expect(tester.takeException(), isNull);
   });

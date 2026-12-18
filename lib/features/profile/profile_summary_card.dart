@@ -5,11 +5,17 @@ import '../../core/api/music_social_api.dart';
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../widgets/glass.dart';
+import 'listening_report_view.dart';
 
 class ProfileSummaryCard extends StatefulWidget {
   const ProfileSummaryCard(
-      {super.key, required this.onTap, this.userApi, this.socialApi});
+      {super.key,
+      required this.onTap,
+      this.userApi,
+      this.socialApi,
+      this.onReport});
   final VoidCallback onTap;
+  final ValueChanged<Future<ListeningReport>>? onReport;
   final UserApi? userApi;
   final MusicSocialApi? socialApi;
   @override
@@ -24,6 +30,7 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
   int? _session;
   int _version = 0;
   int? _songCount, _seconds;
+  Future<ListeningReport>? _report;
   bool _failed = false;
 
   @override
@@ -58,7 +65,13 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
         auth.token == token &&
         auth.sessionGeneration == session &&
         _version == version;
-    _userApi.getHistory(token).then((items) {
+    final history = _userApi.getHistory(token);
+    final time = _socialApi.getMyListenTime(token);
+    _report =
+        (history, time).wait.then((pair) => ListeningReport(pair.$1, pair.$2));
+    // The card handles failures even when the report has not been opened.
+    _report!.ignore();
+    history.then((items) {
       if (!current()) return;
       final keys = items
           .map((item) => '${item['source']}:${item['songId'] ?? item['id']}')
@@ -67,7 +80,7 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
     }, onError: (Object _, StackTrace __) {
       if (current()) setState(() => _failed = true);
     });
-    _socialApi.getMyListenTime(token).then((data) {
+    time.then((data) {
       if (current()) setState(() => _seconds = data.totalSec);
     }, onError: (Object _, StackTrace __) {
       if (current()) setState(() => _failed = true);
@@ -82,7 +95,13 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
         ? () {
             if (_failed) setState(_load);
           }
-        : widget.onTap;
+        : () {
+            if (loggedIn && _report != null && widget.onReport != null) {
+              widget.onReport!(_report!);
+            } else {
+              widget.onTap();
+            }
+          };
     return MusicGlassSurface(
       key: const ValueKey('profile-summary-card'),
       radius: BorderRadius.circular(16),

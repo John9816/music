@@ -1,12 +1,13 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
-import '../../core/models/playlist.dart';
 import '../../core/services/user_playlist_library.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/playlist_directory_app_bar.dart';
 import '../playlists/create_playlist_dialog.dart';
 import '../playlists/playlist_import_view.dart';
 import 'user_library_view.dart';
@@ -142,6 +143,7 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
       MaterialPageRoute(
         builder: (_) => UserLibraryView(
           title: userPlaylistName(playlist),
+          coverUrl: userPlaylistCoverUrl(playlist),
           kind: UserLibraryKind.playlist,
           loader: () async {
             final items = await _api.getUserPlaylistSongs(id, token);
@@ -169,163 +171,262 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
   @override
   Widget build(BuildContext context) {
     final future = _future;
-    final canImport = widget.filter != UserPlaylistFilter.favorites;
+    final mobile = MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      appBar: GAppBar(
+      appBar: PlaylistDirectoryAppBar(
+        onManage: _selectionMode ? null : _enterSelection,
         title: switch (widget.filter) {
           UserPlaylistFilter.favorites => '收藏的歌单',
+          UserPlaylistFilter.owned => '创建的歌单',
           _ => '我的歌单',
         },
         onBack: () => Navigator.of(context).maybePop(),
-        actions: _selectionMode
-            ? [
-                GToolbarButton(
-                  icon: Icons.close_rounded,
-                  tooltip: '退出管理',
-                  backgroundColor: Colors.transparent,
-                  onTap: _exitSelection,
-                ),
-              ]
-            : [
-                if (canImport)
-                  GToolbarButton(
-                    icon: Icons.add_rounded,
+        action: _selectionMode
+            ? IconButton(
+                tooltip: '退出管理',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: _exitSelection,
+              )
+            : widget.filter == UserPlaylistFilter.favorites
+                ? IconButton(
+                    tooltip: '导入歌单链接',
+                    icon: const Icon(CupertinoIcons.link, size: 22),
+                    onPressed: _openImport,
+                  )
+                : IconButton(
                     tooltip: '新建歌单',
-                    backgroundColor: Colors.transparent,
-                    onTap: _creating ? null : _openCreatePlaylist,
+                    icon: const Icon(Icons.add_rounded),
+                    onPressed: _creating ? null : _openCreatePlaylist,
                   ),
-                GToolbarButton(
-                  icon: Icons.checklist_rounded,
-                  tooltip: '管理歌单',
-                  backgroundColor: Colors.transparent,
-                  onTap: _enterSelection,
-                ),
-                if (canImport)
-                  GToolbarButton(
-                    icon: Icons.file_download_outlined,
-                    tooltip: '导入歌单',
-                    backgroundColor: Colors.transparent,
-                    onTap: _openImport,
-                  ),
-              ],
       ),
-      body: future == null
-          ? const Center(child: CircularProgressIndicator())
-          : FutureBuilder<List<Map<String, dynamic>>>(
-              future: future,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return GEmptyState(
-                    icon: Icons.error_outline_rounded,
-                    text: '歌单加载失败',
-                    onRetry: _reload,
-                  );
-                }
-                final playlists = snapshot.data ?? const [];
-                final owned = playlists
-                    .where(UserApi.isOwnedPlaylist)
-                    .toList(growable: false);
-                final favorites = playlists
-                    .where(UserApi.isFavoritePlaylist)
-                    .toList(growable: false);
-                final visibleOwned =
-                    widget.filter != UserPlaylistFilter.favorites
-                        ? owned
-                        : const <Map<String, dynamic>>[];
-                final visibleFavorites =
-                    widget.filter != UserPlaylistFilter.owned
-                        ? favorites
-                        : const <Map<String, dynamic>>[];
-                if (visibleOwned.isEmpty && visibleFavorites.isEmpty) {
-                  return GEmptyState(
-                    icon: widget.filter == UserPlaylistFilter.favorites
-                        ? Icons.bookmark_border_rounded
-                        : Icons.queue_music_outlined,
-                    text: widget.filter == UserPlaylistFilter.favorites
-                        ? '还没有收藏的歌单'
-                        : '还没有歌单',
-                    actionLabel: widget.filter == UserPlaylistFilter.favorites
-                        ? '重试'
-                        : '导入歌单',
-                    onRetry: widget.filter == UserPlaylistFilter.favorites
-                        ? _reload
-                        : _openImport,
-                  );
-                }
-                final filteredOwned =
-                    visibleOwned.where(_matchesQuery).toList(growable: false);
-                final filteredFavorites = visibleFavorites
-                    .where(_matchesQuery)
-                    .toList(growable: false);
-                final visible = [
-                  ...filteredOwned,
-                  ...filteredFavorites,
-                ];
-                return Column(
-                  children: [
-                    if (_selectionMode)
-                      _SelectionToolbar(
-                        selectedCount: _selected.length,
-                        totalCount: visible.length,
-                        onSelectAll: () => _selectAll(visible),
-                        onDelete: _selected.isEmpty
-                            ? null
-                            : () => _deleteSelected(visible),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-                      child: _searchField(),
-                    ),
-                    Expanded(
-                      child: filteredOwned.isEmpty && filteredFavorites.isEmpty
-                          ? const GEmptyState(
-                              icon: Icons.search_off_rounded,
-                              text: '没有匹配的歌单',
-                            )
-                          : RefreshIndicator(
-                              onRefresh: () async {
-                                final future = _reload();
-                                if (future != null) await future;
-                              },
-                              child: ListView(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 4),
-                                children: [
-                                  if (filteredOwned.isNotEmpty) ...[
-                                    const _PlaylistSectionTitle('我的歌单'),
-                                    ...filteredOwned.map(
-                                      (playlist) => _playlistTile(
-                                        playlist,
-                                        selected: _selected.contains(
-                                          _playlistKey(playlist),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  if (filteredFavorites.isNotEmpty) ...[
-                                    const _PlaylistSectionTitle('收藏的歌单'),
-                                    ...filteredFavorites.map(
-                                      (playlist) => _playlistTile(
-                                        playlist,
-                                        selected: _selected.contains(
-                                          _playlistKey(playlist),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
+      body: SafeArea(
+        top: false,
+        child: future == null
+            ? const Center(child: CircularProgressIndicator())
+            : FutureBuilder<List<Map<String, dynamic>>>(
+                future: future,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return GEmptyState(
+                      icon: Icons.error_outline_rounded,
+                      text: '歌单加载失败',
+                      onRetry: _reload,
+                    );
+                  }
+                  final playlists = snapshot.data ?? const [];
+                  final owned = playlists
+                      .where(UserApi.isOwnedPlaylist)
+                      .toList(growable: false);
+                  final favorites = playlists
+                      .where(UserApi.isFavoritePlaylist)
+                      .toList(growable: false);
+                  final visibleOwned =
+                      widget.filter != UserPlaylistFilter.favorites
+                          ? owned
+                          : const <Map<String, dynamic>>[];
+                  final visibleFavorites =
+                      widget.filter != UserPlaylistFilter.owned
+                          ? favorites
+                          : const <Map<String, dynamic>>[];
+                  if (visibleOwned.isEmpty && visibleFavorites.isEmpty) {
+                    if (mobile && widget.filter == UserPlaylistFilter.owned) {
+                      return SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 79, 20, 24),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Icon(CupertinoIcons.music_albums,
+                                size: 30,
+                                color: Theme.of(context).colorScheme.outline),
+                            const SizedBox(height: 14),
+                            const Text('还没有创建歌单',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 14, fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 10),
+                            Text('使用右上角的加号创建你的第一个歌单。',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color:
+                                        Theme.of(context).colorScheme.outline)),
+                          ]));
+                    }
+                    return GEmptyState(
+                      icon: widget.filter == UserPlaylistFilter.favorites
+                          ? Icons.bookmark_border_rounded
+                          : Icons.queue_music_outlined,
+                      text: widget.filter == UserPlaylistFilter.favorites
+                          ? '还没有收藏的歌单'
+                          : '还没有创建歌单',
+                      actionLabel: widget.filter == UserPlaylistFilter.favorites
+                          ? '重试'
+                          : '新建歌单',
+                      onRetry: widget.filter == UserPlaylistFilter.favorites
+                          ? _reload
+                          : (_creating ? null : _openCreatePlaylist),
+                    );
+                  }
+                  final filteredOwned =
+                      visibleOwned.where(_matchesQuery).toList(growable: false);
+                  final filteredFavorites = visibleFavorites
+                      .where(_matchesQuery)
+                      .toList(growable: false);
+                  final visible = [
+                    ...filteredOwned,
+                    ...filteredFavorites,
+                  ];
+                  final singleFavorite = mobile &&
+                      widget.filter == UserPlaylistFilter.favorites &&
+                      favorites.length == 1 &&
+                      _query.isEmpty;
+                  return Column(
+                    children: [
+                      if (_selectionMode)
+                        _SelectionToolbar(
+                          selectedCount: _selected.length,
+                          totalCount: visible.length,
+                          onSelectAll: () => _selectAll(visible),
+                          onDelete: _selected.isEmpty
+                              ? null
+                              : () => _deleteSelected(visible),
+                        ),
+                      if (!singleFavorite || _selectionMode)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+                          child: Row(children: [
+                            Expanded(child: _searchField()),
+                            if (mobile && !_selectionMode && visible.isNotEmpty)
+                              IconButton(
+                                tooltip: '管理歌单',
+                                icon: const Icon(Icons.checklist_rounded),
+                                onPressed: _enterSelection,
                               ),
-                            ),
-                    ),
-                  ],
-                );
-              },
-            ),
+                          ]),
+                        ),
+                      Expanded(
+                        child: filteredOwned.isEmpty &&
+                                filteredFavorites.isEmpty
+                            ? const GEmptyState(
+                                icon: Icons.search_off_rounded,
+                                text: '没有匹配的歌单',
+                              )
+                            : RefreshIndicator(
+                                onRefresh: () async {
+                                  final future = _reload();
+                                  if (future != null) await future;
+                                },
+                                child: CustomScrollView(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  slivers: [
+                                    ..._directorySection('我的歌单', filteredOwned),
+                                    ..._directorySection(
+                                        '收藏的歌单', filteredFavorites,
+                                        followed: true),
+                                    const SliverToBoxAdapter(
+                                        child: SizedBox(height: 20)),
+                                  ],
+                                ),
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+      ),
     );
+  }
+
+  List<Widget> _directorySection(
+      String title, List<Map<String, dynamic>> playlists,
+      {bool followed = false}) {
+    if (playlists.isEmpty) return const [];
+    return [
+      if (widget.filter == UserPlaylistFilter.all)
+        SliverToBoxAdapter(child: _PlaylistSectionTitle(title))
+      else
+        const SliverToBoxAdapter(child: SizedBox(height: 10)),
+      SliverLayoutBuilder(builder: (context, constraints) {
+        final width = constraints.crossAxisExtent;
+        final scaler = MediaQuery.textScalerOf(context);
+        if (followed ||
+            _selectionMode ||
+            width < 320 ||
+            width >= GBreakpoints.sidebar ||
+            scaler.scale(14) > 21) {
+          return SliverList.builder(
+            itemCount: playlists.length,
+            itemBuilder: (_, i) => _playlistTile(playlists[i],
+                selected: _selected.contains(_playlistKey(playlists[i]))),
+          );
+        }
+        final columns = width >= 600 ? 3 : 2;
+        final coverSize = (width - 40 - 12 * (columns - 1)) / columns;
+        return SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 16,
+              mainAxisExtent: coverSize +
+                  8 +
+                  (scaler.scale(15) * 1.25).ceilToDouble() * 2 +
+                  4 +
+                  (scaler.scale(12) * 1.3).ceilToDouble() +
+                  2,
+            ),
+            itemCount: playlists.length,
+            itemBuilder: (_, i) => _playlistCard(playlists[i]),
+          ),
+        );
+      }),
+    ];
+  }
+
+  Widget _playlistCard(Map<String, dynamic> playlist) {
+    final scheme = Theme.of(context).colorScheme;
+    final count = playlist['trackCount'] ?? playlist['songCount'];
+    return Stack(children: [
+      GPressScale(
+        onTap: () => _openPlaylist(playlist),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          AspectRatio(
+              aspectRatio: 1,
+              child: AsyncCover(
+                  url: userPlaylistCoverUrl(playlist),
+                  size: double.infinity,
+                  radius: 14)),
+          const SizedBox(height: 8),
+          Text(userPlaylistName(playlist),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 15, height: 1.25, fontWeight: FontWeight.w600)),
+          if (count != null) ...[
+            const SizedBox(height: 4),
+            Text('$count 首歌曲',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12, height: 1.3, color: scheme.onSurfaceVariant)),
+          ],
+        ]),
+      ),
+      PositionedDirectional(
+          top: 4,
+          end: 4,
+          child: GIconButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: '删除歌单',
+            tint: scheme.onSurface,
+            backgroundColor: scheme.surface,
+            onTap: () => _deleteSingle(playlist),
+          )),
+    ]);
   }
 
   bool _matchesQuery(Map<String, dynamic> playlist) {
@@ -511,55 +612,87 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     Map<String, dynamic> playlist, {
     required bool selected,
   }) {
-    final count = (playlist['trackCount'] as num?)?.toInt();
+    final count = int.tryParse(
+        (playlist['trackCount'] ?? playlist['songCount']).toString());
+    final description = playlist['description']?.toString().trim();
+    final subtitle = description != null && description.isNotEmpty
+        ? description
+        : count == null
+            ? null
+            : '$count 首歌曲';
+    final compact = widget.filter == UserPlaylistFilter.favorites &&
+        Theme.of(context).platform == TargetPlatform.android &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
     return GListTile(
       margin: EdgeInsets.zero,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(18, 0, 7, 8)
+          : const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       leading: AsyncCover(
-        url:
-            Playlist.fromV1(playlist).coverUrl ?? playlist['cover']?.toString(),
-        size: 48,
+        url: userPlaylistCoverUrl(playlist),
+        size: compact ? 54 : (widget.filter == UserPlaylistFilter.favorites ? 60 : 48),
         radius: 8,
       ),
       title: Text(
         userPlaylistName(playlist),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          fontSize: 16,
+        style: TextStyle(
+          fontSize: compact ? 14 : 16,
           fontWeight: FontWeight.w400,
           height: 1.3,
         ),
       ),
-      subtitle: count == null
+      subtitle: subtitle == null
           ? null
-          : Text('$count 首歌曲',
-              style: const TextStyle(fontSize: 13, height: 1.4)),
+          : Text(subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: compact ? 12 : 13, height: 1.4)),
       selected: selected,
       trailing: _selectionMode
           ? Checkbox(
               value: selected,
               onChanged: (_) => _toggleSelection(playlist),
             )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                GIconButton(
-                  icon: Icons.delete_outline_rounded,
-                  tooltip: '删除歌单',
-                  size: 18,
-                  padding: 8,
-                  tint: Theme.of(context).colorScheme.outline,
-                  backgroundColor: Colors.transparent,
-                  onTap: () => _deleteSingle(playlist),
+          : UserApi.isFavoritePlaylist(playlist)
+              ? PopupMenuButton<String>(
+                  tooltip: '歌单操作',
+                  icon: const Icon(Icons.more_horiz_rounded),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'open', child: Text('打开歌单')),
+                    PopupMenuItem(value: 'manage', child: Text('管理歌单')),
+                    PopupMenuItem(value: 'remove', child: Text('取消收藏')),
+                  ],
+                  onSelected: (value) {
+                    if (value == 'open') {
+                      _openPlaylist(playlist);
+                    } else if (value == 'manage') {
+                      _enterSelection();
+                    } else {
+                      _deleteSingle(playlist);
+                    }
+                  },
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GIconButton(
+                      icon: Icons.delete_outline_rounded,
+                      tooltip: '删除歌单',
+                      size: 18,
+                      padding: 8,
+                      tint: Theme.of(context).colorScheme.outline,
+                      backgroundColor: Colors.transparent,
+                      onTap: () => _deleteSingle(playlist),
+                    ),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                  ],
                 ),
-                Icon(
-                  Icons.chevron_right,
-                  size: 18,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-              ],
-            ),
       onTap: _selectionMode
           ? () => _toggleSelection(playlist)
           : () => _openPlaylist(playlist),

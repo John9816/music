@@ -223,32 +223,39 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
       Padding(
         padding: EdgeInsets.fromLTRB(
             widget.embedded ? 21.7 : 18, widget.embedded ? 2.3 : 0, 18, 0),
-        child: Wrap(spacing: 8, runSpacing: 8, children: [
-          _QueueModeChip(
-            icon: mode == PlaybackMode.shuffle
-                ? Icons.shuffle_rounded
-                : Icons.arrow_forward_rounded,
-            label: mode == PlaybackMode.shuffle ? '随机播放' : '顺序播放',
-            modes: const [PlaybackMode.sequential, PlaybackMode.shuffle],
-            onSelect: _setMode,
-          ),
-          _QueueModeChip(
-              icon: mode.icon,
-              label: mode == PlaybackMode.sequential
-                  ? '不循环'
-                  : mode == PlaybackMode.singleLoop
-                      ? '单曲循环'
-                      : '列表循环',
-              modes: const [
-                PlaybackMode.sequential,
-                PlaybackMode.listLoop,
-                PlaybackMode.singleLoop
-              ],
-              onSelect: _setMode),
-        ]),
+        child: Align(
+            alignment:
+                widget.embedded ? Alignment.centerLeft : Alignment.center,
+            child: Wrap(spacing: 9, runSpacing: 8, children: [
+              _QueueModeChip(
+                embedded: widget.embedded,
+                icon: mode == PlaybackMode.shuffle
+                    ? Icons.shuffle_rounded
+                    : Icons.arrow_forward_rounded,
+                label: mode == PlaybackMode.shuffle ? '随机播放' : '顺序播放',
+                modes: const [PlaybackMode.sequential, PlaybackMode.shuffle],
+                onSelect: _setMode,
+              ),
+              _QueueModeChip(
+                  embedded: widget.embedded,
+                  icon: mode.icon,
+                  label: mode == PlaybackMode.sequential
+                      ? '不循环'
+                      : mode == PlaybackMode.singleLoop
+                          ? '单曲循环'
+                          : '列表循环',
+                  modes: const [
+                    PlaybackMode.sequential,
+                    PlaybackMode.listLoop,
+                    PlaybackMode.singleLoop
+                  ],
+                  onSelect: _setMode),
+            ])),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+        padding: widget.embedded
+            ? const EdgeInsets.fromLTRB(21.7, 9, 21.7, 7)
+            : const EdgeInsets.fromLTRB(18, 12, 18, 6),
         child: Row(children: [
           const Expanded(
               child: Text('接下来播放',
@@ -263,13 +270,13 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
               label: '定位当前播放歌曲',
               embedded: widget.embedded,
               onTap: queue.isEmpty ? null : _locateCurrent),
-          if (widget.embedded) const SizedBox(width: 6),
+          if (widget.embedded) const SizedBox(width: 7.3),
           _QueueAction(
               icon: Icons.playlist_add_rounded,
               label: _saving ? '正在存为歌单' : '存为歌单',
               embedded: widget.embedded,
               onTap: queue.isEmpty || _saving ? null : _saveQueue),
-          if (widget.embedded) const SizedBox(width: 6),
+          if (widget.embedded) const SizedBox(width: 7.3),
           _QueueAction(
               icon: Icons.delete_outline_rounded,
               label: '清空播放队列',
@@ -363,10 +370,12 @@ class _PlaybackQueuePageState extends State<PlaybackQueuePage> {
 
 class _QueueModeChip extends StatelessWidget {
   const _QueueModeChip(
-      {required this.icon,
+      {required this.embedded,
+      required this.icon,
       required this.label,
       required this.modes,
       required this.onSelect});
+  final bool embedded;
   final IconData icon;
   final String label;
   final List<PlaybackMode> modes;
@@ -381,7 +390,9 @@ class _QueueModeChip extends StatelessWidget {
             PopupMenuItem(value: mode, child: Text(mode.label))
         ],
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          constraints: BoxConstraints(minHeight: embedded ? 39.7 : 0),
+          padding:
+              EdgeInsets.symmetric(horizontal: embedded ? 5 : 12, vertical: 10),
           decoration: BoxDecoration(
               color: Theme.of(context)
                   .colorScheme
@@ -423,8 +434,8 @@ class _QueueAction extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(18),
             child: Container(
-              width: 34,
-              height: 34,
+              width: 29,
+              height: 29,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Colors.white.withValues(alpha: 0.12),

@@ -23,7 +23,7 @@ void main() {
     await _pump(tester, const ProfileView(embedded: true));
     final title = find.text('我的');
     expect(tester.getCenter(title).dx, closeTo(1272 / 7, .5));
-    expect(tester.widget<Text>(title).style!.fontSize, 14);
+    expect(tester.widget<Text>(title).style!.fontSize, 15.5);
     expect(find.byTooltip('设置'), findsNothing);
     final account =
         tester.getRect(find.byKey(const ValueKey('profile-account-card')));
@@ -35,21 +35,36 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile navigation paints selected glyph without a capsule',
+  testWidgets('mobile navigation marks the active destination at finger size',
       (tester) async {
+    var selected = 0;
     await _pump(
-        tester,
-        Scaffold(
-            body: Align(
-                alignment: Alignment.bottomCenter,
-                child: MobileNavigation(selected: 0, onSelect: (_) {}))));
-    expect(find.byType(AnimatedAlign), findsNothing);
-    expect(tester.widget<Text>(find.text('探索')).style!.fontSize, 9);
-    expect(
-        tester
-            .getSize(find.byKey(const ValueKey('mobile-bottom-nav-surface')))
-            .height,
-        closeTo(158 / 3.5, .1));
+      tester,
+      Scaffold(
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: StatefulBuilder(
+            builder: (_, update) => MobileNavigation(
+              selected: selected,
+              onSelect: (index) => update(() => selected = index),
+            ),
+          ),
+        ),
+      ),
+    );
+    double indicator(int index) => tester
+        .getSize(find.byKey(ValueKey('mobile-nav-indicator-$index')))
+        .width;
+    expect(tester.widget<Text>(find.text('探索')).style!.fontSize, 11);
+    expect(tester.getSize(find.byType(MobileNavigation)).height,
+        greaterThanOrEqualTo(kMinInteractiveDimension));
+    expect(indicator(0), greaterThan(0));
+    expect(indicator(1), 0);
+    await tester.tap(find.text('资料库'));
+    await tester.pumpAndSettle();
+    expect(indicator(0), 0);
+    expect(indicator(1), greaterThan(0));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -62,6 +77,13 @@ void main() {
     expect(find.text('流行'), findsOneWidget);
     expect(find.text('搜索推荐'), findsNothing);
     expect(find.byType(RoamingWaveGlyph), findsOneWidget);
+    await tester.tap(find.byTooltip('听歌识曲'));
+    await tester.pumpAndSettle();
+    expect(find.text('开始听歌识曲'), findsOneWidget);
+    expect(find.text('选择音频片段识别'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('分类浏览'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -111,9 +133,16 @@ void main() {
     expect(find.byType(LyricQuoteBubbleGlyph), findsOneWidget);
     expect(find.byType(AudioOutputGlyph), findsOneWidget);
 
+    await tester.tap(find.byTooltip('更换播放页皮肤'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('player-skin-picker')), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭皮肤选择'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byTooltip('显示歌词'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('lyric-floating-actions')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('lyric-floating-actions')), findsOneWidget);
     expect(find.byTooltip('歌词设置'), findsOneWidget);
     expect(find.byTooltip('播放页皮肤'), findsOneWidget);
     expect(tester.takeException(), isNull);

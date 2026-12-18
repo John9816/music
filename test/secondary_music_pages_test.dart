@@ -168,9 +168,15 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(tester.getRect(find.byType(AsyncCover)).left,
-        tester.getRect(find.textContaining('已下载 1 首')).left);
-    await tester.tap(find.byTooltip('清空下载'));
+    expect(find.textContaining('已下载 1 首'), findsOneWidget);
+    final header =
+        tester.getRect(find.byKey(const ValueKey('user-library-hero-artwork')));
+    expect(header.width, tester.getSize(find.byType(DownloadsView)).width);
+    expect(tester.getRect(find.byType(AsyncCover)).top,
+        greaterThan(header.bottom));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空下载'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
@@ -178,14 +184,14 @@ void main() {
 
     await tester.tap(find.byTooltip('删除 下载歌曲'));
     for (var attempt = 0;
-        attempt < 100 && find.text('还没有下载的歌曲').evaluate().isEmpty;
+        attempt < 100 && find.text('还没有下载音乐').evaluate().isEmpty;
         attempt++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    expect(find.text('还没有下载的歌曲'), findsOneWidget);
+    expect(find.text('还没有下载音乐'), findsOneWidget);
     expect(await tester.runAsync(audio.exists), isFalse);
     expect(tester.takeException(), isNull);
   });

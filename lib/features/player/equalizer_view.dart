@@ -4,12 +4,12 @@ import '../../core/player/equalizer_controller.dart';
 import '../../core/player/player_controller.dart';
 import '../../widgets/glass.dart';
 
-Future<void> showEqualizer(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
+import 'player_sheet.dart';
+
+Future<void> showEqualizer(BuildContext context) => showPlayerSheet<void>(
+      context,
+      title: '均衡器',
+      fraction: .74,
       builder: (_) => const EqualizerView(),
     );
 
@@ -41,24 +41,30 @@ class _EqualizerViewState extends State<EqualizerView> {
         builder: (context, _) => SizedBox(
           height: MediaQuery.sizeOf(context).height * .78,
           child: ListView(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 28),
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
               children: [
-                Row(children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        const Text('均衡器',
-                            style: TextStyle(
-                                fontSize: 28, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 6),
-                        Text(
-                            '${EqualizerController.presets[_eq.preset] ?? '自定义'} · ${_eq.enabled ? '已开启' : '已旁路，保留参数'}'),
-                      ])),
-                  Switch.adaptive(
-                      value: _eq.enabled,
-                      onChanged: _eq.available ? _eq.setEnabled : null),
-                ]),
+                Material(
+                    color: playerCardColor,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(children: [
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                const Text('启用均衡器',
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 6),
+                                Text(
+                                    '${EqualizerController.presets[_eq.preset] ?? '自定义'} · ${_eq.enabled ? '已开启' : '已旁路，保留参数'}'),
+                              ])),
+                          Switch.adaptive(
+                              value: _eq.enabled,
+                              onChanged: _eq.available ? _eq.setEnabled : null),
+                        ]))),
                 const SizedBox(height: 24),
                 if (_loading)
                   const Center(child: CircularProgressIndicator())
@@ -70,47 +76,40 @@ class _EqualizerViewState extends State<EqualizerView> {
                           : '当前平台暂不支持应用内均衡器',
                       onRetry: _eq.supported ? _initialize : null)
                 else ...[
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                        color:
-                            Theme.of(context).colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(22)),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('输出保护',
-                              style: TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          Text('增益余量  −${_eq.headroom.toStringAsFixed(1)} dB',
-                              style: const TextStyle(
-                                  fontSize: 25, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          const Text('各频段统一预留增益余量，减少削波风险。可调频段由设备决定。'),
-                        ]),
-                  ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 4),
                   Row(children: [
                     const Expanded(
                         child: Text('预设',
                             style: TextStyle(
-                                fontSize: 22, fontWeight: FontWeight.w700))),
+                                fontSize: 16, fontWeight: FontWeight.w600))),
                     TextButton(
                         onPressed: () => _eq.selectPreset('flat'),
                         child: const Text('重置')),
                   ]),
-                  Wrap(spacing: 8, runSpacing: 6, children: [
-                    for (final p in EqualizerController.presets.entries)
-                      ChoiceChip(
-                          label: Text(p.value),
-                          selected: _eq.preset == p.key,
-                          onSelected: (_) => _eq.selectPreset(p.key)),
-                  ]),
+                  GridView.count(
+                      crossAxisCount: 3,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      mainAxisExtent: 42,
+                      children: [
+                        for (final p in EqualizerController.presets.entries)
+                          FilledButton(
+                              style: FilledButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  backgroundColor: _eq.preset == p.key
+                                      ? playerAccent
+                                      : playerCardColor,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12))),
+                              onPressed: () => _eq.selectPreset(p.key),
+                              child: Text(p.value)),
+                      ]),
                   const SizedBox(height: 24),
                   const Text('频段',
                       style:
-                          TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 6),
                   Text('双击频率可归零',
                       style: TextStyle(
@@ -153,6 +152,9 @@ class _EqualizerViewState extends State<EqualizerView> {
                                             _frequency(_eq.frequencies[i])))),
                               ])),
                       ])),
+                  const SizedBox(height: 20),
+                  Text('输出保护 · 增益余量 −${_eq.headroom.toStringAsFixed(1)} dB'),
+                  const Text('各频段统一预留增益余量，减少削波风险。可调频段由设备决定。'),
                   if (_eq.error != null)
                     Text(_eq.error!,
                         style: TextStyle(

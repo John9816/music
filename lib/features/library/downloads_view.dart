@@ -6,6 +6,8 @@ import '../../core/services/cache_service.dart';
 import '../../core/services/song_download_service.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/song_row.dart';
+import 'collection_header.dart';
+import 'library_status_panel.dart';
 
 class DownloadsView extends StatelessWidget {
   const DownloadsView({super.key});
@@ -19,82 +21,71 @@ class DownloadsView extends StatelessWidget {
       0,
       (total, entry) => total + entry.sizeBytes,
     );
-    return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      appBar: GAppBar(
-        title: '下载管理',
-        onBack: () => Navigator.of(context).maybePop(),
-        actions: [
-          if (downloads.isNotEmpty)
-            GToolbarButton(
-              icon: Icons.delete_sweep_outlined,
-              tooltip: '清空下载',
-              backgroundColor: Colors.transparent,
-              onTap: () => _clearAll(context, service),
-            ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
-            child: Text(
-              taskCount > 0
-                  ? '$taskCount 个任务下载中 · 已下载 ${downloads.length} 首'
-                  : '已下载 ${downloads.length} 首 · ${CacheService.formatBytes(totalBytes)}',
-              style: TextStyle(
-                fontSize: 13,
-                color: Theme.of(context).colorScheme.outline,
+    final entries = {for (final item in downloads) item.song: item};
+    return DeviceSongCollection(
+      controls: [
+        IconButton(
+            icon: const Icon(Icons.more_horiz_rounded),
+            tooltip: '更多',
+            onPressed: () => _showActions(context, service))
+      ],
+      emptyHint: taskCount > 0 ? '$taskCount 个任务下载中' : '保存在当前设备，可在没有网络时继续播放。',
+      title: '下载的音乐',
+      icon: Icons.download_done_rounded,
+      detail:
+          '已下载 ${downloads.length} 首 · ${CacheService.formatBytes(totalBytes)}'
+          '${taskCount > 0 ? ' · $taskCount 个任务下载中' : ''}',
+      songs: downloads.map((entry) => entry.song).toList(),
+      notice:
+          taskCount > 0 ? const LinearProgressIndicator(minHeight: 2) : null,
+      empty: const CollectionEmpty(
+          icon: Icons.arrow_circle_down_outlined, text: '还没有下载音乐'),
+      row: (context, songs, index) {
+        final entry = entries[songs[index]]!;
+        return SongRow(
+          song: entry.song,
+          onTap: () =>
+              context.read<PlayerController>().playQueue(songs, index: index),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                CacheService.formatBytes(entry.sizeBytes),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
               ),
-            ),
+              GIconButton(
+                icon: Icons.delete_outline_rounded,
+                tooltip: '删除 ${entry.song.name}',
+                size: 19,
+                padding: 9,
+                tint: Theme.of(context).colorScheme.outline,
+                backgroundColor: Colors.transparent,
+                onTap: () => service.delete(entry),
+              ),
+            ],
           ),
-          if (taskCount > 0) const LinearProgressIndicator(minHeight: 2),
-          Expanded(
-            child: downloads.isEmpty
-                ? const GEmptyState(
-                    icon: Icons.download_for_offline_outlined,
-                    text: '还没有下载的歌曲',
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.only(top: 4, bottom: 30),
-                    itemCount: downloads.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 2),
-                    itemBuilder: (context, index) {
-                      final entry = downloads[index];
-                      return SongRow(
-                        song: entry.song,
-                        onTap: () => context.read<PlayerController>().playQueue(
-                            downloads.map((item) => item.song).toList(),
-                            index: index),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              CacheService.formatBytes(entry.sizeBytes),
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: Theme.of(context).colorScheme.outline,
-                              ),
-                            ),
-                            GIconButton(
-                              icon: Icons.delete_outline_rounded,
-                              tooltip: '删除 ${entry.song.name}',
-                              size: 19,
-                              padding: 9,
-                              tint: Theme.of(context).colorScheme.outline,
-                              backgroundColor: Colors.transparent,
-                              onTap: () => service.delete(entry),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
+        );
+      },
     );
+  }
+
+  void _showActions(BuildContext context, SongDownloadService service) {
+    showMenu<String>(
+      context: context,
+      position:
+          const RelativeRect.fromLTRB(150, kToolbarHeight, 0, double.infinity),
+      items: [
+        if (service.downloads.isNotEmpty)
+          const PopupMenuItem(value: 'clear', child: Text('清空下载')),
+        if (service.downloads.isEmpty)
+          const PopupMenuItem(value: 'empty', child: Text('暂无下载')),
+      ],
+    ).then((value) {
+      if (value == 'clear' && context.mounted) _clearAll(context, service);
+    });
   }
 
   Future<void> _clearAll(

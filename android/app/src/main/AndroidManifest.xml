@@ -5,11 +5,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
-    <!-- Visualizer reads this app's playback session, never microphone input.
-         Requested only after the user enables the spectrum in the player. -->
+    <!-- Requested by explicit music recognition or playback spectrum actions. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- 应用内自更新安装 APK 所需。属于 Google Play 受限权限，
          上架 Play 需单独申报用途；侧载/自有渠道分发不受影响。 -->
@@ -67,6 +67,8 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths" />
         </provider>
+        <service android:name=".RecognitionCaptureService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <!-- 后台播放媒体服务 + 耳机线控接收器（audio_service） -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"

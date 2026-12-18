@@ -17,8 +17,8 @@ class MobileNavigation extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final int unreadNotifications;
   static double heightOf(BuildContext context) => math.max(
-        45.1,
-        34 + MediaQuery.textScalerOf(context).scale(9) * 1.1,
+        kMinInteractiveDimension,
+        34 + MediaQuery.textScalerOf(context).scale(11) * 1.1,
       );
   static const _labels = ['探索', '资料库', '我的'];
 
@@ -26,9 +26,9 @@ class MobileNavigation extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final motion = PlatformMotion.duration(context, Motion.tab);
-    final selectedColor = MediaQuery.highContrastOf(context)
-        ? legibleAccent(context)
-        : scheme.primary;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final selectedColor = highContrast ? scheme.onSurface : scheme.primary;
+    final inactiveInk = Color.lerp(scheme.onSurface, scheme.onSurfaceVariant, .55)!;
     final cutoutColor = scheme.brightness == Brightness.dark
         ? const Color(0xFF1C1C1E)
         : scheme.surface;
@@ -57,21 +57,41 @@ class MobileNavigation extends StatelessWidget {
                   child: SizedBox.expand(
                     child: Column(
                       children: [
-                        const SizedBox(height: 5),
+                        SizedBox(
+                          height: 5,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: AnimatedContainer(
+                              key: ValueKey('mobile-nav-indicator-$index'),
+                              duration: motion,
+                              curve: Motion.responsive,
+                              width: index == selected ? 32 : 0,
+                              height: 2,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(2),
+                                gradient: LinearGradient(colors: [
+                                  selectedColor.withValues(alpha: .18),
+                                  selectedColor,
+                                  selectedColor.withValues(alpha: .18),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
                         Stack(
                           clipBehavior: Clip.none,
                           children: [
                             AnimatedScale(
                               duration: motion,
                               curve: Motion.responsive,
-                              scale: 1,
+                              scale: index == selected ? 1 : .93,
                               child: CustomPaint(
                                 size: const Size.square(22),
                                 painter: _NavigationGlyph(
                                   index,
                                   index == selected
                                       ? selectedColor
-                                      : scheme.onSurfaceVariant,
+                                      : inactiveInk,
                                   selected: index == selected,
                                   cutoutColor: cutoutColor,
                                 ),
@@ -117,14 +137,14 @@ class MobileNavigation extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  fontSize: 9,
+                                  fontSize: 11,
                                   height: 1.1,
                                   fontWeight: index == selected
-                                      ? FontWeight.w500
+                                      ? FontWeight.w700
                                       : FontWeight.w400,
                                   color: index == selected
                                       ? selectedColor
-                                      : scheme.onSurfaceVariant)),
+                                      : inactiveInk)),
                         ),
                       ],
                     ),

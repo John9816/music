@@ -36,15 +36,16 @@ void main() {
     respond = (_) async => _response({'items': []});
   });
 
-  testWidgets('mobile overflow uses a sheet and desktop keeps its anchor',
+  testWidgets(
+      'mobile overflow uses a floating menu and desktop keeps its anchor',
       (tester) async {
     await _openMenu(tester);
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
-    expect(find.byTooltip('关闭歌曲操作'), findsOneWidget);
-    await tester.tap(find.byTooltip('关闭歌曲操作'));
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsOneWidget);
+    expect(find.text('下一首播放').hitTestable(), findsOneWidget);
+    await tester.tapAt(const Offset(1, 1));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsNothing);
 
     await _openMenu(tester, platform: TargetPlatform.macOS);
     await tester.pumpAndSettle();
@@ -58,12 +59,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('收藏到歌单'));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsOneWidget);
     expect(find.text('新建歌单'), findsOneWidget);
     expect(find.byTooltip('返回歌曲操作'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);
     expect(find.text('新建歌单'), findsNothing);
   });
@@ -73,7 +74,7 @@ void main() {
     await _openMenu(tester);
     await tester.pumpAndSettle();
     final artistLink = find.descendant(
-        of: find.byType(MusicSheetHeader),
+        of: find.byKey(const ValueKey('song-actions-anchor')),
         matching: find.byType(ArtistNamesLink));
     expect(artistLink, findsOneWidget);
     await tester
@@ -82,7 +83,7 @@ void main() {
     expect(find.byType(ArtistDetailView), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -119,7 +120,7 @@ void main() {
     expect(writes, 1);
     mutation.complete(_response({}));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('song-actions-anchor')), findsOneWidget);
     expect(find.text('下一首播放'), findsOneWidget);
     expect(find.text('已收藏到歌单“通勤音乐”'), findsOneWidget);
     expect(tester.takeException(), isNull);

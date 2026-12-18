@@ -289,6 +289,11 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   // --- getters ---
   List<Song> get queue => _queueSnapshot ??= List.unmodifiable(_queue);
   Song? get current => _current;
+  int get playbackSequence => _playSeq;
+  Stream<void> get automaticRepeats => _player.positionDiscontinuityStream
+      .where((event) => _loopMode == LoopMode.one && !_loading &&
+          event.reason == PositionDiscontinuityReason.autoAdvance)
+      .map<void>((_) {});
   bool get playing => _player.playing;
   bool get playbackAdvancing =>
       _player.playing &&
@@ -405,6 +410,22 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   bool get requiresMembership =>
       _errorKind == PlaybackErrorKind.membershipRequired;
   double get volume => _player.volume;
+  double get playbackSpeed => _player.speed;
+  Future<void> _speedWrites = Future<void>.value();
+  Future<void> setPlaybackSpeed(double speed) {
+    if (!SettingsController.playbackSpeeds.contains(speed)) {
+      return Future<void>.error(ArgumentError.value(speed));
+    }
+    final write = _speedWrites.then((_) async {
+      await _player.setSpeed(speed);
+      if (hasListeners) notifyListeners();
+      await _settings.rememberPlaybackSpeed(speed);
+    });
+    _speedWrites =
+        write.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return write;
+  }
+
   Future<void> setVolume(double v) {
     _pendingVolume = v.clamp(0.0, 1.0).toDouble();
     final completer = _volumeCompleter ??= Completer<void>();
@@ -448,6 +469,17 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (_current != null || restoreSeq != _playSeq) return;
+    if (song.source=='qq' && (song.name==song.id || song.name.trim().isEmpty)) {
+      try {
+        final repaired=await _api.qqTrack(song.id).timeout(const Duration(milliseconds:1500));
+        if (_current != null || restoreSeq != _playSeq) return;
+        if(repaired!=null && repaired.id==song.id){
+          song=repaired;
+          loadedFromHistory=true;
+        }
+      } on Exception { /* Keep offline playback available. */ }
+    }
+    if (song == null || _current != null || restoreSeq != _playSeq) return;
     _queue = [song];
     _queueSnapshot = null;
     _index = 0;
@@ -644,6 +676,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
             seconds: identity.source == 'qishui' && audioUri.scheme != 'file'
                 ? 90
                 : 20));
+        await _speedWrites;
+        if (seq == _playSeq && _player.speed != _settings.playbackSpeed) {
+          // A device/decoder that rejects a saved rate can still play the song.
+          try {
+            await _player.setSpeed(_settings.playbackSpeed);
+          } on Exception catch (_) {}
+        }
         return identity;
       }
 

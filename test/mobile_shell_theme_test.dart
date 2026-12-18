@@ -248,7 +248,7 @@ void main() {
     );
     expect(
       (appBar.decoration! as BoxDecoration).color,
-      theme.colorScheme.surface,
+      Colors.transparent,
     );
     expect(tester.takeException(), isNull);
   });

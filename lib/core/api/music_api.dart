@@ -5,6 +5,7 @@ import '../models/playback_info.dart';
 import '../models/song.dart';
 import '../player/lrc_parser.dart';
 import 'api_client.dart';
+import 'public_music_catalog.dart';
 
 /// 搜索歌手结果（api/v1/music/search type=ARTIST）
 class SearchArtist {
@@ -138,11 +139,17 @@ class MusicApi {
   MusicApi({ApiClient? client}) : _client = client ?? ApiClient.instance;
 
   final ApiClient _client;
+  late final _public = PublicMusicCatalog(_client);
+  Future<Song?> qqTrack(String mid) => _public.qqTrack(mid);
 
   static const _defaultSource = 'netease';
 
   /// 每日推荐 / 最新歌曲
   Future<List<Song>> getDailyRecommend({String source = _defaultSource}) async {
+    if (source == 'netease') {
+      final result = await _public.newSongs();
+      if (result != null) return result;
+    }
     final data = await _client.getJson('api/v1/music/new', params: {
       'source': source,
       'page': '1',
@@ -153,6 +160,10 @@ class MusicApi {
 
   /// 最新专辑
   Future<List<Album>> getNewestAlbums({String source = _defaultSource}) async {
+    if (source == 'netease') {
+      final result = await _public.newAlbums();
+      if (result != null) return result;
+    }
     final data = await _client.getJson('api/v1/music/new', params: {
       'source': source,
       'page': '1',
@@ -168,6 +179,14 @@ class MusicApi {
     int offset = 0,
     int limit = 20,
   }) async {
+    if (source == 'netease') {
+      final result = await _public.playlists(category, offset, limit);
+      if (result != null) return result;
+    } else if (source == 'kuwo' &&
+        (category == null || category.isEmpty || category == '全部')) {
+      final result = await _public.kuwoPlaylists(offset, limit);
+      if (result != null) return result;
+    }
     final data = await _client.getJson('api/v1/music/playlist', params: {
       'source': source,
       'order': 'hot',
@@ -183,6 +202,13 @@ class MusicApi {
     String source = _defaultSource,
     int limit = 20,
   }) async {
+    if (source == 'netease' && limit > 0) {
+      final rows = await _public.recommendations(limit);
+      if (rows != null) return rows;
+    } else if (source == 'kuwo') {
+      final rows = await _public.kuwoPlaylists(0, limit);
+      if (rows != null) return rows;
+    }
     final data = await _client.getJson('api/v1/music/playlist/recommend',
         params: {'source': source, 'limit': '$limit'});
     return _playlistList(data);
@@ -193,6 +219,8 @@ class MusicApi {
 
   /// 排行榜列表
   Future<List<Playlist>> getTopLists({String source = _defaultSource}) async {
+    final official = await _public.charts(source);
+    if (official != null) return official;
     final data = await _client.getJson('api/v1/music/toplist', params: {
       'source': source,
     });
@@ -204,6 +232,10 @@ class MusicApi {
     int id, {
     String source = _defaultSource,
   }) async {
+    if (source == 'netease') {
+      final page = await _public.trackPage(id.toString(), 0, 300);
+      if (page != null) return page.songs;
+    }
     final data = await _client.getJson('api/v1/music/playlist/detail', params: {
       'source': source,
       'page': '1',
@@ -220,6 +252,15 @@ class MusicApi {
     int limit = 100,
   }) async {
     final size = limit.clamp(1, 100);
+    if (source == 'netease') {
+      final page = await _public.trackPage(id, offset, size);
+      if (page != null) {
+        return PlaylistSongPage(
+            songs: page.songs,
+            hasMore: page.hasMore,
+            nextOffset: page.nextOffset);
+      }
+    }
     final data = await _client.getJson('api/v1/music/playlist/detail', params: {
       'source': AppConfig.normalizeMusicSource(source),
       'id': id,
@@ -242,6 +283,10 @@ class MusicApi {
     int id, {
     String source = _defaultSource,
   }) async {
+    if (source == 'netease') {
+      final page = await _public.trackPage(id.toString(), 0, 300);
+      if (page != null) return page.songs;
+    }
     final data = await _client.getJson('api/v1/music/toplist/detail', params: {
       'source': source,
       'page': '1',
@@ -258,6 +303,14 @@ class MusicApi {
     int offset = 0,
     int limit = 30,
   }) async {
+    if (source == 'netease') {
+      final rows = await _public.search(keyword, 1, 'songs', offset, limit);
+      if (rows != null) return rows.map(PublicMusicCatalog.song).toList();
+    } else {
+      final rows =
+          await _public.searchV1(source, keyword, 'song', offset, limit);
+      if (rows != null) return rows.map(Song.fromV1).toList();
+    }
     final data = await _client.getJson('api/v1/music/search', params: {
       'source': source,
       'keyword': keyword,
@@ -275,6 +328,15 @@ class MusicApi {
     int offset = 0,
     int limit = 30,
   }) async {
+    if (source == 'netease') {
+      final rows =
+          await _public.search(keyword, 1000, 'playlists', offset, limit);
+      if (rows != null) return rows.map(PublicMusicCatalog.playlist).toList();
+    } else if (source == 'kuwo') {
+      final rows =
+          await _public.searchV1(source, keyword, 'playlist', offset, limit);
+      if (rows != null) return rows.map(Playlist.fromV1).toList();
+    }
     final data = await _client.getJson('api/v1/music/search', params: {
       'source': source,
       'keyword': keyword,
@@ -292,6 +354,25 @@ class MusicApi {
     int offset = 0,
     int limit = 30,
   }) async {
+    if (source == 'netease') {
+      final rows = await _public.search(keyword, 10, 'albums', offset, limit);
+      if (rows != null) {
+        return rows.map((r) {
+          final a = PublicMusicCatalog.album(r);
+          return SearchAlbum(
+              id: a.detailId,
+              name: a.name,
+              artist: a.artistName,
+              coverUrl: a.picUrl,
+              trackCount: int.tryParse(r['size'].toString()),
+              source: source);
+        }).toList();
+      }
+    } else {
+      final rows =
+          await _public.searchV1(source, keyword, 'album', offset, limit);
+      if (rows != null) return rows.map(SearchAlbum.fromJson).toList();
+    }
     final data = await _client.getJson('api/v1/music/search', params: {
       'source': source,
       'keyword': keyword,
@@ -312,6 +393,23 @@ class MusicApi {
     int offset = 0,
     int limit = 30,
   }) async {
+    if (source == 'netease') {
+      final rows = await _public.search(keyword, 100, 'artists', offset, limit);
+      if (rows != null) {
+        return rows
+            .map((r) => SearchArtist(
+                id: r['id'].toString(),
+                name: r['name'] as String,
+                coverUrl: r['picUrl']?.toString(),
+                trackCount: int.tryParse(r['musicSize'].toString()),
+                source: source))
+            .toList();
+      }
+    } else {
+      final rows =
+          await _public.searchV1(source, keyword, 'artist', offset, limit);
+      if (rows != null) return rows.map(SearchArtist.fromJson).toList();
+    }
     final data = await _client.getJson('api/v1/music/search', params: {
       'source': source,
       'keyword': keyword,
@@ -332,6 +430,10 @@ class MusicApi {
     int offset = 0,
     int limit = 100,
   }) async {
+    if (source == 'netease') {
+      final rows = await _public.albumPage(id, offset, limit);
+      if (rows != null) return rows;
+    }
     final data = await _client.getJson('api/v1/music/album/detail', params: {
       'source': source,
       'id': id,
@@ -341,12 +443,16 @@ class MusicApi {
     return _songList(data);
   }
 
-  /// 获取后端聚合的歌手资料。
+  /// Prefer the source catalog for public artist metadata.
   Future<ArtistInfo> getArtistInfo(
     String artistId, {
     String source = _defaultSource,
     String fallbackName = '',
   }) async {
+    if (source == 'netease') {
+      final info = await _public.artistInfo(artistId);
+      if (info != null) return info;
+    }
     final data = await _client.getJson('api/v1/music/artist', params: {
       'source': source,
       'ids': artistId,
@@ -384,6 +490,16 @@ class MusicApi {
   }) async {
     if (artistId != null && artistId.trim().isNotEmpty) {
       final pageSize = limit;
+      if (source == 'netease') {
+        final page = await _public.artistSongs(artistId, offset, limit);
+        if (page != null) {
+          return ArtistCatalog.fromSongs(
+              artistName: artistName,
+              searchedSongs: page.songs,
+              hasMore: page.hasMore,
+              nextOffset: offset + limit);
+        }
+      }
       final data = await _client.getJson('api/v1/music/artist/works', params: {
         'source': source,
         'id': artistId,

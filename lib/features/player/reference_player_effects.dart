@@ -10,11 +10,51 @@ import 'dart:math' as math;
 /// A bounded artwork decode supplies the entire palette without per-frame work.
 class ReferenceArtworkBackground extends StatelessWidget {
   const ReferenceArtworkBackground(
-      {super.key, required this.coverUrl, this.poster = false});
+      {super.key,
+      required this.coverUrl,
+      this.poster = false,
+      this.androidPoster = false,
+      this.showingLyrics = false});
   final String? coverUrl;
   final bool poster;
+  final bool androidPoster;
+  final bool showingLyrics;
   @override
   Widget build(BuildContext context) {
+    if (androidPoster) {
+      return RepaintBoundary(
+          child: Stack(fit: StackFit.expand, children: [
+        const ColoredBox(color: Colors.black),
+        AsyncCover(
+            url: coverUrl,
+            size: double.infinity,
+            radius: 0,
+            memCacheWidth: 1536,
+            memCacheHeight: 1536),
+        const DecoratedBox(
+            decoration: BoxDecoration(
+                gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0, .1, .42, .65, .88, 1],
+          colors: [
+            Color(0x69000000),
+            Color(0x24000000),
+            Color(0x19000000),
+            Color(0x81000000),
+            Color(0xcc000000),
+            Colors.black
+          ],
+        ))),
+        AnimatedOpacity(
+          opacity: showingLyrics ? 1 : 0,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          child: const ColoredBox(color: Color(0x88000000)),
+        ),
+      ]));
+    }
     final active =
         context.select<PlayerController?, bool>((p) => p?.playing ?? false) &&
             context.select<SettingsController?, bool>(

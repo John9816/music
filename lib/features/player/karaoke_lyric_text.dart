@@ -35,18 +35,21 @@ class _KaraokeLyricTextState extends State<KaraokeLyricText>
   late final ValueNotifier<Duration> _position;
   StreamSubscription<Duration>? _subscription;
   double _from = 0;
-  double _to = 0;
+  late Duration _target;
   bool _reduceMotion = false;
 
   @override
   void initState() {
     super.initState();
     _position = ValueNotifier(widget.position);
+    _target = widget.position;
     _transition = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 80))
       ..addListener(() {
         _position.value = Duration(
-            microseconds: (_from + (_to - _from) * _transition.value).round());
+            microseconds:
+                (_from + (_target.inMicroseconds - _from) * _transition.value)
+                    .round());
       });
     _subscription = widget.positionStream.listen(_onPosition);
   }
@@ -54,10 +57,11 @@ class _KaraokeLyricTextState extends State<KaraokeLyricText>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _reduceMotion = MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled;
     if (_reduceMotion && _transition.isAnimating) {
       _transition.stop();
-      _position.value = Duration(microseconds: _to.round());
+      _position.value = _target;
     }
   }
 
@@ -69,24 +73,33 @@ class _KaraokeLyricTextState extends State<KaraokeLyricText>
       _subscription = widget.positionStream.listen(_onPosition);
     }
     if (oldWidget.line != widget.line ||
-        oldWidget.playing != widget.playing ||
-        oldWidget.position != widget.position) {
+        oldWidget.positionStream != widget.positionStream) {
       _transition.stop();
-      _position.value = widget.position;
+      _position.value = _target = widget.position;
+    } else if (oldWidget.position != widget.position) {
+      _onPosition(widget.position);
+    } else if (!widget.playing) {
+      _transition.stop();
+      _position.value = _target;
     }
   }
 
   void _onPosition(Duration value) {
+    if (value == _target && widget.playing) return;
+    final step = value - _target;
+    _target = value;
     final delta = value - _position.value;
     _transition.stop();
     // Interpolate only small forward clock updates. Seeks, pauses and reduced
     // motion resolve immediately and never extrapolate past native playback.
     if (widget.playing &&
         !_reduceMotion &&
+        step > Duration.zero &&
         delta > Duration.zero &&
         delta <= const Duration(milliseconds: 250)) {
       _from = _position.value.inMicroseconds.toDouble();
-      _to = value.inMicroseconds.toDouble();
+      _transition.duration =
+          Duration(milliseconds: step.inMilliseconds.clamp(32, 96));
       _transition.forward(from: 0);
     } else {
       _position.value = value;
@@ -193,4 +206,84 @@ class _KaraokeHighlightPainter extends CustomPainter {
       direction != oldDelegate.direction ||
       scaler != oldDelegate.scaler ||
       locale != oldDelegate.locale;
+}
+
+/// Shared by the loading and offline states of both skin engines.
+class SkinLyricCaption extends StatefulWidget {
+  const SkinLyricCaption(
+      {super.key,
+      required this.lrc,
+      required this.title,
+      required this.style,
+      required this.position,
+      required this.positions,
+      required this.playing});
+  final String lrc, title;
+  final TextStyle style;
+  final Duration position;
+  final Stream<Duration> positions;
+  final bool playing;
+  @override
+  State<SkinLyricCaption> createState() => _SkinLyricCaptionState();
+}
+
+class _SkinLyricCaptionState extends State<SkinLyricCaption> {
+  late List<LrcLine> _lines = parseLrc(widget.lrc);
+
+  @override
+  void didUpdateWidget(SkinLyricCaption oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lrc != widget.lrc) _lines = parseLrc(widget.lrc);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = widget.playing &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        TickerMode.valuesOf(context).enabled;
+    return StreamBuilder<Duration>(
+        stream: widget.positions,
+        initialData: widget.position,
+        builder: (context, snapshot) {
+          final time = snapshot.data ?? widget.position;
+          var low = 0, high = _lines.length;
+          while (low < high) {
+            final mid = (low + high) ~/ 2;
+            if (_lines[mid].time <= time) {
+              low = mid + 1;
+            } else {
+              high = mid;
+            }
+          }
+          final line = low == 0 ? null : _lines[low - 1];
+          final child = line != null && line.words.isNotEmpty
+              ? KaraokeLyricText(
+                  key: ValueKey(line),
+                  line: line,
+                  style: widget.style,
+                  position: time,
+                  positionStream: const Stream.empty(),
+                  playing: animate,
+                  textAlign: TextAlign.center)
+              : Text(line?.text ?? widget.title,
+                  key: ValueKey(line),
+                  textAlign: TextAlign.center,
+                  style: widget.style);
+          if (!animate) return child;
+          return AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              reverseDuration: const Duration(milliseconds: 145),
+              switchInCurve: Curves.easeOutCubic,
+              transitionBuilder: _transition,
+              child: child);
+        });
+  }
+
+  static Widget _transition(Widget child, Animation<double> progress) =>
+      FadeTransition(
+          opacity: progress,
+          child: SlideTransition(
+              position: Tween(begin: const Offset(0, .09), end: Offset.zero)
+                  .animate(progress),
+              child: child));
 }

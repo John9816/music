@@ -34,6 +34,10 @@ void main() {
     http.runWithClient(
       () => ApiClient.instance,
       () => MockClient((request) {
+        if (request.url.host == 'c.y.qq.com') {
+          expectSync(request.headers.containsKey('Authorization'), isFalse);
+          return Future.value(http.Response('{}', 503));
+        }
         if (request.url.path != '/api/v1/music/search') {
           _detailRequests.add(request.url);
           return Future.value(_emptyResults());

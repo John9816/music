@@ -209,6 +209,7 @@ class _LibraryViewState extends State<LibraryView> {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => UserLibraryView(
         title: userPlaylistName(playlist),
+        coverUrl: userPlaylistCoverUrl(playlist),
         loader: () async {
           final items = await _api.getUserPlaylistSongs(id, token);
           return items.map(itemToSong).toList();
@@ -248,6 +249,9 @@ class _LibraryViewState extends State<LibraryView> {
             platform == TargetPlatform.android ||
             platform == TargetPlatform.iOS;
         final android = platform == TargetPlatform.android && mobile;
+        final headerHeight = android
+            ? topSystemInset(context) + MobilePageToolbar.heightOf(context)
+            : 0.0;
         final padding = android
             ? 18.0
             : desktop && !mobile
@@ -267,16 +271,14 @@ class _LibraryViewState extends State<LibraryView> {
                 children: [
                   RefreshIndicator(
                     onRefresh: _refresh,
+                    edgeOffset: headerHeight,
                     child: CustomScrollView(
                       controller: _pageScroll,
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: [
                         SliverToBoxAdapter(
                           child: android
-                              ? SizedBox(
-                                  height: topSystemInset(context) +
-                                      MobilePageToolbar.heightOf(context) +
-                                      14.3)
+                              ? SizedBox(height: headerHeight + Space.lg)
                               : _LibraryHeader(
                                   compact: mobile,
                                   onImport: _openImport,
@@ -459,6 +461,7 @@ class _LibraryViewState extends State<LibraryView> {
                     child: android
                         ? _LibraryHeader(
                             compact: true,
+                            scrollController: _pageScroll,
                             onImport: _openImport,
                             onCreate: _openCreatePlaylist)
                         : GStickyTopBar(
@@ -484,7 +487,9 @@ class _LibraryData {
 
 class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader(
-      {required this.onImport, required this.onCreate, required this.compact});
+      {required this.onImport, required this.onCreate, required this.compact,
+       this.scrollController});
+  final ScrollController? scrollController;
   final VoidCallback onImport, onCreate;
   final bool compact;
   @override
@@ -492,6 +497,7 @@ class _LibraryHeader extends StatelessWidget {
       compact && PlatformMotion.isAndroid(context)
           ? MobilePageToolbar(
               title: '资料库',
+              scrollController: scrollController,
               trailing: PopupMenuButton<String>(
                 tooltip: '添加到资料库',
                 icon: const Icon(Icons.add_rounded, size: 25),
@@ -630,7 +636,10 @@ class _LibraryGrid extends StatelessWidget {
                       SizedBox(
                           width: 22,
                           child: Icon(rows[i].$1,
-                              size: 21, color: legibleAccent(context))),
+                              size: 21,
+                              color: scheme.brightness == Brightness.dark
+                                  ? const Color(0xffff375f)
+                                  : legibleAccent(context))),
                       const SizedBox(width: 12),
                       Expanded(
                           child: Text(rows[i].$2,
@@ -648,8 +657,9 @@ class _LibraryGrid extends StatelessWidget {
                         child: Divider(
                             height: .5,
                             thickness: .5,
-                            color:
-                                scheme.onSurfaceVariant.withValues(alpha: .5))),
+                            color: scheme.brightness == Brightness.dark
+                                ? const Color(0xff78787a)
+                                : scheme.onSurfaceVariant.withValues(alpha: .5))),
                 ]),
               ),
             ),
@@ -945,10 +955,7 @@ class _OwnedPlaylistRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final cover = playlist['coverImgUrl'] ??
-        playlist['coverUrl'] ??
-        playlist['picUrl'] ??
-        playlist['cover'];
+    final cover = userPlaylistCoverUrl(playlist);
     final count = playlist['trackCount'] ?? playlist['songCount'];
     final subtitle = count == null
         ? (playlist['source'] == null || playlist['source'] == 'local'

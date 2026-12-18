@@ -25,12 +25,14 @@ class SystemMediaController extends BaseAudioHandler {
             androidNotificationPermissionRequester ??
                 _requestAndroidNotificationPermission,
         _isAndroid = isAndroid ?? _platformIsAndroid,
-        _isOriginIslandEnabled = isOriginIslandEnabled ?? _readDefaultOriginIslandEnabled,
+        _isOriginIslandEnabled =
+            isOriginIslandEnabled ?? _readDefaultOriginIslandEnabled,
         _originIsland = originIsland ?? OriginIslandService.instance;
 
   /// 单例的开关提供者由运行时注入（SettingsController 在实例之后才可用）。
   static bool Function() _defaultOriginIslandProvider = () => true;
-  static bool _readDefaultOriginIslandEnabled() => _defaultOriginIslandProvider();
+  static bool _readDefaultOriginIslandEnabled() =>
+      _defaultOriginIslandProvider();
 
   static void setOriginIslandEnabledProvider(bool Function() provider) {
     _defaultOriginIslandProvider = provider;
@@ -103,7 +105,8 @@ class SystemMediaController extends BaseAudioHandler {
   /// iOS 与 macOS 共用 MPNowPlayingInfoCenter 通道；Android 走 audio_service。
   static bool get _usesAppleNowPlaying => Platform.isIOS || Platform.isMacOS;
 
-  static Future<void> initialize({DeviceProfile? deviceProfileForTesting}) async {
+  static Future<void> initialize(
+      {DeviceProfile? deviceProfileForTesting}) async {
     if (_initialized) return;
     if (_usesAppleNowPlaying) {
       _iosChannel.setMethodCallHandler(instance._handleIosCommand);
@@ -323,7 +326,7 @@ class SystemMediaController extends BaseAudioHandler {
         playing: player.playing,
         updatePosition: player.position,
         bufferedPosition: player.bufferedPosition,
-        speed: 1,
+        speed: player.playbackSpeed,
         queueIndex: queueIndex >= 0 ? queueIndex : null,
         repeatMode: switch (player.loopMode.name) {
           'one' => AudioServiceRepeatMode.one,

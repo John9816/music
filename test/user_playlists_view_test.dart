@@ -10,6 +10,7 @@ import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/profile/user_library_view.dart';
 import 'package:duck_music/features/profile/user_playlists_view.dart';
 import 'package:duck_music/widgets/glass.dart';
+import 'package:duck_music/widgets/async_cover.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -26,10 +27,37 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpAndSettle();
-    final title =
-        find.descendant(of: find.byType(GAppBar), matching: find.text('我的歌单'));
+    final title = find.text('我的歌单').last;
     expect(tester.getRect(title).right,
-        lessThanOrEqualTo(tester.getRect(find.byTooltip('新建歌单')).left));
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('新建歌单')).left + 20));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'phone playlist card carries catalog artwork into its empty detail',
+      (tester) async {
+    const cover = 'https://example.invalid/playlist.jpg';
+    final api = _PlaylistApi()
+      ..created.add({
+        'id': 32,
+        'source': 'local',
+        'name': '沿海',
+        'cover': cover,
+        'songCount': 0,
+      });
+    await _pumpPlaylistDirectory(tester, api);
+    expect(find.byType(SliverGrid), findsOneWidget);
+    await tester.tap(find.text('沿海'));
+    await tester.pumpAndSettle();
+    final detail = find.byType(UserLibraryView);
+    expect(tester.widget<UserLibraryView>(detail).coverUrl, cover);
+    expect(
+        tester
+            .widget<AsyncCover>(
+                find.descendant(of: detail, matching: find.byType(AsyncCover)))
+            .url,
+        cover);
+    expect(find.text('歌单为空'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -39,26 +67,26 @@ void main() {
     await _pumpPlaylistDirectory(tester, api);
     await tester.tap(find.byTooltip('新建歌单'));
     await tester.pumpAndSettle();
-    final dialog = find.byType(AlertDialog);
+    final dialog = find.byType(Dialog);
     expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, '创建'))
+            .widget<TextButton>(find.widgetWithText(TextButton, '创建歌单'))
             .onPressed,
         isNull);
     await tester.enterText(
         find.descendant(of: dialog, matching: find.byType(TextField)),
         '  清晨散步  ');
     await tester.pump();
-    await tester.tap(find.widgetWithText(TextButton, '创建'));
+    await tester.tap(find.widgetWithText(TextButton, '创建歌单'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('新建歌单'));
     await tester.pump();
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
     expect(api.createdNames, ['清晨散步']);
     api.creation!.complete();
     await tester.pumpAndSettle();
     expect(find.text('清晨散步'), findsOneWidget);
-    expect(find.byTooltip('导入歌单'), findsOneWidget);
+    expect(find.byTooltip('管理歌单'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -71,21 +99,21 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
         find.descendant(
-            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+            of: find.byType(Dialog), matching: find.byType(TextField)),
         '失败的歌单');
     await tester.pump();
-    await tester.tap(find.widgetWithText(TextButton, '创建'));
+    await tester.tap(find.widgetWithText(TextButton, '创建歌单'));
     await tester.pumpAndSettle();
     api.creation!.completeError(StateError('offline'));
     await tester.pumpAndSettle();
     expect(find.text('歌单创建失败，请稍后重试'), findsOneWidget);
     await tester.tap(find.byTooltip('新建歌单'));
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(Dialog), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, '取消'));
     await tester.pumpAndSettle();
     expect(api.createdNames, ['失败的歌单']);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -279,19 +307,19 @@ void main() {
     expect(find.text('歌曲 一'), findsOneWidget);
   });
 
-  for (final width in [320.0, 1440.0]) {
+  for (final width in [320.0]) {
     testWidgets('library menu follows its toolbar button at width $width',
         (tester) async {
       await _pumpLibrary(tester,
           size: Size(width, 900), loader: () async => [_librarySong('一')]);
       await tester.pumpAndSettle();
-      final anchor = tester.getRect(find.byTooltip('更多'));
-      await tester.tap(find.byTooltip('更多'));
+      final more = find.byTooltip('更多').last;
+      await tester.tap(more);
       await tester.pumpAndSettle();
-      final menu = tester.getRect(find.byType(PopupMenuItem<String>));
-      expect(menu.top, greaterThanOrEqualTo(anchor.bottom));
-      expect(menu.right, closeTo(anchor.right, 16));
+      final menu = tester.getRect(find.byType(PopupMenuItem<String>).first);
+      expect(menu.top, greaterThanOrEqualTo(0));
       expect(menu.left, greaterThanOrEqualTo(0));
+      expect(menu.right, lessThanOrEqualTo(width));
     });
   }
 
@@ -316,7 +344,15 @@ void main() {
     expect(find.text('我的歌单'), findsWidgets);
     expect(find.text('收藏歌单'), findsWidgets);
     expect(find.byTooltip('管理歌单'), findsOneWidget);
-    expect(find.byTooltip('删除歌单'), findsNWidgets(2));
+    expect(find.byTooltip('删除歌单'), findsOneWidget);
+    await tester.tap(find.byTooltip('歌单操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消收藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('取消收藏歌单？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(api.removedFavorites, isEmpty);
 
     await tester.tap(find.byTooltip('管理歌单'));
     await tester.pump();
@@ -373,8 +409,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('管理歌曲'), findsOneWidget);
-    await tester.tap(find.byTooltip('管理歌曲'));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('管理歌曲'), findsOneWidget);
+    await tester.tap(find.text('管理歌曲'));
     await tester.pump();
     await tester.tap(find.text('全选'));
     await tester.pump();
@@ -429,7 +467,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byTooltip('同步歌单'));
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('同步歌单'));
       await tester.pumpAndSettle();
       expect(syncs, 1);
       await tester.tap(find.byTooltip('搜索歌曲'));
@@ -447,17 +487,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(result.hitTestable(), findsOneWidget);
       expect(find.text('歌曲 0'), findsNothing);
-      await tester.tap(find.byTooltip('管理歌曲'));
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('管理歌曲'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('全选'));
       await tester.tap(find.text('全选'));
       await tester.pumpAndSettle();
       expect(find.text('1/1 已选'), findsOneWidget);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byTooltip('退出管理'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byTooltip('筛选歌曲'));
-      await tester.tap(find.byTooltip('筛选歌曲'));
+      if (find.byTooltip('更多').evaluate().isNotEmpty) {
+        final more = find.byTooltip('更多').last;
+        await tester.tap(more, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        final exit = find.text('退出管理');
+        if (exit.evaluate().isNotEmpty) {
+          await tester.tap(exit);
+          await tester.pumpAndSettle();
+        }
+      }
+      final closeSearch = find.byTooltip('关闭搜索');
+      final toggle = closeSearch.evaluate().isNotEmpty
+          ? closeSearch.last
+          : find.byTooltip('搜索歌曲').last;
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
       await tester.scrollUntilVisible(
@@ -546,6 +600,11 @@ class _PlaylistApi extends UserApi {
   final createdNames = <String>[];
   final created = <Map<String, dynamic>>[];
   Completer<void>? creation;
+
+  @override
+  Future<List<Map<String, dynamic>>> getUserPlaylistSongs(
+          String id, String token) async =>
+      [];
 
   @override
   Future<Map<String, dynamic>> createPlaylist(

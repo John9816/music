@@ -31,6 +31,8 @@ class _ArtworkMotionState extends State<ArtworkMotion>
   @override
   void initState() {
     super.initState();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -88,31 +90,35 @@ class AnimatedSongArtwork extends StatelessWidget {
   final double size;
   @override
   Widget build(BuildContext context) {
-    final playing = context.select<PlayerController, bool>((p) => p.playing);
+    final playing =
+        context.select<PlayerController, bool>((p) => p.playbackAdvancing);
     final enabled =
         context.select<SettingsController, bool>((s) => s.animatedArtwork);
+    final motion = enabled && !MediaQuery.disableAnimationsOf(context);
     return AnimatedScale(
-        scale: playing || !enabled ? 1 : .82,
-        duration: MediaQuery.disableAnimationsOf(context)
+        scale: playing || !motion ? 1 : .91,
+        duration: !motion
             ? Duration.zero
-            : const Duration(milliseconds: 520),
-        curve: Curves.easeOutCubic,
+            : Duration(milliseconds: playing ? 420 : 300),
+        curve: Curves.easeInOutCubic,
         child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: ArtworkMotion(
-                enabled: enabled && playing,
+                enabled: motion && playing,
                 child: AsyncCover(
                     key: const ValueKey('mobile-player-artwork'),
                     url: song.album.picUrl,
                     size: size,
                     radius: 0),
-                builder: (context, t, child) => Transform(
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()
-                      ..scaleByDouble(1.035 + .015 * math.sin(t),
-                          1.035 + .015 * math.sin(t), 1, 1)
-                      ..rotateZ(.006 * math.sin(t)),
-                    child: child))));
+                builder: (context, t, child) => !motion
+                    ? child!
+                    : Transform(
+                        alignment: Alignment.center,
+                        transform: Matrix4.identity()
+                          ..scaleByDouble(1.035 + .015 * math.sin(t),
+                              1.035 + .015 * math.sin(t), 1, 1)
+                          ..rotateZ(.006 * math.sin(t)),
+                        child: child))));
   }
 }
 
@@ -149,7 +155,9 @@ class PlayerSkinStage extends StatelessWidget {
       );
     }
     return skin == PlayerSkin.poster
-        ? PosterLyricStage(song: song, lrc: lrc, onLyrics: onLyrics)
+        ? TickerMode(
+            enabled: visible,
+            child: PosterLyricStage(song: song, lrc: lrc, onLyrics: onLyrics))
         : FoliaPlayerStage(
             key: ValueKey(skin),
             song: song,

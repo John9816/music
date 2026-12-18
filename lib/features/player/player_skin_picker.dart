@@ -7,17 +7,80 @@ import 'package:provider/provider.dart';
 import '../../core/settings/player_appearance.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/music_glass_surface.dart';
+import 'player_sheet.dart';
 
 Future<void> showPlayerSkins(BuildContext context) =>
-    showModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 720),
-      builder: (context) => const _PlayerSkinPicker(),
-    );
+    MediaQuery.sizeOf(context).width < 600 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 21
+        ? showPlayerSheet<void>(context,
+            fraction: .67,
+            title: '播放页皮肤',
+            closeLabel: '关闭皮肤选择', builder: (sheet) {
+            final settings = sheet.watch<SettingsController>();
+            return SizedBox(
+                key: const ValueKey('player-skin-picker'),
+                child: Column(children: [
+                  Expanded(
+                      child: ListView(
+                          key: const ValueKey('player-skin-gallery'),
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                          children: [
+                        for (final group in _skinGroups)
+                          for (final skin in group.skins)
+                            ListTile(
+                                key: ValueKey('player-skin-card-${skin.name}'),
+                                contentPadding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
+                                minTileHeight: 80,
+                                leading: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: CustomPaint(
+                                        size: const Size(56, 56),
+                                        painter: _SkinPreviewPainter(skin))),
+                                title: Text(skin.label,
+                                    style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w600)),
+                                subtitle: Text(skin.description,
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Colors.white60)),
+                                selected: settings.playerSkin == skin,
+                                selectedColor: Colors.white,
+                                trailing: settings.playerSkin == skin
+                                    ? const Icon(Icons.check_rounded,
+                                        color: playerAccent,
+                                        semanticLabel: '使用中')
+                                    : null,
+                                onTap: () =>
+                                    unawaited(settings.setPlayerSkin(skin))),
+                      ])),
+                  if (settings.playerSkin.isTfn) ...[
+                    const Text('动态流畅度'),
+                    Wrap(spacing: 8, children: [
+                      for (final rate in SkinFrameRate.values)
+                        ChoiceChip(
+                            key: ValueKey('player-skin-rate-${rate.name}'),
+                            label: Text(rate.label),
+                            selected: settings.skinFrameRate == rate,
+                            onSelected: (_) =>
+                                unawaited(settings.setSkinFrameRate(rate)))
+                    ])
+                  ],
+                  TextButton(
+                      key: const ValueKey('player-skin-done'),
+                      onPressed: () => Navigator.pop(sheet),
+                      child: const Text('完成')),
+                ]));
+          })
+        : showModalBottomSheet<void>(
+            context: context,
+            useRootNavigator: true,
+            useSafeArea: true,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            constraints: const BoxConstraints(maxWidth: 720),
+            builder: (context) => const _PlayerSkinPicker(),
+          );
 
 const _skinGroups = <({String title, List<PlayerSkin> skins})>[
   (

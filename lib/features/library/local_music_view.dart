@@ -5,6 +5,8 @@ import '../../core/player/player_controller.dart';
 import '../../core/services/local_music_service.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/song_row.dart';
+import 'collection_header.dart';
+import 'library_status_panel.dart';
 
 class LocalMusicView extends StatefulWidget {
   const LocalMusicView({super.key});
@@ -59,111 +61,116 @@ class _LocalMusicViewState extends State<LocalMusicView> {
     }
   }
 
+  void _showMoreActions() {
+    showMenu<String>(
+      context: context,
+      position:
+          const RelativeRect.fromLTRB(150, kToolbarHeight, 0, double.infinity),
+      items: [
+        if (_service.supportsDeviceScan)
+          const PopupMenuItem(value: 'scan', child: Text('重新扫描')),
+        const PopupMenuItem(value: 'import', child: Text('导入音频')),
+      ],
+    ).then((value) {
+      if (value == 'scan') _scan();
+      if (value == 'import') _import();
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: GAppBar(
-            title: '本地音乐',
-            onBack: () => Navigator.maybePop(context),
-            actions: [
-              if (_service.supportsDeviceScan)
-                GToolbarButton(
-                    icon: Icons.refresh_rounded, tooltip: '重新扫描', onTap: _scan),
-              GToolbarButton(
-                  icon: Icons.add_rounded,
-                  tooltip: '导入音频',
-                  disabled: _busy,
-                  onTap: _import),
-            ]),
-        body: AnimatedBuilder(
-            animation: _service,
-            builder: (context, _) {
-              final songs = _service.songs;
-              return Column(children: [
-                if (_busy || _service.scanning) const LinearProgressIndicator(),
-                if (_service.supportsDeviceScan)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
-                    child: Row(children: [
-                      Icon(
-                          _service.devicePermissionGranted
-                              ? Icons.check_circle_outline
-                              : Icons.library_music_outlined,
-                          size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: Text(
-                              _service.scanError ??
-                                  (_service.devicePermissionGranted
-                                      ? '已开启自动扫描 · ${songs.length} 首歌曲'
-                                      : '允许访问音乐后，自动发现设备上的歌曲'),
-                              style: Theme.of(context).textTheme.bodySmall)),
-                      if (!_service.devicePermissionGranted)
-                        TextButton(
-                            onPressed: _service.scanning ? null : _scan,
-                            child: const Text('开启扫描')),
-                    ]),
-                  ),
-                if (_error != null)
-                  Padding(
-                      padding: const EdgeInsets.all(20), child: Text(_error!)),
-                Expanded(
-                    child: !_loaded && _error == null
-                        ? const Center(child: CircularProgressIndicator())
-                        : songs.isEmpty
-                            ? GEmptyState(
-                                icon: Icons.audio_file_outlined,
-                                text: '把设备上的音乐带到这里',
-                                actionLabel: _service.supportsDeviceScan
-                                    ? '扫描本地音乐'
-                                    : '导入音频',
-                                onRetry: _service.supportsDeviceScan
-                                    ? _scan
-                                    : _import)
-                            : ListView.builder(
-                                itemCount: songs.length,
-                                itemBuilder: (context, index) => SongRow(
-                                    song: songs[index],
-                                    onTap: () => context
-                                        .read<PlayerController>()
-                                        .playQueue(songs, index: index),
-                                    trailing: IconButton(
-                                        tooltip: '从本地音乐移除',
-                                        icon: const Icon(
-                                            Icons.remove_circle_outline),
-                                        onPressed: () async {
-                                          final song = songs[index];
-                                          final confirmed = await showDialog<
-                                                  bool>(
-                                              context: context,
-                                              builder: (dialog) => AlertDialog(
-                                                      title:
-                                                          const Text('移除这首歌？'),
-                                                      content: Text(song.id
-                                                              .startsWith(
-                                                                  'device:')
-                                                          ? '从列表隐藏这首歌，设备上的原始文件会保留。'
-                                                          : '仅移除应用内的副本，原始文件会保留。'),
-                                                      actions: [
-                                                        TextButton(
-                                                            onPressed: () =>
-                                                                Navigator.pop(
-                                                                    dialog,
-                                                                    false),
-                                                            child: const Text(
-                                                                '取消')),
-                                                        TextButton(
-                                                            onPressed: () =>
-                                                                Navigator.pop(
-                                                                    dialog,
-                                                                    true),
-                                                            child: const Text(
-                                                                '移除'))
-                                                      ]));
-                                          if (confirmed == true) {
-                                            await _service.remove(song);
-                                          }
-                                        })))),
-              ]);
-            }),
-      );
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: _service,
+      builder: (context, _) {
+        final songs = _service.songs;
+        return DeviceSongCollection(
+          controls: [
+            IconButton(
+                tooltip: '导入音频',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: _busy ? null : _import),
+            IconButton(
+                tooltip: '更多',
+                icon: const Icon(Icons.more_horiz_rounded),
+                onPressed: _showMoreActions)
+          ],
+          emptyHint: _service.scanError ??
+              (_service.supportsDeviceScan
+                  ? '扫描设备媒体库或导入音乐文件，扫描的文件保留在原位置。'
+                  : '选择设备上的音乐文件导入本地音乐。'),
+          title: '本地音乐',
+          icon: Icons.library_music_outlined,
+          songs: songs,
+          loading: !_loaded && _error == null,
+          detail: !_loaded
+              ? (_error ?? '正在读取本地音乐')
+              : [
+                  '${songs.length} 首本地音乐',
+                  if (_service.scanError != null)
+                    _service.scanError!
+                  else if (_service.supportsDeviceScan)
+                    _service.devicePermissionGranted
+                        ? '已开启自动扫描'
+                        : '允许访问音乐后，自动发现设备上的歌曲',
+                ].join(' · '),
+          action: _loaded &&
+                  _service.supportsDeviceScan &&
+                  !_service.devicePermissionGranted
+              ? TextButton(
+                  onPressed: _service.scanning ? null : _scan,
+                  child: const Text('开启扫描'))
+              : null,
+          notice: (_busy || _service.scanning)
+              ? const LinearProgressIndicator()
+              : (_loaded && _error != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(16), child: Text(_error!))
+                  : null),
+          empty: !_loaded
+              ? (_error == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : GEmptyState(
+                      icon: Icons.error_outline,
+                      text: '无法读取本地歌曲',
+                      actionLabel: '重试',
+                      onRetry: () {
+                        setState(() => _error = null);
+                        _load();
+                      }))
+              : CollectionEmpty(
+                  icon: Icons.queue_music_rounded,
+                  text: '导入设备上的音乐文件',
+                  onTap: _busy ? null : _import),
+          row: (context, songs, index) => SongRow(
+              song: songs[index],
+              onTap: () => context
+                  .read<PlayerController>()
+                  .playQueue(songs, index: index),
+              trailing: IconButton(
+                  tooltip: '从本地音乐移除',
+                  icon: const Icon(Icons.remove_circle_outline),
+                  onPressed: () async {
+                    final song = songs[index];
+                    final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialog) => AlertDialog(
+                                title: const Text('移除这首歌？'),
+                                content: Text(song.id.startsWith('device:')
+                                    ? '从列表隐藏这首歌，设备上的原始文件会保留。'
+                                    : '仅移除应用内的副本，原始文件会保留。'),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialog, false),
+                                      child: const Text('取消')),
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialog, true),
+                                      child: const Text('移除'))
+                                ]));
+                    if (confirmed == true) {
+                      await _service.remove(song);
+                    }
+                  })),
+        );
+      });
 }

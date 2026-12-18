@@ -8,6 +8,33 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final mode in ['playing', 'paused', 'reduced']) {
+    testWidgets('skin caption switches lines while $mode', (tester) async {
+      final clock = StreamController<Duration>.broadcast(sync: true);
+      addTearDown(clock.close);
+      await tester.pumpWidget(MaterialApp(
+          home: MediaQuery(
+        data: MediaQueryData(disableAnimations: mode == 'reduced'),
+        child: SkinLyricCaption(
+            title: 'title',
+            lrc: '[00:01.00]first\n[00:02.00]second',
+            position: const Duration(milliseconds: 1950),
+            positions: clock.stream,
+            playing: mode != 'paused',
+            style: const TextStyle(color: Colors.white)),
+      )));
+      expect(find.text('first'), findsOneWidget);
+      clock.add(const Duration(seconds: 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('second'), findsOneWidget);
+      expect(find.text('first'),
+          mode == 'playing' ? findsOneWidget : findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('first'), findsNothing);
+    });
+  }
+
   testWidgets('short centered lyric highlight stays over the centered text',
       (tester) async {
     const key = ValueKey('centered-capture');

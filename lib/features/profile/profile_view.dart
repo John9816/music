@@ -20,7 +20,7 @@ import '../library/library_view.dart';
 import '../settings/account_security_view.dart';
 import '../settings/appearance_settings_view.dart';
 import '../settings/playback_settings_view.dart';
-import '../settings/listening_ranking_view.dart';
+import 'listening_report_view.dart';
 import '../settings/notifications_view.dart';
 import '../settings/qishui_account_view.dart';
 import '../settings/storage_settings_view.dart';
@@ -41,12 +41,14 @@ class ProfileView extends StatefulWidget {
     this.onOpenFavorites,
     this.onOpenHistory,
     this.onOpenLibrary,
+    this.onReportVisibility,
   });
 
   final bool embedded;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenHistory;
   final VoidCallback? onOpenLibrary;
+  final ValueChanged<bool>? onReportVisibility;
 
   @override
   State<ProfileView> createState() => _ProfileViewState();
@@ -283,16 +285,28 @@ class _ProfileViewState extends State<ProfileView> {
       ),
       const SizedBox(height: 18),
       ProfileSummaryCard(
-        onTap: auth.isLoggedIn
-            ? () => _openPage(context, const ListeningRankingView())
-            : () => _openLogin(context),
+        onTap: () => _openLogin(context),
+        onReport: (report) async {
+          final visibility = widget.onReportVisibility;
+          visibility?.call(true);
+          try {
+            await _openPage(
+                context,
+                ListeningReportView(
+                    initial: report,
+                    session: auth.sessionGeneration,
+                    owner: auth));
+          } finally {
+            visibility?.call(false);
+          }
+        },
       ),
       const _ProfileSection('账户'),
       _ProfileGroup(children: [
         _ProfileRow(
           icon: Icons.workspace_premium_rounded,
           iconWidget: const VipBadgeGlyph(color: Colors.white, fontSize: 7.4),
-          iconColor: const Color(0xFFC8A348),
+          iconColor: const Color(0xFFFF375F),
           title: '会员权益',
           value: _membershipLoading
               ? '正在读取会员状态'
@@ -545,10 +559,9 @@ class _ProfileViewState extends State<ProfileView> {
     if (auth == null || token == null || generation == null) return;
     final requestVersion = ++_notificationRequestVersion;
     try {
-      final items = await NotificationApi().getNotifications(token);
+      final unread = await NotificationApi().getUnreadCount(token);
       if (_isCurrentNotificationRequest(
           auth, token, generation, requestVersion)) {
-        final unread = items.where((item) => !item.read).length;
         if (unread != _unreadNotifications) {
           setState(() => _unreadNotifications = unread);
         }
@@ -662,12 +675,12 @@ class _AccountCard extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 9, vertical: 3),
                           decoration: BoxDecoration(
-                              color: const Color(0xFFC8A348)
+                              color: const Color(0xFFFF375F)
                                   .withValues(alpha: .16),
                               borderRadius: BorderRadius.circular(16)),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
                             const VipBadgeGlyph(
-                                color: Color(0xFFC8A348), fontSize: 7.5),
+                                color: Color(0xFFFF375F), fontSize: 7.5),
                             const SizedBox(width: 6),
                             Flexible(
                                 child: Text(
@@ -689,7 +702,7 @@ class _AccountCard extends StatelessWidget {
                                         fontSize: 12,
                                         height: 1.3,
                                         fontWeight: FontWeight.w600,
-                                        color: Color(0xFFC8A348)))),
+                                        color: Color(0xFFFF375F)))),
                           ]),
                         ),
                       ],
@@ -914,8 +927,8 @@ class _ProfileRow extends StatelessWidget {
                       color: iconColor ?? scheme.primary,
                       borderRadius: BorderRadius.circular(7)),
                   child: Center(
-                    child: iconWidget ??
-                        Icon(icon, size: 19, color: Colors.white),
+                    child:
+                        iconWidget ?? Icon(icon, size: 19, color: Colors.white),
                   )),
               const SizedBox(width: 12),
               Expanded(
@@ -934,8 +947,10 @@ class _ProfileRow extends StatelessWidget {
                 const SizedBox(width: 8),
                 Container(
                   key: const ValueKey('profile-notifications-badge'),
-                  constraints: const BoxConstraints(minWidth: 22, minHeight: 20),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  constraints:
+                      const BoxConstraints(minWidth: 22, minHeight: 20),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFF3B30),
                     borderRadius: BorderRadius.circular(10),

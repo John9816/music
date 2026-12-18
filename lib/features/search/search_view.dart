@@ -23,6 +23,7 @@ import '../playlists/playlist_detail_view.dart';
 import '../playlists/playlists_view.dart';
 import '../roaming/roaming_view.dart';
 import 'artist_names_link.dart';
+import 'music_recognition_page.dart';
 
 /// 搜索类型
 enum _SearchType { all, song, artist, album, playlist }
@@ -157,6 +158,13 @@ class _SearchViewState extends State<SearchView> {
     if (kw.trim().isNotEmpty) {
       unawaited(_saveHistory(kw.trim()));
     }
+  }
+
+  Future<void> _recognize() async {
+    FocusScope.of(context).unfocus();
+    final query = await Navigator.of(context).push<String>(
+        MaterialPageRoute(builder: (_) => const MusicRecognitionPage()));
+    if (mounted && query != null && query.isNotEmpty) _submit(query);
   }
 
   void _openArtist(SearchArtist artist) {
@@ -544,7 +552,18 @@ class _SearchViewState extends State<SearchView> {
       );
 
   void _resetScroll() {
-    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    if (!_scrollController.hasClients) return;
+    final distance = _scrollController.offset.abs();
+    if (distance == 0) return;
+    if (PlatformMotion.isAndroid(context) &&
+        !MediaQuery.disableAnimationsOf(context) &&
+        distance < _scrollController.position.viewportDimension) {
+      unawaited(_scrollController.animateTo(0,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic));
+    } else {
+      _scrollController.jumpTo(0);
+    }
   }
 
   void _loadMoreNearBottom() {
@@ -764,8 +783,8 @@ class _SearchViewState extends State<SearchView> {
       'qishui' => const Color(0xFF6E6E73),
       _ => const Color(0xFFFF2D55),
     };
-    final sourceLabel = AppConfig.musicSources[settings.searchSource] ??
-        settings.searchSource;
+    final sourceLabel =
+        AppConfig.musicSources[settings.searchSource] ?? settings.searchSource;
     return Padding(
       padding: const EdgeInsets.fromLTRB(11, 2, 11, 4),
       child: Row(children: [
@@ -829,10 +848,10 @@ class _SearchViewState extends State<SearchView> {
                         const BoxConstraints.tightFor(width: 38, height: 40),
                     suffixIcon: _keyword.isEmpty
                         ? Tooltip(
-                            message: '音乐漫游',
+                            message: '听歌识曲',
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () => showMusicRoaming(context),
+                              onTap: _recognize,
                               child: SizedBox(
                                 width: 38,
                                 height: 40,
@@ -1010,6 +1029,10 @@ class _SearchViewState extends State<SearchView> {
             ),
           ),
         ),
+        IconButton(
+            tooltip: '听歌识曲',
+            onPressed: _recognize,
+            icon: const Icon(Icons.graphic_eq_rounded)),
         const SizedBox(width: 8),
         TextButton(
             onPressed: () {
@@ -1080,6 +1103,9 @@ class _SearchViewState extends State<SearchView> {
     final scrollView = CustomScrollView(
       key: const ValueKey('search-results-scroll'),
       controller: _scrollController,
+      physics: android && !MediaQuery.disableAnimationsOf(context)
+          ? const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics())
+          : null,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         if (pinnedGlass)
@@ -1089,8 +1115,7 @@ class _SearchViewState extends State<SearchView> {
         else
           SliverToBoxAdapter(child: controls),
         if (_keyword.isEmpty)
-          SliverToBoxAdapter(
-              child: _buildHome(shrinkWrap: true, wide: wide))
+          SliverToBoxAdapter(child: _buildHome(shrinkWrap: true, wide: wide))
         else if (_searching && _currentResultsEmpty)
           SliverToBoxAdapter(
               child: Semantics(
@@ -1485,13 +1510,20 @@ class _SearchViewState extends State<SearchView> {
         shrinkWrap: shrinkWrap,
         primary: shrinkWrap ? false : null,
         physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
-        padding: EdgeInsets.fromLTRB(
-            mobileAndroid ? 18 : 20, mobileAndroid ? 14 : 8, mobileAndroid ? 18 : 20, 32),
+        padding: EdgeInsets.fromLTRB(mobileAndroid ? 18 : 20,
+            mobileAndroid ? 14 : 8, mobileAndroid ? 18 : 20, 32),
         children: [
           if (_history.isNotEmpty) ...[
             Row(children: [
-              const Text('最近搜索',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+              const Expanded(
+                  child: Text('最近搜索',
+                      style: TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w600))),
+              if (mobileAndroid)
+                IconButton(
+                    tooltip: '音乐漫游',
+                    onPressed: () => showMusicRoaming(context),
+                    icon: const Icon(Icons.radio_rounded)),
               TextButton(
                   onPressed: _clearHistory,
                   style: TextButton.styleFrom(
@@ -1522,25 +1554,40 @@ class _SearchViewState extends State<SearchView> {
             const SizedBox(height: 20),
           ],
           if (mobileAndroid) ...[
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text(
-                '分类浏览',
-                style: TextStyle(
-                    fontSize: 20, height: 1.13, fontWeight: FontWeight.w700),
-              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('分类浏览',
+                        style: TextStyle(
+                            fontSize: 20,
+                            height: 1.13,
+                            fontWeight: FontWeight.w700)),
+                    if (_history.isEmpty)
+                      Tooltip(
+                          message: '音乐漫游',
+                          excludeFromSemantics: true,
+                          child: TextButton.icon(
+                              onPressed: () => showMusicRoaming(context),
+                              icon: const Icon(Icons.radio_rounded),
+                              label: const Text('音乐漫游'))),
+                  ]),
             ),
             LayoutBuilder(builder: (context, c) {
               const spacing = 11.0;
               final columns = c.maxWidth >= 520 ? 3 : 2;
-              final cardWidth = (c.maxWidth - spacing * (columns - 1)) / columns;
+              final cardWidth =
+                  (c.maxWidth - spacing * (columns - 1)) / columns;
               final extraText =
                   (MediaQuery.textScalerOf(context).scale(16) - 16)
                       .clamp(0.0, double.infinity);
-              final cardHeight = (cardWidth / 1.77).clamp(84.0, 140.0) + extraText;
+              final cardHeight =
+                  (cardWidth / 1.77).clamp(84.0, 140.0) + extraText;
               return Wrap(
                 spacing: spacing,
-                runSpacing: 12,
+                runSpacing: 12.55,
                 children: [
                   for (final item in _browseCategories)
                     SizedBox(
@@ -1768,13 +1815,13 @@ class _BrowseCategorySpec {
   const _BrowseCategorySpec(
     this.name, {
     required this.colors,
-    required this.accent,
+    required this.asset,
     required this.icon,
   });
 
   final String name;
   final List<Color> colors;
-  final Color accent;
+  final String asset;
   final IconData icon;
 }
 
@@ -1782,85 +1829,85 @@ const _browseCategories = <_BrowseCategorySpec>[
   _BrowseCategorySpec(
     '综艺',
     colors: [Color(0xFF47080F), Color(0xFF8C1421), Color(0xFF2B0508)],
-    accent: Color(0xFFFF6B7A),
+    asset: 'assets/browse/stage.webp',
     icon: Icons.mic_rounded,
   ),
   _BrowseCategorySpec(
     '流行',
     colors: [Color(0xFF5A1E30), Color(0xFFD65A7D), Color(0xFF3E1522)],
-    accent: Color(0xFFFFC1D4),
+    asset: 'assets/browse/pop.webp',
     icon: Icons.album_rounded,
   ),
   _BrowseCategorySpec(
     '怀旧',
     colors: [Color(0xFF4E2A06), Color(0xFFB56713), Color(0xFF2C1603)],
-    accent: Color(0xFFFFD07B),
+    asset: 'assets/browse/retro.webp',
     icon: Icons.radio_rounded,
   ),
   _BrowseCategorySpec(
     '清晨',
     colors: [Color(0xFF6B3A2E), Color(0xFFE0813C), Color(0xFF4D2922)],
-    accent: Color(0xFFFFE5A0),
+    asset: 'assets/browse/morning.webp',
     icon: Icons.wb_sunny_rounded,
   ),
   _BrowseCategorySpec(
     '华语',
     colors: [Color(0xFF3E050B), Color(0xFF9F1622), Color(0xFF280307)],
-    accent: Color(0xFFFF888E),
+    asset: 'assets/browse/mandarin.webp',
     icon: Icons.music_note_rounded,
   ),
   _BrowseCategorySpec(
     '影视原声',
     colors: [Color(0xFF1F143B), Color(0xFF4C3384), Color(0xFF150E2A)],
-    accent: Color(0xFFB8A3FF),
+    asset: 'assets/browse/cinema.webp',
     icon: Icons.movie_filter_rounded,
   ),
   _BrowseCategorySpec(
     '摇滚',
     colors: [Color(0xFF4A0C0C), Color(0xFFA6291A), Color(0xFF230505)],
-    accent: Color(0xFFFF9666),
+    asset: 'assets/browse/rock.webp',
     icon: Icons.electric_bolt_rounded,
   ),
   _BrowseCategorySpec(
     '夜晚',
     colors: [Color(0xFF0A1626), Color(0xFF18365C), Color(0xFF07101C)],
-    accent: Color(0xFF99C8FF),
+    asset: 'assets/browse/night.webp',
     icon: Icons.nightlight_round,
   ),
   _BrowseCategorySpec(
     '清新',
     colors: [Color(0xFF0B3B2B), Color(0xFF257A4B), Color(0xFF07251B)],
-    accent: Color(0xFF9AF0B3),
+    asset: 'assets/browse/fresh.webp',
     icon: Icons.eco_rounded,
   ),
   _BrowseCategorySpec(
     '欧美',
     colors: [Color(0xFF0E214B), Color(0xFF254D9E), Color(0xFF091430)],
-    accent: Color(0xFF8AB8FF),
+    asset: 'assets/browse/west.webp',
     icon: Icons.headphones_rounded,
   ),
   _BrowseCategorySpec(
     'ACG',
     colors: [Color(0xFF2B184B), Color(0xFF7D3EB8), Color(0xFF1C1033)],
-    accent: Color(0xFFE3A8FF),
+    asset: 'assets/browse/acg.webp',
     icon: Icons.auto_awesome,
   ),
   _BrowseCategorySpec(
     '民谣',
     colors: [Color(0xFF472A10), Color(0xFF9E6126), Color(0xFF291808)],
-    accent: Color(0xFFFFCF91),
+    asset: 'assets/browse/folk.webp',
     icon: Icons.queue_music_rounded,
   ),
   _BrowseCategorySpec(
     '学习',
     colors: [Color(0xFF102A3A), Color(0xFF21627A), Color(0xFF0A1B26)],
-    accent: Color(0xFF88E1F5),
+    asset: 'assets/browse/study.webp',
     icon: Icons.menu_book_rounded,
   ),
   _BrowseCategorySpec(
     '浪漫',
     colors: [Color(0xFF49132E), Color(0xFFB3386F), Color(0xFF2B0B1B)],
-    accent: Color(0xFFFFA8CE),
+    asset: 'assets/browse/romance.webp',
     icon: Icons.favorite_rounded,
   ),
 ];
@@ -1897,38 +1944,13 @@ class _BrowseCategoryCard extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Positioned(
-                  right: -18,
-                  top: -16,
-                  child: Container(
-                    width: 92,
-                    height: 92,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          category.accent.withValues(alpha: 0.42),
-                          category.accent.withValues(alpha: 0.0),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 10,
-                  top: 8,
-                  bottom: 8,
-                  child: Center(
-                    child: Transform.rotate(
-                      angle: 0.16,
-                      child: Icon(
-                        category.icon,
-                        size: 54,
-                        color: category.accent.withValues(alpha: 0.34),
-                      ),
-                    ),
-                  ),
-                ),
+                Image.asset(category.asset,
+                    fit: BoxFit.cover,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, __, ___) => Align(
+                        alignment: Alignment.centerRight,
+                        child: Icon(category.icon,
+                            size: 54, color: Colors.white38))),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(

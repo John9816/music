@@ -84,12 +84,26 @@ void main() {
             image.dispose();
             return result;
           });
-          for (final pixel in pixels!) {
-            // Blur sampling can round a channel by one step near the clip.
+          final samples = pixels!;
+          void expectContinuous(Color a, Color b) {
             const tolerance = 2 / 255;
-            expect(pixel.r, closeTo(pixels.first.r, tolerance));
-            expect(pixel.g, closeTo(pixels.first.g, tolerance));
-            expect(pixel.b, closeTo(pixels.first.b, tolerance));
+            expect(a.r, closeTo(b.r, tolerance));
+            expect(a.g, closeTo(b.g, tolerance));
+            expect(a.b, closeTo(b.b, tolerance));
+          }
+
+          if (offset == 0) {
+            for (final pixel in samples.skip(1)) {
+              expectContinuous(pixel, samples.first);
+            }
+          } else {
+            // The tint changes vertically, but has no seam at the system inset.
+            expectContinuous(samples[1], samples[2]);
+            expectContinuous(samples[4], samples[5]);
+            expectContinuous(samples[1], samples[4]);
+            for (final pixel in [samples.first, samples[3]]) {
+              expect(pixel.r, greaterThan(pixel.b));
+            }
           }
           expect(tester.getTopLeft(find.text('探索').last).dy,
               greaterThanOrEqualTo(44));

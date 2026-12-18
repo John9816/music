@@ -97,6 +97,19 @@ class GSystemBarGlass extends StatelessWidget {
   final double edgeAlpha;
   final bool specularEdge;
 
+  static List<double> _saturationMatrix(double saturation) {
+    final inv = 1.0 - saturation;
+    final r = 0.2126 * inv;
+    final g = 0.7152 * inv;
+    final b = 0.0722 * inv;
+    return <double>[
+      r + saturation, g, b, 0, 0,
+      r, g + saturation, b, 0, 0,
+      r, g, b + saturation, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final highContrast = MediaQuery.highContrastOf(context) ||
@@ -107,8 +120,9 @@ class GSystemBarGlass extends StatelessWidget {
     final scheme = theme.colorScheme;
     final androidDark = theme.platform == TargetPlatform.android &&
         scheme.brightness == Brightness.dark;
+    final opaque = highContrast || !liquid || artwork <= 0;
     final base = androidDark && background == DarkPalette.navigation
-        ? const Color(0xFF1C1C1E)
+        ? (opaque ? DarkPalette.navigation : const Color(0xFF141417))
         : androidDark &&
                 !bottom &&
                 (background == scheme.surface ||
@@ -116,43 +130,60 @@ class GSystemBarGlass extends StatelessWidget {
             ? scheme.surface
             : background;
     final dark = ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
-    final opaque = highContrast || !liquid || artwork <= 0;
     final useBlur = blur && !opaque;
     final strength = opaque ? 0.0 : artwork.clamp(0.0, 1.0);
-    final nearAlpha = opaque
-        ? 1.0
-        : bottom
-            ? 1 - (dark ? .18 : .14) * strength
-            : 1 - (dark ? .22 : .20) * strength;
-    final midAlpha = opaque
-        ? 1.0
-        : bottom
-            ? 1 - (dark ? .34 : .28) * strength
-            : 1 - (dark ? .38 : .34) * strength;
-    final farAlpha = opaque
-        ? 1.0
-        : bottom
-            ? 1 - (dark ? .50 : .46) * strength
-            : ui.lerpDouble(1.0, edgeAlpha, strength)!;
+
+    final List<double> stops;
+    final List<Color> colors;
+    if (bottom) {
+      final bottomAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .92 : .94, strength)!;
+      final midLowAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .85 : .86, strength)!;
+      final midHighAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .81 : .79, strength)!;
+      final topAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .76 : .70, strength)!;
+      stops = const [0.0, 0.42, 0.78, 1.0];
+      colors = [
+        base.withValues(alpha: bottomAlpha),
+        base.withValues(alpha: midLowAlpha),
+        base.withValues(alpha: midHighAlpha),
+        base.withValues(alpha: topAlpha),
+      ];
+    } else {
+      final nearAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .76 : .86, strength)!;
+      final midAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .46 : .62, strength)!;
+      final lowerAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .24 : .34, strength)!;
+      final farAlpha =
+          opaque ? 1.0 : ui.lerpDouble(1.0, edgeAlpha, strength)!;
+      final clampedFade = fadeStart.clamp(0.55, 0.92);
+      stops = [0.0, 0.44, clampedFade, 1.0];
+      colors = [
+        base.withValues(alpha: nearAlpha),
+        base.withValues(alpha: midAlpha),
+        base.withValues(alpha: lowerAlpha),
+        base.withValues(alpha: farAlpha),
+      ];
+    }
 
     Widget paint = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
           end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
-          stops: [0, bottom ? .56 : fadeStart, 1],
-          colors: [
-            base.withValues(alpha: nearAlpha),
-            base.withValues(alpha: midAlpha),
-            base.withValues(alpha: farAlpha),
-          ],
+          stops: stops,
+          colors: colors,
         ),
         border: bottom
             ? Border(
                 top: BorderSide(
                   color: opaque
                       ? scheme.outlineVariant.withValues(alpha: .35)
-                      : Colors.white.withValues(alpha: dark ? .14 : .72),
+                      : Colors.white.withValues(alpha: dark ? .16 : .78),
                   width: .6,
                 ),
               )
@@ -164,15 +195,25 @@ class GSystemBarGlass extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: bottom ? const [0, .18, .48] : const [0, .24, 1],
+                  stops: bottom
+                      ? const [0.0, 0.08, 0.28, 1.0]
+                      : const [0.0, 0.28, 1.0],
                   colors: bottom
-                      ? [
-                          Colors.white.withValues(alpha: dark ? .075 : .26),
-                          Colors.white.withValues(alpha: dark ? .018 : .06),
-                          Colors.transparent,
-                        ]
+                      ? (dark
+                          ? [
+                              Colors.white.withValues(alpha: .09),
+                              Colors.white.withValues(alpha: .03),
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: .14),
+                            ]
+                          : [
+                              Colors.white.withValues(alpha: .34),
+                              Colors.white.withValues(alpha: .10),
+                              Colors.transparent,
+                              Colors.transparent,
+                            ])
                       : [
-                          Colors.white.withValues(alpha: dark ? .04 : .28),
+                          Colors.white.withValues(alpha: (dark ? .05 : .30) * strength),
                           Colors.transparent,
                           Colors.transparent,
                         ],
@@ -183,14 +224,21 @@ class GSystemBarGlass extends StatelessWidget {
           : child,
     );
 
+    final blurSigma = (bottom ? 28.0 : 24.0) * strength;
     return GStatusBarRegion(
       background: base,
       child: useBlur
           ? ClipRect(
               child: BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: bottom ? 28 : 24,
-                  sigmaY: bottom ? 28 : 24,
+                filter: ui.ImageFilter.compose(
+                  outer: ui.ImageFilter.blur(
+                    sigmaX: blurSigma,
+                    sigmaY: blurSigma,
+                    tileMode: ui.TileMode.clamp,
+                  ),
+                  inner: ui.ColorFilter.matrix(
+                    _saturationMatrix(dark ? 1.42 : 1.18),
+                  ),
                 ),
                 child: paint,
               ),

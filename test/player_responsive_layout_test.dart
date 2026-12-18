@@ -106,7 +106,7 @@ void main() {
     final header = find.byKey(const ValueKey('lyric-title'));
     final title = find.descendant(of: header, matching: find.text('第一首测试歌曲'));
     expect(title.hitTestable(), findsOneWidget);
-    expect(tester.widget<Text>(title).style!.fontSize, 16);
+    expect(tester.widget<Text>(title).style!.fontSize, 20);
     expect(find.descendant(of: header, matching: find.text('测试歌手')),
         findsOneWidget);
     final cover = find.byKey(const ValueKey('lyric-cover-return'));

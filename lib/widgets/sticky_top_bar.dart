@@ -1,7 +1,9 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../core/settings/settings_controller.dart';
 import '../core/theme/design_tokens.dart';
 import 'glass.dart' show glassHairline, topSystemInset;
 import 'system_chrome.dart';
@@ -94,7 +96,10 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
     final titleOpacity = ((eased - 0.55) / 0.45).clamp(0.0, 1.0);
     final actions = widget.actions ?? const <Widget>[];
     final hasActions = actions.isNotEmpty;
-    final fillAlpha = android ? 0.0 : eased * (dark ? 0.88 : 0.86);
+    final liquid = (context.watch<SettingsController?>()?.liquidNavigation ?? true) &&
+        !MediaQuery.highContrastOf(context) &&
+        !MediaQuery.accessibleNavigationOf(context);
+    final fillAlpha = android ? 0.0 : eased * (liquid ? (dark ? .88 : .86) : 1);
     final scrimColor = dark ? Colors.black : scheme.surfaceContainerLowest;
 
     Widget bar = Container(
@@ -204,7 +209,7 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
     );
 
     // 高对比度模式与进度极低时不挂模糊，省掉一层全屏读写。
-    if (!android && eased > 0.04 && !MediaQuery.highContrastOf(context)) {
+    if (!android && eased > 0.04 && liquid) {
       bar = ClipRect(
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(

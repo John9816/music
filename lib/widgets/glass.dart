@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../core/services/content_insets.dart';
 import '../core/theme/design_tokens.dart';
 import '../core/theme/platform_motion.dart';
+import 'system_chrome.dart';
 import 'wave_progress_track.dart';
 import 'music_glass_surface.dart';
 
@@ -574,31 +575,41 @@ class GAppBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final mobile = MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
-    return Container(
-      key: const ValueKey('g-app-bar-surface'),
-      decoration: BoxDecoration(
-        color: transparent
-            ? Colors.transparent
-            : mobile
-                ? Theme.of(context).platform == TargetPlatform.android &&
-                        scheme.brightness == Brightness.dark
-                    ? scheme.surface
-                    : scheme.surfaceContainerLowest
-                : glassFill(context, alpha: .06),
-      ),
-      foregroundDecoration: transparent || mobile
+    return GStatusBarRegion(
+      background: transparent
           ? null
-          : BoxDecoration(
-              border:
-                  Border(bottom: BorderSide(color: glassHairline(context)))),
-      child: SafeArea(
-          bottom: false,
-          child: GToolbar(
-            leading: onBack == null ? null : GBackButton(onTap: onBack!),
-            title: titleWidget ?? (title == null ? null : Text(title!)),
-            actions: actions ?? const [],
-            centerTitle: mobile,
-          )),
+          : mobile
+              ? scheme.surfaceContainerLowest
+              : scheme.surfaceContainer,
+      child: Container(
+        key: const ValueKey('g-app-bar-surface'),
+        decoration: const BoxDecoration(
+          color: Colors.transparent,
+        ),
+        child: Stack(
+          children: [
+            if (mobile && !transparent)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: GSystemBarGlass(
+                    background: scheme.surfaceContainerLowest,
+                    artwork: .65,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            SafeArea(
+              bottom: false,
+              child: GToolbar(
+                leading: onBack == null ? null : GBackButton(onTap: onBack!),
+                title: titleWidget ?? (title == null ? null : Text(title!)),
+                actions: actions ?? const [],
+                centerTitle: mobile,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

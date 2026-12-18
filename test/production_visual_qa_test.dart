@@ -17,11 +17,14 @@ import 'package:duck_music/core/models/playlist.dart';
 import 'package:duck_music/core/player/player_controller.dart';
 import 'package:duck_music/core/services/desktop_integration_service.dart';
 import 'package:duck_music/core/services/sleep_timer.dart';
+import 'package:duck_music/core/services/song_download_service.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/settings/lyric_appearance.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/home/home_shell.dart';
 import 'package:duck_music/features/library/library_view.dart';
+import 'package:duck_music/features/library/downloads_view.dart';
+import 'package:duck_music/features/library/local_music_view.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/player/player_view.dart';
 import 'package:duck_music/features/playlists/playlist_detail_view.dart';
@@ -31,6 +34,7 @@ import 'package:duck_music/features/profile/user_playlists_view.dart';
 import 'package:duck_music/features/search/artist_names_link.dart';
 import 'package:duck_music/features/settings/settings_view.dart';
 import 'package:duck_music/features/settings/lyric_settings_view.dart';
+import 'package:duck_music/widgets/async_cover.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -39,6 +43,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:duck_music/core/services/local_music_service.dart';
 
 const _exportImages = bool.fromEnvironment('DUCKMUSIC_EXPORT_QA');
 const _fontPath = String.fromEnvironment('DUCKMUSIC_QA_FONT');
@@ -176,6 +181,128 @@ void main() {
       }
     });
   }
+
+  testWidgets('visual QA six library destinations from the phone shell',
+      (tester) async {
+    _emptyPersonalLibrary = true;
+    addTearDown(() => _emptyPersonalLibrary = false);
+    final temp = Directory.systemTemp.createTempSync('duck-library-qa');
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async => temp.path);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      temp.deleteSync(recursive: true);
+    });
+    await tester.runAsync(LocalMusicService.instance.initialize);
+    await _pump(tester,
+        size: const Size(390, 844),
+        dark: true,
+        child: ChangeNotifierProvider.value(
+            value: SongDownloadService.instance, child: const HomeShell()));
+    final libraryTab = find.descendant(
+        of: find.byKey(const ValueKey('mobile-bottom-nav-surface')),
+        matching: find.text('资料库'));
+    await tester.tap(libraryTab);
+    await tester.pumpAndSettle();
+    final destinations = [
+      ('本地音乐', LocalMusicView, 'local'),
+      ('收藏的歌单', UserPlaylistsView, 'favorite-playlists'),
+      ('创建的歌单', UserPlaylistsView, 'created-playlists'),
+      ('喜欢的音乐', UserLibraryView, 'favorites'),
+      ('播放历史', UserLibraryView, 'history'),
+      ('下载的音乐', DownloadsView, 'downloads'),
+    ];
+    for (final (label, pageType, name) in destinations) {
+      final entry = find.descendant(
+          of: find.byType(LibraryView), matching: find.text(label));
+      await tester.ensureVisible(entry);
+      await tester.tap(entry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      if (name != 'local') {
+        await tester.pumpAndSettle();
+      }
+      final destination = find.byType(pageType);
+      expect(destination, findsOneWidget, reason: label);
+      if (pageType == UserPlaylistsView) {
+        expect(
+            tester.widget<UserPlaylistsView>(destination).filter,
+            name == 'created-playlists'
+                ? UserPlaylistFilter.owned
+                : UserPlaylistFilter.favorites);
+      } else if (pageType == UserLibraryView) {
+        expect(
+            tester.widget<UserLibraryView>(destination).kind,
+            name == 'favorites'
+                ? UserLibraryKind.favorites
+                : UserLibraryKind.history);
+      }
+      if (name == 'favorite-playlists') {
+        final inPage = find.descendant(
+            of: find.byType(UserPlaylistsView),
+            matching: find.byType(Scaffold));
+        expect(inPage, findsOneWidget);
+        final scope = find.descendant(
+            of: find.byType(UserPlaylistsView),
+            matching: find.byType(CustomScrollView));
+        expect(scope, findsOneWidget);
+        expect(find.descendant(of: scope, matching: find.text('收藏的歌单')),
+            findsNothing);
+        expect(find.descendant(of: scope, matching: find.text('日落收藏夹')),
+            findsOneWidget);
+        expect(find.descendant(of: scope, matching: find.text('收藏自日推的慢歌')),
+            findsOneWidget);
+        expect(find.descendant(of: scope, matching: find.text('36 首歌曲')),
+            findsNothing);
+        expect(find.descendant(of: scope, matching: find.byTooltip('歌单操作')),
+            findsOneWidget);
+        expect(find.descendant(of: scope, matching: find.byTooltip('删除歌单')),
+            findsNothing);
+        expect(
+            find.descendant(
+                of: scope,
+                matching: find.byWidgetPredicate(
+                    (widget) => widget is AsyncCover && widget.size == 54)),
+            findsOneWidget);
+      }
+      expect(libraryTab, findsOneWidget);
+      if (name == 'created-playlists') {
+        expect(find.text('还没有创建歌单'), findsOneWidget);
+      }
+      if (name == 'favorites') expect(find.text('还没有喜欢的音乐'), findsOneWidget);
+      if (pageType == UserPlaylistsView) {
+        expect(find.descendant(of: destination, matching: find.text(label)),
+            findsOneWidget);
+        expect(find.byTooltip(name == 'created-playlists' ? '新建歌单' : '导入歌单链接'),
+            findsOneWidget);
+      }
+      if (name == 'history') {
+        expect(find.text('3 首歌曲 · 累计播放 6 次'), findsOneWidget);
+      }
+      if (name == 'local') {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        expect(find.text('导入设备上的音乐文件'), findsOneWidget);
+      }
+      await _verifyAndCapture(tester, 'library-$name');
+      if (pageType != UserPlaylistsView) {
+        expect(find.byKey(const ValueKey('collection-tools')), findsOneWidget);
+        await tester.tap(find.byTooltip('排序'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('按歌手'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('搜索歌曲'));
+        await tester.pumpAndSettle();
+        expect(find.byType(TextField), findsOneWidget);
+        await tester.tap(find.byTooltip('关闭搜索'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LibraryView), findsOneWidget);
+    }
+  });
 
   for (final dark in [false, true]) {
     testWidgets('visual QA secondary pages dark=$dark', (tester) async {
@@ -349,6 +476,19 @@ void main() {
           child: const PlayerView());
       expect(find.byTooltip('播放'), findsOneWidget);
       await _verifyAndCapture(tester, fixture.name);
+      if (fixture.name == 'player-phone') {
+        await tester.tap(find.byTooltip('更多'));
+        await tester.pumpAndSettle();
+        await _verifyAndCapture(tester, 'player-more');
+        await tester.ensureVisible(find.text('播放速度'));
+        await tester.tap(find.text('播放速度'));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(FilledButton, '1.5×').hitTestable(),
+            findsOneWidget);
+        await _verifyAndCapture(tester, 'player-speed');
+        await tester.tap(find.byTooltip('关闭速度选择'));
+        await tester.pumpAndSettle();
+      }
       final lyrics = find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$'));
       await tester.ensureVisible(lyrics);
       await tester.pumpAndSettle();
@@ -713,13 +853,31 @@ const _playlistData = [
     'source': 'local',
     'songCount': 36,
   },
+  {
+    'id': 42,
+    'name': '日落收藏夹',
+    'source': 'netease',
+    'sourceId': '42',
+    'description': '收藏自日推的慢歌',
+    'trackCount': 36,
+  },
 ];
 
+bool _emptyPersonalLibrary = false;
 Future<http.Response> _respond(http.Request request) async {
   final path = request.url.path;
   final data = switch (path) {
-    '/api/user/music/playlists' => {'items': _playlistData},
-    '/api/user/music/favorites' => {'items': _songData},
+    '/api/user/music/playlists' => {
+        'items': _emptyPersonalLibrary ? [_playlistData.last] : _playlistData
+      },
+    '/api/user/music/favorites' => {
+        'items': _emptyPersonalLibrary ? [] : _songData
+      },
+    '/api/user/music/history' => {
+        'items': [
+          for (final song in _songData) {...song, 'playCount': 2}
+        ]
+      },
     '/api/v1/music/new' => {'list': _songData},
     '/api/v1/music/search' => switch (request.url.queryParameters['type']) {
         'ARTIST' => {

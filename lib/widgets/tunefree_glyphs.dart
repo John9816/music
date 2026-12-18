@@ -303,25 +303,30 @@ class VipBadgeGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(width: fontSize * 2.1, height: 1, color: color),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 0.8),
-          child: Text(
-            'VIP',
-            style: TextStyle(
-              color: color,
-              fontSize: fontSize,
-              height: 1.0,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: fontSize * 2.1, height: 1, color: color),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 0.8),
+            child: Text(
+              'VIP',
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                color: color,
+                fontSize: fontSize,
+                height: 1.0,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
             ),
           ),
-        ),
-        Container(width: fontSize * 2.1, height: 1, color: color),
-      ],
+          Container(width: fontSize * 2.1, height: 1, color: color),
+        ],
+      ),
     );
   }
 }

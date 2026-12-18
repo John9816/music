@@ -5,7 +5,41 @@ import '../../core/models/song.dart';
 import '../../core/player/lrc_parser.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/settings/settings_controller.dart';
+import '../../core/settings/lyric_appearance.dart';
+import '../../core/theme/platform_motion.dart';
 import 'karaoke_lyric_text.dart';
+
+const instrumentalPosterText = '纯音乐\n请欣赏';
+
+List<LrcLine> posterLines(String source) {
+  final lines = parseLrc(source)
+    ..removeWhere((line) => line.text.trim().isEmpty);
+  if (lines.isEmpty) {
+    for (final raw in source.split('\n')) {
+      final text = raw.trim();
+      if (text.isNotEmpty && !text.startsWith('[')) {
+        lines.add(LrcLine(time: Duration.zero, text: text));
+        break;
+      }
+    }
+  }
+  if (lines.isEmpty) return [LrcLine(time: Duration.zero, text: '暂无歌词')];
+  if ((lines.length == 1 &&
+      RegExp(r'^(?:纯音乐(?:曲目)?(?:[，,。\s]*请欣赏)?[。！!]?|Instrumental)$',
+              caseSensitive: false)
+          .hasMatch(lines.single.text))) {
+    return [LrcLine(time: Duration.zero, text: instrumentalPosterText)];
+  }
+  return lines;
+}
+
+int posterLineIndex(List<LrcLine> lines, Duration position) {
+  final index = lines.lastIndexWhere((line) => line.time <= position);
+  return math.max(0, index);
+}
+
+String posterCounter(int index, int count) =>
+    '${(index + 1).toString().padLeft(2, '0')}  /  ${count.toString().padLeft(2, '0')}';
 
 /// Poster layout measured from the installed reference, not its preview art.
 class PosterLyricStage extends StatefulWidget {
@@ -23,18 +57,24 @@ class PosterLyricStage extends StatefulWidget {
 
 class _PosterLyricStageState extends State<PosterLyricStage> {
   late List<LrcLine> _lines = parseLrc(widget.lrc);
+  late List<LrcLine> _poster = posterLines(widget.lrc);
   @override
   void didUpdateWidget(covariant PosterLyricStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.lrc != widget.lrc) _lines = parseLrc(widget.lrc);
+    if (oldWidget.lrc != widget.lrc) {
+      _lines = parseLrc(widget.lrc);
+      _poster = posterLines(widget.lrc);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final player = context.read<PlayerController>();
+    final android = PlatformMotion.isAndroid(context);
     final playing = context.select<PlayerController, bool>((p) => p.playing);
     final scale =
-        context.select<SettingsController, int>((s) => s.lyricFontSize) / 30;
+        context.select<SettingsController, int>((s) => s.lyricFontSize) /
+            (android ? defaultLyricFontSize : 30);
     final reduced = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,
@@ -47,6 +87,11 @@ class _PosterLyricStageState extends State<PosterLyricStage> {
               initialData: player.position,
               builder: (context, snapshot) {
                 final time = snapshot.data ?? player.position;
+                if (android) {
+                  final current = posterLineIndex(_poster, time);
+                  return _androidPoster(_poster[current], current, scale, time,
+                      player, playing, reduced);
+                }
                 var index = -1;
                 for (var i = 0;
                     i < _lines.length && _lines[i].time <= time;
@@ -127,6 +172,89 @@ class _PosterLyricStageState extends State<PosterLyricStage> {
                 });
               })),
     );
+  }
+
+  Widget _androidPoster(LrcLine line, int index, double scale, Duration time,
+      PlayerController player, bool playing, bool reduced) {
+    return LayoutBuilder(builder: (context, box) {
+      final inset = box.maxWidth * .06;
+      final width = box.maxWidth * .84;
+      final text = line.text;
+      final instrumental = text == instrumentalPosterText;
+      final latin = RegExp(r'^[\x00-\x7F]+$').hasMatch(text);
+      final ratio = latin && text.length > 24
+          ? .105
+          : text.length > 8
+              ? .165
+              : .19;
+      final font = (box.maxWidth * ratio * scale).clamp(30.0, 96.0);
+      final style = TextStyle(
+          fontSize: font,
+          height: latin ? 1.12 : 1.02,
+          letterSpacing: -font * .025,
+          fontWeight: FontWeight.w900,
+          color: Colors.white);
+      final outline = style.copyWith(
+          foreground: Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = font * .04
+            ..color = const Color(0xaaffffff));
+      return Stack(children: [
+        Positioned(
+            left: inset,
+            top: 10,
+            child: Text(posterCounter(index, _poster.length),
+                style: const TextStyle(
+                    color: Color(0xd7ffffff),
+                    fontSize: 14,
+                    letterSpacing: 1.6,
+                    fontWeight: FontWeight.w700))),
+        Positioned(
+            right: box.maxWidth * .03,
+            top: 10,
+            bottom: 18,
+            child: Align(
+                alignment: Alignment.topRight,
+                child: RotatedBox(
+                    quarterTurns: 1,
+                    child: Text(
+                        '${widget.song.name} — ${widget.song.artistNames}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Color(0xd7ffffff),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700))))),
+        Positioned.fill(
+            left: inset,
+            right: box.maxWidth * .10,
+            top: 36,
+            bottom: 30,
+            child: Align(
+                alignment: Alignment.centerLeft,
+                child: AnimatedSwitcher(
+                    duration: reduced
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    child: FittedBox(
+                        key: ValueKey(
+                            (widget.song.source, widget.song.id, index, text)),
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: SizedBox(
+                            width: width,
+                            child: line.words.isNotEmpty
+                                ? KaraokeLyricText(
+                                    line: line,
+                                    style: style,
+                                    position: time,
+                                    positionStream: player.positionStream,
+                                    playing: playing)
+                                : Text(text,
+                                    style: instrumental ? outline : style))))))
+      ]);
+    });
   }
 }
 

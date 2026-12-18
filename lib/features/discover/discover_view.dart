@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'daily_archive.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -18,15 +20,15 @@ import '../../widgets/music_page_background.dart';
 import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/record_sleeve.dart';
 import '../../widgets/playlist_card.dart';
-import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
 import '../../widgets/tunefree_glyphs.dart';
 import '../playlists/playlist_detail_view.dart';
 import '../playlists/playlists_view.dart';
-import '../profile/user_library_view.dart';
 import '../search/artist_names_link.dart';
+import '../search/music_recognition_page.dart';
+import '../search/search_view.dart';
 import '../roaming/roaming_view.dart';
 import '../profile/login_view.dart';
 import 'charts_view.dart';
@@ -41,6 +43,7 @@ class DiscoverView extends StatefulWidget {
     this.api,
     this.userApi,
     this.onSearch,
+    this.onRecognized,
     this.onBrowse,
   });
 
@@ -49,6 +52,7 @@ class DiscoverView extends StatefulWidget {
   final MusicApi? api;
   final UserApi? userApi;
   final VoidCallback? onSearch, onBrowse;
+  final ValueChanged<String>? onRecognized;
 
   @override
   State<DiscoverView> createState() => _DiscoverViewState();
@@ -130,9 +134,14 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   Future<void> _reloadDaily() => _loadSection(
         _daily,
-        () => _api.getDailyRecommend(
-          source: context.read<SettingsController>().source,
-        ),
+        () async {
+          final source = context.read<SettingsController>().source;
+          final songs = await _api.getDailyRecommend(source: source);
+          if (mounted && PlatformMotion.isAndroid(context)) {
+            unawaited(DailyArchive(source).save(songs, DateTime.now()));
+          }
+          return songs;
+        },
       );
 
   Future<void> _reloadAlbums() => _loadSection(
@@ -356,7 +365,7 @@ class _DiscoverViewState extends State<DiscoverView> {
                 slivers: [
                   SliverToBoxAdapter(
                     child: pinnedHeader
-                        ? SizedBox(height: headerHeight + 28)
+                        ? SizedBox(height: headerHeight)
                         : _buildHeader(
                             context,
                             refreshing: _daily.loading != null ||
@@ -483,7 +492,7 @@ class _DiscoverViewState extends State<DiscoverView> {
             left: 0,
             right: 0,
             child: pinnedHeader
-                ? _buildAndroidHeader(context, headerHeight)
+                ? _buildAndroidHeader(context)
                 : GStickyTopBar(
                     controller: _pageScroll,
                     title: _mobileLayout(context)
@@ -512,7 +521,7 @@ class _DiscoverViewState extends State<DiscoverView> {
     );
   }
 
-  Widget _buildAndroidHeader(BuildContext context, double height) {
+  Widget _buildAndroidHeader(BuildContext context) {
     final settings = context.watch<SettingsController>();
     final source = settings.source;
     final color = switch (source) {
@@ -528,6 +537,7 @@ class _DiscoverViewState extends State<DiscoverView> {
     };
     return MobilePageToolbar(
       title: '探索',
+      scrollController: _pageScroll,
       leading: PopupMenuButton<String>(
         tooltip: '选择音乐源',
         onSelected: settings.setSource,
@@ -554,12 +564,23 @@ class _DiscoverViewState extends State<DiscoverView> {
             width: 40,
             height: 40,
             child: IconButton(
-                tooltip: '音乐漫游',
-                onPressed: () => showMusicRoaming(context),
+                tooltip: '听歌识曲',
+                onPressed: () async {
+                  final query = await Navigator.of(context, rootNavigator: true)
+                      .push<String>(MaterialPageRoute(
+                          builder: (_) => const MusicRecognitionPage()));
+                  if (!context.mounted || query == null) return;
+                  final onRecognized = widget.onRecognized;
+                  if (onRecognized != null) {
+                    onRecognized(query);
+                  } else {
+                    Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => SearchView(initialQuery: query)));
+                  }
+                },
                 padding: EdgeInsets.zero,
                 icon: RoamingWaveGlyph(
-                    size: 20,
-                    color: Theme.of(context).colorScheme.onSurface))),
+                    size: 20, color: Theme.of(context).colorScheme.onSurface))),
         SizedBox(
             width: 40,
             height: 40,
@@ -577,27 +598,32 @@ class _DiscoverViewState extends State<DiscoverView> {
     final charts = _charts.data;
     return [
       SliverToBoxAdapter(
-        child: _mobileSection(
-          context,
-          '专属精选',
-          first: true,
-          trailing: Semantics(
-            button: true,
-            label: '往期',
-            child: GPressScale(
-              key: const ValueKey('home-daily-archive'),
-              onTap: () => _openArchiveHistory(context),
-              borderRadius: BorderRadius.circular(20),
-              child: _headerPill(
-                context,
-                '往期',
-                Icons.chevron_right_rounded,
-                leadingIcon: Icons.history_rounded,
-              ),
-            ),
-          ),
-        ),
-      ),
+          child: _mobileSection(context, '专属精选',
+              first: true,
+              trailing: SizedBox(
+                  height: 40,
+                  child: GPressScale(
+                      onTap: _openArchive,
+                      child: Center(
+                          child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 5),
+                        decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: .055),
+                            borderRadius: BorderRadius.circular(20)),
+                        child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.history_rounded, size: 14),
+                              SizedBox(width: 4),
+                              Text('往期',
+                                  style: TextStyle(fontSize: 12, height: 1.15)),
+                              Icon(Icons.chevron_right_rounded, size: 13)
+                            ]),
+                      )))))),
       SliverToBoxAdapter(
           child: Column(children: [
         if (_daily.error != null)
@@ -660,10 +686,18 @@ class _DiscoverViewState extends State<DiscoverView> {
                   label: '查看全部新歌速递',
                   child: GPressScale(
                     key: const ValueKey('home-new-songs-all'),
-                    onTap: () => _openNewSongsPlaylist(context, daily),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => PlaylistDetailView(
+                          playlist: Playlist(id: 0, name: '新歌速递'),
+                          musicApi: _api,
+                          loader: () async => daily,
+                        ),
+                      ),
+                    ),
                     borderRadius: BorderRadius.circular(20),
-                    child: _headerPill(
-                        context, '全部', Icons.chevron_right_rounded),
+                    child:
+                        _headerPill(context, '全部', Icons.chevron_right_rounded),
                   ),
                 )
               : null,
@@ -679,7 +713,12 @@ class _DiscoverViewState extends State<DiscoverView> {
             label: '查看全部新碟上架',
             child: GPressScale(
               key: const ValueKey('home-albums-all'),
-              onTap: () => _openAllAlbums(context, albums),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      NewAlbumsView(api: _api, initialAlbums: albums),
+                ),
+              ),
               borderRadius: BorderRadius.circular(20),
               child: _headerPill(context, '全部', Icons.chevron_right_rounded),
             ),
@@ -696,7 +735,11 @@ class _DiscoverViewState extends State<DiscoverView> {
             label: '查看全部榜单',
             child: GPressScale(
               key: const ValueKey('home-charts-all'),
-              onTap: () => _openAllCharts(context, charts),
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => ChartsView(api: _api, initialCharts: charts),
+                ),
+              ),
               borderRadius: BorderRadius.circular(20),
               child: _headerPill(context, '全部', Icons.chevron_right_rounded),
             ),
@@ -707,14 +750,79 @@ class _DiscoverViewState extends State<DiscoverView> {
     ];
   }
 
+  Widget _buildMobileNewSongs(BuildContext context, List<Song>? songs) {
+    return Column(children: [
+      if (_daily.error != null)
+        _buildSectionError(context,
+            title: '新歌速递', hasData: songs != null, onRetry: _reloadDaily),
+      if (songs == null && _daily.loading != null)
+        const GSkeletonList(itemCount: 3)
+      else if (songs != null && songs.isEmpty)
+        const GEmptyState(icon: Icons.music_off_rounded, text: '暂时没有新歌，稍后再来看看')
+      else if (songs != null)
+        for (var index = 0; index < math.min(songs.length, 4); index++)
+          SongRow(
+            song: songs[index],
+            onTap: () => _play(context, songs, index),
+          ),
+    ]);
+  }
+
+  Widget _buildMobileNewAlbums(BuildContext context) {
+    final albums = _albums.data;
+    return Column(children: [
+      if (_albums.error != null)
+        _buildSectionError(context,
+            title: '新碟上架', hasData: albums != null, onRetry: _reloadAlbums),
+      if (albums != null)
+        _buildAlbums(context, albums)
+      else if (_albums.loading != null)
+        _buildAlbumSkeleton(context),
+    ]);
+  }
+
+  Future<void> _openArchive() async {
+    final archive = DailyArchive(context.read<SettingsController>().source);
+    final history = archive.previous(DateTime.now());
+    final selected = await showModalBottomSheet<MapEntry<String, List<Song>>>(
+        context: context,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (sheet) => FutureBuilder<Map<String, List<Song>>>(
+            future: history,
+            builder: (_, snapshot) => SafeArea(
+                    child: ListView(shrinkWrap: true, children: [
+                  const ListTile(title: Text('往期每日推荐')),
+                  if (snapshot.hasError)
+                    const ListTile(title: Text('读取本机记录失败'))
+                  else if (!snapshot.hasData)
+                    const Center(child: CircularProgressIndicator())
+                  else if (snapshot.data!.isEmpty)
+                    const ListTile(title: Text('暂无往期记录，从今天起在本机保留最近 7 期'))
+                  else
+                    for (final entry in snapshot.data!.entries.take(7))
+                      ListTile(
+                          title: Text(entry.key),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.pop(sheet, entry)),
+                ]))));
+    if (!mounted || selected == null) return;
+    Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => PlaylistDetailView(
+            playlist: Playlist(id: 0, name: '每日推荐 ${selected.key}'),
+            musicApi: _api,
+            loader: () async => selected.value)));
+  }
+
   Widget _mobileSection(BuildContext context, String title,
           {bool first = false, Widget? trailing}) =>
       Padding(
           padding: EdgeInsets.fromLTRB(
-              18, first ? 9.1 : 25.4, 18, first ? 19.4 : 10.9),
+              18, first ? 28 : Space.xl, 18, first ? 10.6 : Space.md),
           child: Semantics(
               label: title,
               header: true,
+              explicitChildNodes: true,
               child: trailing == null
                   ? ExcludeSemantics(
                       child: Text(title,
@@ -886,7 +994,17 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   Widget _buildRecent(BuildContext context) {
     final auth = context.watch<AuthController?>();
-    final songs = _recent.data;
+    final current = context.select<PlayerController?, Song?>((p) => p?.current);
+    final songs = _recent.data?.map((song) {
+      if (current != null &&
+          current.source == song.source &&
+          current.id == song.id &&
+          current.name != current.id &&
+          (song.name.isEmpty || song.name == song.id)) {
+        return current;
+      }
+      return song;
+    }).toList(growable: false);
     if (auth?.isLoggedIn != true) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -987,10 +1105,7 @@ class _DiscoverViewState extends State<DiscoverView> {
                           const Icon(Icons.auto_awesome,
                               size: 23, color: Colors.white),
                           const SizedBox(height: 12),
-                          Text(
-                              roaming?.active == true
-                                  ? '继续音乐漫游'
-                                  : '连接黑源账号',
+                          Text(roaming?.active == true ? '继续音乐漫游' : '连接黑源账号',
                               style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 18,

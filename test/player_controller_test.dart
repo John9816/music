@@ -161,6 +161,27 @@ void main() {
     expect(player.queue.map((s) => s.id), ['manual']);
   });
 
+  test('playback speed updates the engine, system clock and saved preference',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer();
+    final player = PlayerController(settings: settings, audioPlayer: native);
+    final media = SystemMediaController()..attach(player);
+    addTearDown(() {
+      media.detach(player);
+      player.dispose();
+      settings.dispose();
+    });
+    await player.setPlaybackSpeed(1.5);
+    expect(native.speed, 1.5);
+    expect(media.playbackState.value.speed, 1.5);
+    final restored = SettingsController();
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.playbackSpeed, 1.5);
+    await expectLater(player.setPlaybackSpeed(9), throwsArgumentError);
+  });
   test('playback modes cycle list, single, shuffle without conflicting flags',
       () async {
     final settings = SettingsController();
@@ -1912,6 +1933,14 @@ class _MemoryLastPlaybackStore implements LastPlaybackStore {
 }
 
 class _ControllableAudioPlayer extends AudioPlayer {
+  double _rate = 1;
+  @override
+  double get speed => _rate;
+  @override
+  Future<void> setSpeed(double value) async {
+    _rate = value;
+  }
+
   _ControllableAudioPlayer({this.withNativeDuration = true});
 
   final bool withNativeDuration;

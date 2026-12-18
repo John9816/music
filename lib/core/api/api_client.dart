@@ -56,6 +56,46 @@ class ApiClient {
     return merged;
   }
 
+  /// First-party public catalogs must never inherit application credentials
+  /// or trigger session renewal on an upstream 401.
+  Future<Map<String, dynamic>> getPublicCatalog(Uri uri) async {
+    if (uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.port != 443 ||
+        !const {
+          'music.163.com',
+          'c.y.qq.com',
+          'u.y.qq.com',
+          'search.kuwo.cn',
+          'wapi.kuwo.cn'
+        }.contains(uri.host)) {
+      throw ArgumentError.value(uri.host, 'catalog host');
+    }
+    final request = http.Request('GET', uri)..followRedirects = false;
+    request.headers['Accept'] = 'application/json';
+    if (uri.host == 'c.y.qq.com' || uri.host == 'u.y.qq.com') {
+      request.headers['Referer'] = 'https://y.qq.com/';
+    }
+    final response = await _client
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(uri.host == 'c.y.qq.com' &&
+                uri.path == '/soso/fcgi-bin/search_for_qq_cp'
+            ? const Duration(milliseconds: 800)
+            : const Duration(seconds: 4));
+    if (response.statusCode != 200) {
+      throw ApiException('官方曲库暂时不可用', statusCode: response.statusCode);
+    }
+    final body = utf8.decode(response.bodyBytes);
+    final value = uri.host == 'search.kuwo.cn' && uri.path == '/r.s'
+        ? _decodeKuwoSearch(body)
+        : jsonDecode(body);
+    if (value is! Map<String, dynamic>) {
+      throw const FormatException('Invalid catalog response');
+    }
+    return value;
+  }
+
   Future<Map<String, dynamic>> getJson(
     String path, {
     Map<String, String>? params,
@@ -271,5 +311,34 @@ class ApiClient {
         normalizedMessage.contains('token expired') ||
         normalizedMessage.contains('unauthorized') ||
         normalizedMessage.contains('unauthenticated');
+  }
+}
+
+// Kuwo r.s also emits single-quoted strings. Convert only string delimiters
+// and escapes, leaving JSON structure and validation to jsonDecode.
+Object? _decodeKuwoSearch(String body) {
+  try {
+    return jsonDecode(body);
+  } on FormatException {
+    final out = StringBuffer();
+    String? quote;
+    for (var i = 0; i < body.length; i++) {
+      final c = body[i];
+      if (quote == null && (c == "'" || c == '"')) {
+        quote = c;
+        out.write('"');
+      } else if (c == quote) {
+        quote = null;
+        out.write('"');
+      } else if (quote != null && c == '\\' && i + 1 < body.length) {
+        final next = body[++i];
+        if (next != "'") out.write('\\');
+        out.write(next);
+      } else {
+        if (quote == "'" && c == '"') out.write('\\');
+        out.write(c);
+      }
+    }
+    return jsonDecode(out.toString());
   }
 }

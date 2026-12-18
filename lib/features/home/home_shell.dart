@@ -66,6 +66,7 @@ class _HomeShellState extends State<HomeShell> {
 
   int _index = 0;
   String? _pendingSearchQuery;
+  Key? _externalSearchKey;
   int _sourceVersion = 0;
   MiniPlayerPanel? _miniPlayerPanel;
   String? _activePlaylistId;
@@ -87,6 +88,7 @@ class _HomeShellState extends State<HomeShell> {
   late int _lastAuthGeneration;
   int _authVersion = 0;
   int _unreadNotifications = 0;
+  bool _reportOpen = false;
   int _notificationRequestVersion = 0;
   bool _favoriteBusy = false;
 
@@ -139,14 +141,13 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     try {
-      final items = await NotificationApi().getNotifications(token);
+      final unread = await NotificationApi().getUnreadCount(token);
       if (!mounted ||
           generation != _auth.sessionGeneration ||
           requestVersion != _notificationRequestVersion ||
           _auth.token != token) {
         return;
       }
-      final unread = items.where((item) => !item.read).length;
       if (unread != _unreadNotifications) {
         setState(() => _unreadNotifications = unread);
       }
@@ -282,7 +283,12 @@ class _HomeShellState extends State<HomeShell> {
     unawaited(_loadUnreadNotifications());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      for (final index in [_favoritesIndex, _historyIndex, _profileIndex]) {
+      for (final index in [
+        _favoritesIndex,
+        _historyIndex,
+        _profileIndex,
+        _libraryIndex
+      ]) {
         _tabKeys[index].currentState?.popToRoot();
       }
     });
@@ -300,6 +306,16 @@ class _HomeShellState extends State<HomeShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _index == 1) _searchFocusNode.requestFocus();
     });
+  }
+
+  void _openSearchQuery(String query) {
+    setState(() {
+      _pendingSearchQuery = query;
+      _externalSearchKey = UniqueKey();
+      _pageCache[1] = null;
+    });
+    _selectPage(1);
+    _tabKeys[1].currentState?.popToRoot();
   }
 
   void _onSettingsChanged() {
@@ -345,7 +361,8 @@ class _HomeShellState extends State<HomeShell> {
       return CarHomeView(onFavorite: _toggleFavorite);
     }
     final windowWidth = MediaQuery.sizeOf(context).width;
-    final bottomSystemInset = MediaQuery.paddingOf(context).bottom;
+    final systemPadding = MediaQuery.paddingOf(context);
+    final bottomSystemInset = systemPadding.bottom;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final scheme = Theme.of(context).colorScheme;
     final macOS = Theme.of(context).platform == TargetPlatform.macOS;
@@ -533,13 +550,7 @@ class _HomeShellState extends State<HomeShell> {
                                   selected: _index,
                                   onSelect: _selectPage,
                                   onOpenPlaylist: _openUserPlaylist,
-                                  onSearch: (query) {
-                                    setState(() {
-                                      _pendingSearchQuery = query;
-                                      _pageCache[1] = null;
-                                    });
-                                    _selectPage(1);
-                                  },
+                                  onSearch: _openSearchQuery,
                                   searchQuery: _pendingSearchQuery,
                                   activePlaylistId: _activePlaylistId,
                                 ),
@@ -568,7 +579,11 @@ class _HomeShellState extends State<HomeShell> {
                                                     _scrollBehindDockPages
                                                         .contains(_index);
                                             final androidDockHeight =
-                                                nestedCanPop
+                                                nestedCanPop &&
+                                                        !(_index ==
+                                                                _profileIndex &&
+                                                            _reportOpen) &&
+                                                        _index != _libraryIndex
                                                     ? (hasCurrentSong
                                                         ? MiniPlayer
                                                             .compactDockHeight(
@@ -586,7 +601,9 @@ class _HomeShellState extends State<HomeShell> {
                                                         (androidDockHeight > 0
                                                             ? 2
                                                             : 0)
-                                                    : nestedCanPop
+                                                    : nestedCanPop &&
+                                                            _index !=
+                                                                _libraryIndex
                                                         ? hasCurrentSong
                                                             ? MiniPlayer
                                                                     .mobileHeight(
@@ -673,7 +690,12 @@ class _HomeShellState extends State<HomeShell> {
                   if (!wide)
                     ValueListenableBuilder<bool>(
                       valueListenable: canPopTab,
-                      builder: (context, tabCanPop, child) {
+                      builder: (context, nested, child) {
+                        final tabCanPop = nested &&
+                            _index != _libraryIndex &&
+                            !(androidPhone &&
+                                _index == _profileIndex &&
+                                _reportOpen);
                         if (keyboardOpen || (tabCanPop && !hasCurrentSong)) {
                           return const SizedBox.shrink();
                         }
@@ -714,8 +736,8 @@ class _HomeShellState extends State<HomeShell> {
                         }
                         final horizontalInset = windowWidth < 360 ? 8.0 : 16.0;
                         return Positioned(
-                          left: horizontalInset,
-                          right: horizontalInset,
+                          left: systemPadding.left + horizontalInset,
+                          right: systemPadding.right + horizontalInset,
                           bottom: bottomSystemInset + 10,
                           child: Center(
                             child: ConstrainedBox(
@@ -772,18 +794,28 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _buildPage(int pageIndex) {
+  Widget _buildPage(int pageIndex, {bool detail = false}) {
     switch (pageIndex) {
       case 0:
         return DiscoverView(
           key: ValueKey('home_$_sourceVersion'),
           title: '首页',
-          onSearch: _focusSearch,
+          onSearch: () {
+            if (PlatformMotion.isAndroid(context) &&
+                MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
+              _searchFocusNode.unfocus();
+              switchTo(1);
+              _tabKeys[1].currentState?.popToRoot();
+            } else {
+              _focusSearch();
+            }
+          },
+          onRecognized: _openSearchQuery,
           onBrowse: () => _selectPage(_discoverIndex),
         );
       case 1:
         return SearchView(
-          key: ValueKey('search_$_pendingSearchQuery'),
+          key: _externalSearchKey,
           initialQuery: _pendingSearchQuery,
           focusNode: _searchFocusNode,
           onCancel: () => _selectPage(0),
@@ -803,8 +835,8 @@ class _HomeShellState extends State<HomeShell> {
           key: ValueKey('favorites_$_authVersion'),
           title: '喜欢的音乐',
           kind: UserLibraryKind.favorites,
-          embedded: true,
-          active: _index == _favoritesIndex,
+          embedded: !detail,
+          active: detail || _index == _favoritesIndex,
           loader: () => _loadUserSongs(favorites: true),
           onRemove: (song) async {
             final token = _auth.token;
@@ -817,8 +849,8 @@ class _HomeShellState extends State<HomeShell> {
           key: ValueKey('history_$_authVersion'),
           title: '播放历史',
           kind: UserLibraryKind.history,
-          embedded: true,
-          active: _index == _historyIndex,
+          embedded: !detail,
+          active: detail || _index == _historyIndex,
           loader: () => _loadUserSongs(favorites: false),
           onRemove: (song) async {
             final token = _auth.token;
@@ -840,6 +872,11 @@ class _HomeShellState extends State<HomeShell> {
       case _profileIndex:
         return ProfileView(
           key: const ValueKey('profile'),
+          onReportVisibility: (visible) {
+            if (mounted && _reportOpen != visible) {
+              setState(() => _reportOpen = visible);
+            }
+          },
           embedded: true,
           onOpenLibrary: () => switchTo(_libraryIndex),
         );
@@ -855,6 +892,13 @@ class _HomeShellState extends State<HomeShell> {
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const LoginView()),
         );
+        return;
+      }
+      if (_index == _libraryIndex &&
+          MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
+        _tabKeys[_libraryIndex]
+            .currentState
+            ?.push(_buildPage(index, detail: true));
         return;
       }
     }
@@ -875,6 +919,7 @@ class _HomeShellState extends State<HomeShell> {
         sourceId.isNotEmpty;
     final page = UserLibraryView(
       title: userPlaylistName(item),
+      coverUrl: userPlaylistCoverUrl(item),
       kind: UserLibraryKind.playlist,
       loader: () async {
         final songs = await UserApi().getUserPlaylistSongs(id, token);
@@ -1015,8 +1060,17 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
       // Keep the incoming page interactive and the status area in place.
       // Avoid compositing two scroll views through the entire transition.
       _settleSelection();
-      _fromOpacity[widget.index] = .68;
-      _controller.duration = const Duration(milliseconds: 180);
+      final enteringSearch = widget.index == 1;
+      final leavingSearch = oldWidget.index == 1;
+      _fromOpacity[widget.index] = enteringSearch ? .4 : .74;
+      _fromOffset[widget.index] =
+          enteringSearch ? 22 : (leavingSearch ? -10 : 0);
+      _controller.duration = Duration(
+          milliseconds: enteringSearch
+              ? 240
+              : leavingSearch
+                  ? 200
+                  : 165);
       _controller.forward(from: 0);
       return;
     }
@@ -1164,11 +1218,7 @@ class _TabNavigatorState extends State<_TabNavigator> {
             valueListenable: _rootPage,
             // 二级页（搜索、喜欢、历史等）仍然整体让开顶部；四个主页面则由
             // 自身的背景层铺满整屏、由页头组件让 inset。
-            builder: (_, page, __) => SafeArea(
-              top: !widget.edgeToEdgeTop,
-              bottom: false,
-              child: page,
-            ),
+            builder: (_, page, __) => page,
           ),
         ),
       ),
@@ -1785,7 +1835,9 @@ class _BottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final glass =
-        context.select<SettingsController, bool>((s) => s.liquidNavigation);
+        context.select<SettingsController, bool>((s) => s.liquidNavigation) &&
+            !MediaQuery.highContrastOf(context) &&
+            !MediaQuery.accessibleNavigationOf(context);
     final scheme = Theme.of(context).colorScheme;
     final library = selected == 3 || selected == 4 || selected == 6;
     final tab = selected == 5
@@ -1847,9 +1899,9 @@ class _BottomNav extends StatelessWidget {
         backgroundQuality:
             glass ? liquid.GlassQuality.standard : liquid.GlassQuality.minimal,
         settings: liquid.LiquidGlassSettings(
-          blur: 24,
+          blur: glass ? 24 : 0,
           thickness: 18,
-          glassColor: scheme.surface.withValues(alpha: .68),
+          glassColor: scheme.surface.withValues(alpha: glass ? .68 : 1),
           saturation: 1.05,
           chromaticAberration: .005,
         ),

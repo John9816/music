@@ -22,6 +22,7 @@ import 'core/settings/settings_controller.dart';
 import 'features/home/home_shell.dart';
 import 'features/profile/login_view.dart';
 import 'features/search/search_view.dart';
+import 'widgets/system_chrome.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -156,26 +157,9 @@ class _ThemeBridgeState extends State<_ThemeBridge> {
       themeMode: settings.themeMode,
       scrollBehavior: const DuckMusicScrollBehavior(),
       builder: (context, child) {
-        final dark = Theme.of(context).brightness == Brightness.dark;
-        final mobile = Platform.isAndroid || Platform.isIOS;
         final mediaQuery = MediaQuery.of(context);
         return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: SystemUiOverlayStyle(
-            statusBarColor: Colors.transparent,
-            systemStatusBarContrastEnforced: false,
-            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-            statusBarBrightness: dark ? Brightness.dark : Brightness.light,
-            // Mobile devices use gesture navigation and edge-to-edge layout.
-            // Keep the app surface visible behind the home indicator/nav
-            // gesture area; SafeArea still keeps controls out of that inset.
-            systemNavigationBarColor: mobile
-                ? Colors.transparent
-                : Theme.of(context).scaffoldBackgroundColor,
-            systemNavigationBarIconBrightness:
-                dark ? Brightness.light : Brightness.dark,
-            systemNavigationBarDividerColor: Colors.transparent,
-            systemNavigationBarContrastEnforced: false,
-          ),
+          value: systemOverlayStyleFor(context),
           child: ValueListenableBuilder<double>(
             valueListenable: DeviceInsets.top,
             child: child ?? const SizedBox.shrink(),

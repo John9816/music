@@ -139,14 +139,15 @@ void main() {
         final contrast =
             dark ? 1.05 / (luminance + .05) : (luminance + .05) / .05;
         expect(contrast, greaterThanOrEqualTo(4.5));
-        if (dark || offset <= 12) expect(status, headerBackground);
+        if (offset <= 12) expect(status, headerBackground);
         if (offset == 160) {
-          if (!dark) {
-            expect(status, isNot(background),
-                reason: 'Scrolling artwork tints the light status bar.');
+          for (final pixel in [status, toolbar]) {
+            expect(pixel.r, greaterThan(pixel.b),
+                reason: 'Scrolling red artwork tints both parts of the header.');
+            final luminance = pixel.computeLuminance();
+            expect(dark ? 1.05 / (luminance + .05) : (luminance + .05) / .05,
+                greaterThanOrEqualTo(4.5));
           }
-          expect(status, toolbar,
-              reason: 'The background continues below the system bar.');
         }
       }
       expect(tester.getTopLeft(find.text('探索')).dy, greaterThanOrEqualTo(44));

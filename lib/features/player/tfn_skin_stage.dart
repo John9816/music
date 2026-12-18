@@ -9,12 +9,12 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
-import '../../core/player/lrc_parser.dart';
 import '../../core/services/audio_spectrum_service.dart';
 import '../../core/services/skin_asset_server.dart';
 import '../../core/settings/player_appearance.dart';
 import '../../core/settings/settings_controller.dart';
 import 'folia_timeline.dart';
+import 'karaoke_lyric_text.dart';
 
 /// TuneFreeNext 4.3.7 同款播放页皮肤舞台。
 ///
@@ -76,12 +76,18 @@ class _TfnSkinStageState extends State<TfnSkinStage>
       (Platform.isAndroid || Platform.isIOS) &&
       WebViewPlatform.instance != null;
   bool get _active => widget.visible && _foreground && _visible;
+  bool get _moving =>
+      _loaded && _active && !_reduced && _player!.playbackAdvancing;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _frames = _spectrum.frames.listen((values) => _bands = values);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _foreground = state == null || state == AppLifecycleState.resumed;
+    _frames = _spectrum.frames.listen((values) {
+      if (_moving) _bands = values;
+    });
     if (_supported) {
       _bootstrapAndCreate();
     } else {
@@ -132,7 +138,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
               case 'loaded':
                 if (!_failed) {
                   _loaded = true;
-                  _enqueue();
+                  _sync();
                 }
               case 'frame':
                 if (!_failed) {
@@ -195,7 +201,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
       _player = context.read<PlayerController>()..addListener(_sync);
       _session = _player!.audioSessionIdStream.listen((_) => _sync());
       _position = _player!.positionStream.listen((_) {
-        if (!_player!.playbackAdvancing) _enqueue();
+        if (_active && !_moving) _enqueue();
       });
     }
     _sync();
@@ -217,7 +223,6 @@ class _TfnSkinStageState extends State<TfnSkinStage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.inactive) return;
     _foreground = state == AppLifecycleState.resumed;
     _sync();
   }
@@ -229,8 +234,8 @@ class _TfnSkinStageState extends State<TfnSkinStage>
       _durationMs = duration;
       _contentDirty = true;
     }
-    final animate = _active && !_failed && _web != null;
-    if (animate && _player!.playbackAdvancing) {
+    final audio = _moving;
+    if (audio) {
       _timer ??= Timer.periodic(const Duration(milliseconds: 120), (_) {
         _enqueue();
       });
@@ -238,10 +243,10 @@ class _TfnSkinStageState extends State<TfnSkinStage>
       _timer?.cancel();
       _timer = null;
     }
-    final audio = animate && !_reduced && _player!.playing;
     final key = '$audio:${_player!.audioSessionId}';
     if (key != _audioKey) {
       _audioKey = key;
+      _bands = List.filled(32, 0);
       if (audio) {
         unawaited(_spectrum.start(_player!.audioSessionId ?? 0));
       } else {
@@ -271,7 +276,7 @@ class _TfnSkinStageState extends State<TfnSkinStage>
         final clock = <String, Object>{
           'position': player.position.inMilliseconds,
           'duration': player.duration?.inMilliseconds ?? 0,
-          'playing': player.playbackAdvancing,
+          'playing': _moving,
           'active': _active && !_failed,
           'reduceMotion': _reduced,
           'bands': bands,
@@ -375,6 +380,8 @@ class _TfnSkinStageState extends State<TfnSkinStage>
 
   @override
   Widget build(BuildContext context) {
+    final advancing =
+        context.select<PlayerController, bool>((p) => p.playbackAdvancing);
     return Stack(fit: StackFit.expand, children: [
       if (_web != null && !_failed)
         IgnorePointer(
@@ -402,25 +409,20 @@ class _TfnSkinStageState extends State<TfnSkinStage>
                   padding:
                       const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    StreamBuilder<Duration>(
-                      stream: _player?.positionStream,
-                      initialData: _player?.position,
-                      builder: (context, snapshot) {
-                        final position = snapshot.data ?? Duration.zero;
-                        final line = parseLrc(widget.lrc)
-                            .where((line) => line.time <= position)
-                            .lastOrNull;
-                        return Text(line?.text ?? widget.song.name,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                                fontSize: _fontSize.toDouble(),
-                                fontWeight: FontWeight.values[
-                                    ((_fontWeight ~/ 100) - 1).clamp(0, 8)],
-                                color: Colors.white,
-                                height: 1.4));
-                      },
-                    ),
-                    if (!_failed) ...[
+                    SkinLyricCaption(
+                        key: ValueKey((widget.song.source, widget.song.id)),
+                        title: widget.song.name,
+                        lrc: widget.lrc,
+                        playing: advancing && _active,
+                        positions: _player!.positionStream,
+                        position: _player!.position,
+                        style: TextStyle(
+                            fontSize: _fontSize.toDouble(),
+                            fontWeight: FontWeight
+                                .values[((_fontWeight ~/ 100) - 1).clamp(0, 8)],
+                            color: Colors.white,
+                            height: 1.4)),
+                    if (!_failed && !_reduced && _active) ...[
                       const SizedBox(height: 16),
                       const SizedBox(
                           width: 22,

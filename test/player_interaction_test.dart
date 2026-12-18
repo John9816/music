@@ -216,7 +216,9 @@ void main() {
     await _openPlaybackSettings(tester);
     await tester.tap(find.text('睡眠定时'));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('定时关闭'), findsOneWidget);
+    await tester.tap(find.byTooltip('选择时长'));
+    await tester.pumpAndSettle();
     for (final label in [
       '5 分钟后暂停',
       '15 分钟后暂停',
@@ -235,6 +237,8 @@ void main() {
     final harness = await _pumpPlayer(tester);
     await _openPlaybackSettings(tester);
     await tester.tap(find.text('睡眠定时'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择时长'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自定义'));
     await tester.pumpAndSettle();
@@ -982,6 +986,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.byTooltip('选择时长'));
+      await tester.tap(find.byTooltip('选择时长'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('60 分钟后暂停'));
       await tester.pumpAndSettle();
       expect(find.text('60 分钟后暂停').hitTestable(), findsOneWidget);
@@ -1295,10 +1302,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
         find.descendant(
-            of: find.byType(AlertDialog), matching: find.byType(TextField)),
+            of: find.byType(Dialog), matching: find.byType(TextField)),
         '今晚的歌');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('创建'));
+    await tester.tap(find.text('创建歌单'));
     await tester.pumpAndSettle();
     expect(saved, ['0', '1', '2']);
     expect(find.text('已将 3 首歌曲存为歌单“今晚的歌”'), findsOneWidget);
@@ -1335,10 +1342,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
           find.descendant(
-              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+              of: find.byType(Dialog), matching: find.byType(TextField)),
           '会话测试');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('创建'));
+      await tester.tap(find.text('创建歌单'));
       await tester.pumpAndSettle();
       expect(creating, isTrue);
       expect(saved, pauseAtCreate ? isEmpty : ['0']);

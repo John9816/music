@@ -73,6 +73,19 @@ class SettingsController extends ChangeNotifier {
   bool _animatedArtwork = true;
   bool _liquidNavigation = true;
 
+  static const playbackSpeeds = <double>[0.5, 0.75, 1, 1.25, 1.5, 2];
+  double _playbackSpeed = 1;
+  double get playbackSpeed => _playbackSpeed;
+  Future<void> rememberPlaybackSpeed(double value) async {
+    if (!playbackSpeeds.contains(value)) throw ArgumentError.value(value);
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setDouble('playback_speed', value)) {
+      throw StateError('播放速度未保存');
+    }
+    _playbackSpeed = value;
+    notifyListeners();
+  }
+
   PlayerSkin get playerSkin => _playerSkin;
   bool get fluidBackground => _fluidBackground;
   bool get animatedArtwork => _animatedArtwork;
@@ -128,6 +141,10 @@ class SettingsController extends ChangeNotifier {
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedSpeed = prefs.get('playback_speed');
+      _playbackSpeed = savedSpeed is num && playbackSpeeds.contains(savedSpeed)
+          ? savedSpeed.toDouble()
+          : 1;
       final savedSource = prefs.getString(_sourceKey);
       _source = AppConfig.browsingMusicSources.containsKey(savedSource)
           ? savedSource!
@@ -155,15 +172,11 @@ class SettingsController extends ChangeNotifier {
       _reduceMotion = prefs.getBool(_reduceMotionKey) ?? false;
       _carModeEnabled = prefs.getBool(_carModeKey) ?? false;
       _originIslandEnabled = prefs.getBool(_originIslandKey) ?? true;
-      _alertSliderPauseEnabled =
-          prefs.getBool(_alertSliderPauseKey) ?? false;
-      _autoSkipUnplayable =
-          prefs.getBool(_autoSkipUnplayableKey) ?? true;
-      _autoSourceFallback =
-          prefs.getBool(_autoSourceFallbackKey) ?? true;
+      _alertSliderPauseEnabled = prefs.getBool(_alertSliderPauseKey) ?? false;
+      _autoSkipUnplayable = prefs.getBool(_autoSkipUnplayableKey) ?? true;
+      _autoSourceFallback = prefs.getBool(_autoSourceFallbackKey) ?? true;
       _autoMix = prefs.getBool(_autoMixKey) ?? false;
-      _crossfadeArtwork =
-          prefs.getBool(_crossfadeArtworkKey) ?? true;
+      _crossfadeArtwork = prefs.getBool(_crossfadeArtworkKey) ?? true;
       _playerSkin = PlayerSkin.fromStored(prefs.getString('player_skin'));
       _skinFrameRate =
           SkinFrameRate.fromStored(prefs.getString(_skinFrameRateKey));
@@ -200,11 +213,8 @@ class SettingsController extends ChangeNotifier {
   Future<void> setCarModeEnabled(bool value) => _setBool(
       _carModeKey, value, () => _carModeEnabled, (v) => _carModeEnabled = v);
 
-  Future<void> setOriginIslandEnabled(bool value) => _setBool(
-      _originIslandKey,
-      value,
-      () => _originIslandEnabled,
-      (v) => _originIslandEnabled = v);
+  Future<void> setOriginIslandEnabled(bool value) => _setBool(_originIslandKey,
+      value, () => _originIslandEnabled, (v) => _originIslandEnabled = v);
 
   Future<void> setAlertSliderPauseEnabled(bool value) => _setBool(
       _alertSliderPauseKey,
@@ -224,14 +234,11 @@ class SettingsController extends ChangeNotifier {
       () => _autoSourceFallback,
       (v) => _autoSourceFallback = v);
 
-  Future<void> setAutoMix(bool value) => _setBool(
-      _autoMixKey, value, () => _autoMix, (v) => _autoMix = v);
+  Future<void> setAutoMix(bool value) =>
+      _setBool(_autoMixKey, value, () => _autoMix, (v) => _autoMix = v);
 
-  Future<void> setCrossfadeArtwork(bool value) => _setBool(
-      _crossfadeArtworkKey,
-      value,
-      () => _crossfadeArtwork,
-      (v) => _crossfadeArtwork = v);
+  Future<void> setCrossfadeArtwork(bool value) => _setBool(_crossfadeArtworkKey,
+      value, () => _crossfadeArtwork, (v) => _crossfadeArtwork = v);
 
   Future<void> setPlayerSkin(PlayerSkin value) async {
     if (_playerSkin == value) return;

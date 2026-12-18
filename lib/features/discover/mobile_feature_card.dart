@@ -31,7 +31,11 @@ class MobileFeatureCard extends StatelessWidget {
             '周日'
           ][date.weekday - 1]}';
     final large = MediaQuery.textScalerOf(context).scale(28) > 33.6;
-    final brand = Row(mainAxisSize: MainAxisSize.min, children: [
+    final brand = Wrap(
+      spacing: 6.5,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
       Container(
           width: 20,
           height: 20,
@@ -39,7 +43,6 @@ class MobileFeatureCard extends StatelessWidget {
               color: Colors.white, borderRadius: BorderRadius.circular(5.5)),
           child: const Icon(Icons.graphic_eq_rounded,
               size: 13.5, color: Color(0xFF262629))),
-      const SizedBox(width: 6.5),
       const Text('DuckMusic',
           style: TextStyle(
               fontSize: 12.5, height: 1.2, fontWeight: FontWeight.w700)),

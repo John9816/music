@@ -20,6 +20,8 @@ import 'package:duck_music/features/library/library_view.dart';
 import 'package:duck_music/features/profile/user_library_view.dart';
 import 'package:duck_music/features/profile/profile_view.dart';
 import 'package:duck_music/widgets/glass.dart' show GProgressBar;
+import 'package:duck_music/widgets/mobile_page_toolbar.dart';
+import 'package:duck_music/widgets/system_chrome.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +39,35 @@ void main() {
         platform: TargetPlatform.android);
     final nav = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
     expect(find.descendant(of: nav, matching: find.text('搜索')), findsNothing);
+    await tester.tap(find.byTooltip('听歌识曲'));
+    await tester.pumpAndSettle();
+    final recognize = find.text('开始听歌识曲');
+    expect(recognize, findsOneWidget);
+    Navigator.of(tester.element(recognize)).pop('晚风 测试歌手');
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+        of: find.byType(SearchView), matching: find.byType(TextField));
+    expect(tester.widget<TextField>(input.first).controller!.text, '晚风 测试歌手');
+    await tester.tap(_navigationItem(tester, '探索'));
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .widget<CustomScrollView>(
+            find.byKey(const PageStorageKey('discover-scroll')))
+        .controller!;
+    final header = find.descendant(
+        of: find.byType(MobilePageToolbar),
+        matching: find.byType(GSystemBarGlass));
+    double artwork() => tester.widget<GSystemBarGlass>(header).artwork;
+    final fixedBounds = tester.getRect(header);
+    expect(artwork(), 0);
+    scroll.jumpTo(18);
+    await tester.pump();
+    final partial = artwork();
+    expect(partial, greaterThan(0));
+    scroll.jumpTo(180);
+    await tester.pump();
+    expect(artwork(), greaterThan(partial));
+    expect(tester.getRect(header), fixedBounds);
     final search = find.byTooltip('搜索');
     expect(search, findsOneWidget);
     await tester.tap(search);

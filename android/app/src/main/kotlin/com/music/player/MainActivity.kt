@@ -25,6 +25,7 @@ class MainActivity : AudioServiceActivity() {
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var audioSpectrumBridge: AudioSpectrumBridge? = null
     private var deviceMusicBridge: DeviceMusicBridge? = null
+    private var recognitionBridge: RecognitionCaptureBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -37,6 +38,8 @@ class MainActivity : AudioServiceActivity() {
         audioSpectrumBridge = AudioSpectrumBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         deviceMusicBridge?.dispose()
         deviceMusicBridge = DeviceMusicBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        recognitionBridge?.dispose()
+        recognitionBridge = RecognitionCaptureBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         // 统一的设备家族探测，供各厂商特性共用（只读，无副作用）。
         DeviceProfileBridge.register(flutterEngine, this)
         // vivo 原子岛（notification.superx.*）本地发送通道。
@@ -178,6 +181,7 @@ class MainActivity : AudioServiceActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (recognitionBridge?.permission(requestCode) == true) return
         if (deviceMusicBridge?.onRequestPermissionsResult(requestCode) == true) return
         if (audioSpectrumBridge?.onRequestPermissionsResult(requestCode) == true) return
         if (requestCode != NOTIFICATION_PERMISSION_REQUEST_CODE) return
@@ -186,7 +190,15 @@ class MainActivity : AudioServiceActivity() {
         pendingNotificationPermissionResult = null
     }
 
+    @Deprecated("Android requires this callback for the projection consent result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        recognitionBridge?.result(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        recognitionBridge?.dispose()
+        recognitionBridge = null
         pendingInstallResult?.error("INSTALL_INTERRUPTED", "安装已中断，请重新检查更新", null)
         pendingInstallResult = null
         pendingApkPath = null
@@ -243,6 +255,8 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        recognitionBridge?.dispose()
+        recognitionBridge = null
         audioSpectrumBridge?.dispose()
         audioSpectrumBridge = null
         super.cleanUpFlutterEngine(flutterEngine)

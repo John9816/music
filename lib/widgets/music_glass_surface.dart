@@ -56,7 +56,11 @@ class MusicGlassSurface extends StatelessWidget {
         borderRadius: radius,
         child: BackdropFilter(
           enabled: useBlur,
-          filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          filter: ui.ImageFilter.blur(
+            sigmaX: 24,
+            sigmaY: 24,
+            tileMode: ui.TileMode.clamp,
+          ),
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: radius,
@@ -64,20 +68,24 @@ class MusicGlassSurface extends StatelessWidget {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: [
-                  base.withValues(alpha: opaque || !blur ? 1 : .93),
+                  base.withValues(
+                    alpha: opaque || !blur ? 1 : (dark ? .72 : .88),
+                  ),
                   (androidDark
                           ? base
                           : dark
                               ? const Color(0xFF20252C)
                               : const Color(0xFFF8FAFC))
-                      .withValues(alpha: opaque || !blur ? 1 : .86),
+                      .withValues(
+                    alpha: opaque || !blur ? 1 : (dark ? .62 : .80),
+                  ),
                 ],
               ),
               border: Border.all(
                 color: opaque
                     ? scheme.outline
                     : blur
-                        ? Colors.white.withValues(alpha: dark ? .12 : .72)
+                        ? Colors.white.withValues(alpha: dark ? .16 : .76)
                         : scheme.outlineVariant.withValues(alpha: .18),
                 width: .6,
               ),
@@ -88,10 +96,10 @@ class MusicGlassSurface extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: const [0, .10, .65, 1],
+                  stops: const [0, .14, .65, 1],
                   colors: [
                     Colors.white.withValues(
-                        alpha: opaque || !blur ? 0 : (dark ? .03 : .14)),
+                        alpha: opaque || !blur ? 0 : (dark ? .08 : .20)),
                     Colors.transparent,
                     Colors.transparent,
                     Colors.transparent,
