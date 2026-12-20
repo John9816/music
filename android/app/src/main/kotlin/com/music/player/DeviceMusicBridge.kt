@@ -84,7 +84,9 @@ class DeviceMusicBridge(private val activity: Activity, messenger: BinaryMesseng
                 val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
                     MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
-                    MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE)
+                    MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA)
                 val tracks = ArrayList<Map<String, Any>>()
                 // Include audio downloads even when their IS_MUSIC tag is unset.
                 val selection = "${MediaStore.Audio.Media.SIZE}>0 AND ${MediaStore.Audio.Media.DURATION}>0"
@@ -97,7 +99,9 @@ class DeviceMusicBridge(private val activity: Activity, messenger: BinaryMesseng
                             "artist" to (cursor.getString(2) ?: "未知歌手"),
                             "album" to (cursor.getString(3) ?: "本地音乐"),
                             "durationMs" to cursor.getLong(4),
-                            "sizeBytes" to cursor.getLong(5)))
+                            "sizeBytes" to cursor.getLong(5),
+                            "displayName" to (cursor.getString(6) ?: ""),
+                            "relativePath" to (cursor.getString(7) ?: "")))
                     }
                 } ?: throw IllegalStateException("MediaStore query unavailable")
                 main.post { if (!disposed) result.success(mapOf("granted" to true, "tracks" to tracks)) }

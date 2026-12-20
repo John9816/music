@@ -239,6 +239,8 @@ void main() {
       await _pumpPlayer(tester, const Size(390, 844));
       await tester.tap(find.byTooltip('更多'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('播放模式'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('列表循环'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('单曲循环'), findsOneWidget);

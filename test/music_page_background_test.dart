@@ -86,10 +86,12 @@ void main() {
           });
           final samples = pixels!;
           void expectContinuous(Color a, Color b) {
-            const tolerance = 2 / 255;
-            expect(a.r, closeTo(b.r, tolerance));
-            expect(a.g, closeTo(b.g, tolerance));
-            expect(a.b, closeTo(b.b, tolerance));
+            for (final channels in [(a.r, b.r), (a.g, b.g), (a.b, b.b)]) {
+              final delta =
+                  ((channels.$1 * 255).round() - (channels.$2 * 255).round())
+                      .abs();
+              expect(delta, lessThanOrEqualTo(2));
+            }
           }
 
           if (offset == 0) {

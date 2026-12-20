@@ -22,9 +22,11 @@ void main() {
 
           expect(
             scheme.primary,
-            dark && accent.id == 'inkBlue'
-                ? const Color(0xFF9DBBE0)
-                : accent.color,
+            accent.id == 'rhythmRed' && !dark
+                ? const Color(0xFFFF2D55)
+                : dark && accent.id == 'inkBlue'
+                    ? const Color(0xFF9DBBE0)
+                    : accent.color,
           );
           expect(
             _contrastRatio(scheme.primary, scheme.onPrimary),

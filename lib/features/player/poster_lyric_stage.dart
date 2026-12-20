@@ -8,6 +8,7 @@ import '../../core/settings/settings_controller.dart';
 import '../../core/settings/lyric_appearance.dart';
 import '../../core/theme/platform_motion.dart';
 import 'karaoke_lyric_text.dart';
+import '../settings/lyric_settings_view.dart';
 
 const instrumentalPosterText = '纯音乐\n请欣赏';
 
@@ -58,12 +59,28 @@ class PosterLyricStage extends StatefulWidget {
 class _PosterLyricStageState extends State<PosterLyricStage> {
   late List<LrcLine> _lines = parseLrc(widget.lrc);
   late List<LrcLine> _poster = posterLines(widget.lrc);
+  void _refresh() {
+    final edits = context.read<PlayerLyrics?>();
+    _lines = parseLrc(widget.lrc);
+    _poster = posterLines(widget.lrc);
+    if (edits != null) {
+      _lines = edits.adjust(_lines);
+      _poster = edits.adjust(_poster);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Provider.of<PlayerLyrics?>(context);
+    _refresh();
+  }
+
   @override
   void didUpdateWidget(covariant PosterLyricStage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.lrc != widget.lrc) {
-      _lines = parseLrc(widget.lrc);
-      _poster = posterLines(widget.lrc);
+      _refresh();
     }
   }
 

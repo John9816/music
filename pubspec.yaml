@@ -39,6 +39,7 @@ dependencies:
   liquid_glass_widgets: 1.17.0
   webview_flutter: 4.14.1
   record: ^6.1.2
+  wakelock_plus: ^1.7.0
 
 dev_dependencies:
   flutter_test:

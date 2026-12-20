@@ -49,6 +49,82 @@ Future<_Auth> _show(WidgetTester tester, MockClient client) async {
 }
 
 void main() {
+  testWidgets('未读分段只请求未读通知，切回全部恢复列表', (tester) async {
+    await _show(tester, MockClient((req) async {
+      final filtered = req.url.queryParameters['unreadOnly'] == 'true';
+      return _ok({
+        'page': 0,
+        'size': 20,
+        'total': filtered ? 1 : 2,
+        'items': [
+          {'id': 1, 'title': '新消息', 'read': false},
+          if (!filtered) {'id': 2, 'title': '已有消息', 'read': true}
+        ]
+      });
+    }));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('未读 (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('已有消息'), findsNothing);
+    expect(find.text('新消息'), findsOneWidget);
+    await tester.tap(find.text('全部 (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('已有消息'), findsOneWidget);
+  });
+  testWidgets('已读长通知可反复查看，正文滚动时保留关闭按钮，换号隐藏原文', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(364, 792);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final body = List.filled(100, '长消息正文').join('\n');
+    final auth = await _show(tester, MockClient((request) async {
+      expect(request.method, 'GET');
+      if (request.headers['Authorization'] == 'Bearer B') {
+        return _page('B only');
+      }
+      return _ok({
+        'page': 0,
+        'size': 20,
+        'total': 1,
+        'items': [
+          {
+            'id': 1,
+            'title': '消息详情',
+            'content': body,
+            'type': 'urgent',
+            'read': true,
+            'createdAt': '2026-11-14T10:23:00'
+          }
+        ]
+      });
+    }));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('消息详情'));
+      await tester.pumpAndSettle();
+      expect(find.text('紧急 · 2026.11.14 10:23'), findsOneWidget);
+      expect(find.text(body), findsOneWidget);
+      final close = find.text('知道了');
+      final pos = tester.getCenter(close);
+      final before = tester.getTopLeft(find.text(body));
+      await tester.drag(find.byKey(const ValueKey('notification-content')),
+          const Offset(0, -160));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text(body)).dy, lessThan(before.dy));
+      expect(tester.getCenter(close), pos);
+      if (i == 0) {
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+      }
+    }
+    auth.switchTo('B');
+    await tester.pumpAndSettle();
+    expect(find.text(body), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('B only'), findsOneWidget);
+  });
+
   test('未读总数来自独立接口，拒绝缺失数据和跨账户写入', () async {
     final requests = <http.Request>[];
     final client = ApiClient.forTesting(MockClient((request) async {
@@ -75,6 +151,7 @@ void main() {
       final page = request.url.queryParameters['page'];
       calls.add(
           '${request.method} ${request.url.path.split('/notifications').last} ${page ?? '-'}');
+      if (request.url.path.endsWith('/unread-count')) return _ok({'count': 2});
       if (page == '0') return _page('first', total: 2);
       if (page == '1' && ++pages > 1) return _page('second', page: 1, total: 2);
       if (request.method == 'POST' && ++writes > 1) {
@@ -95,13 +172,18 @@ void main() {
     expect(find.text('second'), findsOneWidget);
     expect(find.text('加载更多'), findsNothing);
     await tap(find.text('first'));
+    expect(find.byKey(const ValueKey('notification-detail')), findsOneWidget);
+    await tap(find.text('知道了'));
     expect(find.byIcon(Icons.circle), findsNWidgets(2));
     await tap(find.text('first'));
+    expect(find.byKey(const ValueKey('notification-detail')), findsOneWidget);
+    await tap(find.text('知道了'));
     expect(find.byIcon(Icons.circle), findsOneWidget);
     await tap(find.byIcon(Icons.done_all_rounded));
     expect(find.byIcon(Icons.circle), findsNothing);
     expect(calls, [
       'GET  0',
+      'GET /unread-count -',
       'GET  1',
       'GET  1',
       'POST /1/read -',

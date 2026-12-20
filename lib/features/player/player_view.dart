@@ -6,6 +6,16 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter/services.dart';
+// Supplied by the existing video playback dependency.
+// ignore: depend_on_referenced_packages
+import 'package:wakelock_plus/wakelock_plus.dart';
+import '../../core/api/music_api.dart';
+import '../../core/api/music_social_api.dart';
+import '../../core/models/playlist.dart';
+import '../../core/services/floating_lyrics_service.dart';
+import '../playlists/playlist_detail_view.dart';
+import '../settings/floating_lyrics_view.dart';
 
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
@@ -42,6 +52,8 @@ import 'equalizer_view.dart';
 import '../roaming/roaming_view.dart';
 import '../../core/player/roaming_controller.dart';
 import '../../core/settings/player_appearance.dart';
+
+part 'android_player_panels.dart';
 
 enum _PlayerPane { lyrics, queue }
 
@@ -245,13 +257,15 @@ class _PlayerViewState extends State<PlayerView>
                       ),
                     ],
                   )
-                : _MobilePlayer(
-                    song: current,
-                    onDismissDragStart: _startDismissDrag,
-                    onDismissDragUpdate: _updateDismissDrag,
-                    onDismissDragEnd: _endDismissDrag,
-                    onDismissDragCancel: _returnFromDismissDrag,
-                  ),
+                : ChangeNotifierProvider.value(
+                    value: PlayerLyrics.forSong(current),
+                    child: _MobilePlayer(
+                      song: current,
+                      onDismissDragStart: _startDismissDrag,
+                      onDismissDragUpdate: _updateDismissDrag,
+                      onDismissDragEnd: _endDismissDrag,
+                      onDismissDragCancel: _returnFromDismissDrag,
+                    )),
           ),
         ],
       ),
@@ -483,6 +497,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
 
   @override
   void dispose() {
+    _display.restore();
     _lyricsTransition.dispose();
     _pageController.dispose();
     _castService.dispose();
@@ -538,8 +553,9 @@ class _MobilePlayerState extends State<_MobilePlayer>
               primary: const Color(0xffc5dcee),
             ),
           );
+    final edits = context.watch<PlayerLyrics>();
     final state = context.select<PlayerController, (String, String?)>(
-      (player) => (player.lyric, player.error),
+      (player) => (edits.candidate ?? player.lyric, player.error),
     );
     final systemBackground = lightCover
         ? original.colorScheme.surfaceContainerLowest
@@ -569,7 +585,8 @@ class _MobilePlayerState extends State<_MobilePlayer>
                 else
                   ReferenceArtworkBackground(
                       coverUrl: widget.song.album.picUrl,
-                      androidPoster: android && skin == PlayerSkin.poster && !queue,
+                      androidPoster:
+                          android && skin == PlayerSkin.poster && !queue,
                       showingLyrics: lyrics,
                       poster: android && (lyrics || queue) ||
                           skin == PlayerSkin.poster && !lyrics),
@@ -842,158 +859,212 @@ class _MobilePlayerState extends State<_MobilePlayer>
     }
   }
 
+  final _display = _PlayerDisplay();
+
   Future<void> _showMore() async {
     final player = context.read<PlayerController>();
     final settings = context.read<SettingsController>();
     final android = PlatformMotion.isAndroid(context);
     final hasRoaming = context.read<RoamingController?>() != null;
     final overlayContext = Navigator.of(context, rootNavigator: true).context;
-    final action = await showPlayerSheet<String>(
-      overlayContext,
-      fraction: .805,
-      builder: (sheet) {
-        Widget item(String value, IconData icon, String label,
-            {String? subtitle}) {
-          return ListTile(
-            minTileHeight: 52,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            leading: Icon(icon, size: 23),
-            title: Text(label, style: const TextStyle(fontSize: 16)),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (subtitle != null)
-                Text(subtitle, style: const TextStyle(color: Colors.white60)),
-              const Icon(Icons.chevron_right_rounded, size: 20),
-            ]),
-            onTap: () => Navigator.of(sheet).pop(value),
-          );
-        }
+    var action = android
+        ? await showPlayerSheet<String>(context,
+            fraction: .805, builder: (_) => _MorePanel(display: _display))
+        : await showPlayerSheet<String>(
+            overlayContext,
+            fraction: .805,
+            builder: (sheet) {
+              Widget item(String value, IconData icon, String label,
+                  {String? subtitle}) {
+                return ListTile(
+                  minTileHeight: 52,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: Icon(icon, size: 23),
+                  title: Text(label, style: const TextStyle(fontSize: 16)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (subtitle != null)
+                      Text(subtitle,
+                          style: const TextStyle(color: Colors.white60)),
+                    const Icon(Icons.chevron_right_rounded, size: 20),
+                  ]),
+                  onTap: () => Navigator.of(sheet).pop(value),
+                );
+              }
 
-        Widget section(String label) => Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(label,
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: TypeScale.medium,
-                        color: Theme.of(sheet).colorScheme.onSurfaceVariant)),
-              ),
-            );
-
-        return SafeArea(
-          top: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(sheet).height * .84),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              MusicSheetHeader(
-                title: widget.song.name,
-                subtitle: widget.song.artistNames,
-                subtitleWidget: ArtistNamesLink(
-                  artists: widget.song.artists,
-                  source: widget.song.source,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                leading: AsyncCover(
-                    url: widget.song.album.picUrl, size: 48, radius: 10),
-                closeLabel: '关闭播放菜单',
-              ),
-              const Divider(height: 1),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      child: Row(children: [
-                        for (final action in const [
-                          ('playlist', Icons.playlist_add_rounded, '添加到歌单'),
-                          ('song', Icons.download_rounded, '下载歌曲'),
-                          ('sleep', Icons.timer_outlined, '睡眠定时'),
-                        ])
-                          Expanded(
-                              child: Padding(
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 4),
-                                  child: Material(
-                                      color: playerCardColor,
-                                      borderRadius: BorderRadius.circular(16),
-                                      child: InkWell(
-                                          borderRadius:
-                                              BorderRadius.circular(16),
-                                          onTap: () => Navigator.of(sheet)
-                                              .pop(action.$1),
-                                          child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      vertical: 12),
-                                              child: Column(children: [
-                                                Icon(action.$2),
-                                                const SizedBox(height: 6),
-                                                Text(action.$3,
-                                                    style: const TextStyle(
-                                                        fontSize: 13))
-                                              ])))))),
-                      ]),
+              Widget section(String label) => Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(label,
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: TypeScale.medium,
+                              color: Theme.of(sheet)
+                                  .colorScheme
+                                  .onSurfaceVariant)),
                     ),
-                    section('播放设置'),
-                    Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Material(
-                            color: playerCardColor,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Column(children: [
-                              Selector<PlayerController, PlaybackMode>(
-                                selector: (_, player) => player.playbackMode,
-                                builder: (_, mode, control) => ListTile(
-                                  minTileHeight: 52,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 20),
-                                  leading: Icon(mode.icon, size: 23),
-                                  title: const Text('播放模式'),
-                                  subtitle: Text(mode.label),
-                                  trailing: control,
+                  );
+
+              return SafeArea(
+                top: false,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(sheet).height * .84),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    MusicSheetHeader(
+                      title: widget.song.name,
+                      subtitle: widget.song.artistNames,
+                      subtitleWidget: ArtistNamesLink(
+                        artists: widget.song.artists,
+                        source: widget.song.source,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      leading: AsyncCover(
+                          url: widget.song.album.picUrl, size: 48, radius: 10),
+                      closeLabel: '关闭播放菜单',
+                    ),
+                    const Divider(height: 1),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            child: Row(children: [
+                              for (final action in const [
+                                (
+                                  'playlist',
+                                  Icons.playlist_add_rounded,
+                                  '添加到歌单'
                                 ),
-                                child: const PlaybackModeButton(),
-                              ),
-                              item('speed', Icons.speed_rounded, '播放速度',
-                                  subtitle: '${player.playbackSpeed}×'),
-                              item('eq', Icons.equalizer_rounded, '均衡器'),
-                              item('skin', Icons.palette_outlined, '播放页皮肤',
-                                  subtitle: settings.playerSkin.label),
-                              item(
-                                  'spectrum', Icons.graphic_eq_rounded, '频谱视图'),
-                              if (hasRoaming)
-                                item('roaming', Icons.auto_awesome, '音乐漫游'),
-                            ]))),
-                    const Divider(height: 20, indent: 20, endIndent: 20),
-                    section('歌曲与设备'),
-                    Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Material(
-                            color: playerCardColor,
-                            borderRadius: BorderRadius.circular(16),
-                            child: Column(children: [
-                              item(
-                                  'device',
-                                  android
-                                      ? Icons.speaker_group_outlined
-                                      : Icons.airplay_rounded,
-                                  android ? '蓝牙与投屏' : 'AirPlay 或蓝牙'),
-                              item('info', Icons.info_outline_rounded, '歌曲百科'),
-                            ]))),
+                                ('song', Icons.download_rounded, '下载歌曲'),
+                                ('sleep', Icons.timer_outlined, '睡眠定时'),
+                              ])
+                                Expanded(
+                                    child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 4),
+                                        child: Material(
+                                            color: playerCardColor,
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            child: InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(16),
+                                                onTap: () => Navigator.of(sheet)
+                                                    .pop(action.$1),
+                                                child: Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        vertical: 12),
+                                                    child: Column(children: [
+                                                      Icon(action.$2),
+                                                      const SizedBox(height: 6),
+                                                      Text(action.$3,
+                                                          style:
+                                                              const TextStyle(
+                                                                  fontSize: 13))
+                                                    ])))))),
+                            ]),
+                          ),
+                          section('播放设置'),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              child: Material(
+                                  color: playerCardColor,
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Column(children: [
+                                    Selector<PlayerController, PlaybackMode>(
+                                      selector: (_, player) =>
+                                          player.playbackMode,
+                                      builder: (_, mode, control) => ListTile(
+                                        minTileHeight: 52,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                                horizontal: 20),
+                                        leading: Icon(mode.icon, size: 23),
+                                        title: const Text('播放模式'),
+                                        subtitle: Text(mode.label),
+                                        trailing: control,
+                                      ),
+                                      child: const PlaybackModeButton(),
+                                    ),
+                                    item('speed', Icons.speed_rounded, '播放速度',
+                                        subtitle: '${player.playbackSpeed}×'),
+                                    item('eq', Icons.equalizer_rounded, '均衡器'),
+                                    item(
+                                        'skin', Icons.palette_outlined, '播放页皮肤',
+                                        subtitle: settings.playerSkin.label),
+                                    item('spectrum', Icons.graphic_eq_rounded,
+                                        '频谱视图'),
+                                    if (hasRoaming)
+                                      item('roaming', Icons.auto_awesome,
+                                          '音乐漫游'),
+                                  ]))),
+                          const Divider(height: 20, indent: 20, endIndent: 20),
+                          section('歌曲与设备'),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 18),
+                              child: Material(
+                                  color: playerCardColor,
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Column(children: [
+                                    item(
+                                        'device',
+                                        android
+                                            ? Icons.speaker_group_outlined
+                                            : Icons.airplay_rounded,
+                                        android ? '蓝牙与投屏' : 'AirPlay 或蓝牙'),
+                                    item('info', Icons.info_outline_rounded,
+                                        '歌曲百科'),
+                                  ]))),
+                        ]),
+                      ),
+                    ),
                   ]),
                 ),
-              ),
-            ]),
-          ),
-        );
-      },
-    );
+              );
+            },
+          );
+    if (mounted && action == 'audio') {
+      action = await showPlayerSheet<String>(context,
+          fraction: .72, builder: (_) => const _AudioPanel());
+    }
     if (!mounted || action == null) return;
     switch (action) {
+      case 'quality':
+        await _showPlaybackQualitySheet(context);
+      case 'lyrics':
+        await showPlayerLyricSettings(context);
+      case 'floating':
+        await Navigator.of(context).push(
+            buildAppRoute<void>(context, (_) => const FloatingLyricsView()));
+      case 'artist':
+        await openArtistInfo(context,
+            artists: widget.song.artists, source: widget.song.source);
+      case 'album':
+        final song = widget.song;
+        final album = song.album;
+        await Navigator.of(context).push(buildAppRoute<void>(
+            context,
+            (_) => PlaylistDetailView(
+                kind: PlaylistDetailKind.album,
+                playlist: Playlist(
+                    id: album.id,
+                    name: album.name,
+                    source: song.source,
+                    coverUrl: album.picUrl),
+                loader: () => MusicApi()
+                    .getAlbumDetail(album.detailId, source: song.source))));
+      case 'share':
+        await _shareFromPlayer(context, widget.song);
+      case 'rotate':
+        await _display.rotate(MediaQuery.orientationOf(context));
       case 'speed':
         const rates = SettingsController.playbackSpeeds;
         var rate = player.playbackSpeed;
@@ -1657,9 +1728,18 @@ class _PosterNextLine extends StatefulWidget {
 
 class _PosterNextLineState extends State<_PosterNextLine> {
   late List<LrcLine> _lines = _parse();
-  List<LrcLine> _parse() => widget.androidPoster
-      ? posterLines(widget.lrc)
-      : parseLrc(widget.lrc);
+  List<LrcLine> _parse() =>
+      context.read<PlayerLyrics?>()?.adjust(widget.androidPoster
+          ? posterLines(widget.lrc)
+          : parseLrc(widget.lrc)) ??
+      parseLrc(widget.lrc);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    Provider.of<PlayerLyrics?>(context);
+    _lines = _parse();
+  }
+
   @override
   void didUpdateWidget(covariant _PosterNextLine oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -3144,7 +3224,10 @@ class _LyricViewState extends State<_LyricView> {
 
   Future<void> _seekToLine(int index) async {
     _scrollResumeTimer?.cancel();
-    await context.read<PlayerController>().seek(_lines[index].time);
+    final target = _lines[index].time;
+    await context
+        .read<PlayerController>()
+        .seek(target.isNegative ? Duration.zero : target);
     if (mounted) _resumeFollowing();
   }
 
@@ -3210,16 +3293,20 @@ class _LyricViewState extends State<_LyricView> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    _lines = parseLrc(widget.lrc);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final edits = Provider.of<PlayerLyrics?>(context);
+    _lines = edits?.adjust(parseLrc(widget.lrc)) ?? parseLrc(widget.lrc);
+    _layoutSignature = null;
+    _lastCurrentLine = -1;
   }
 
   @override
   void didUpdateWidget(covariant _LyricView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.lrc != widget.lrc) {
-      _lines = parseLrc(widget.lrc);
+      _lines = context.read<PlayerLyrics?>()?.adjust(parseLrc(widget.lrc)) ??
+          parseLrc(widget.lrc);
       _layoutSignature = null;
       _lastCurrentLine = -1;
       _userScrolling = false;
@@ -3577,8 +3664,7 @@ class _LyricFloatingActionPill extends StatelessWidget {
               label: '歌词设置',
               excludeSemantics: true,
               child: GPressScale(
-                onTap: () => showPlayerSheet<void>(context,
-                    fraction: .786, builder: (_) => const LyricSettingsView()),
+                onTap: () => showPlayerLyricSettings(context),
                 borderRadius: const BorderRadius.horizontal(
                   left: Radius.circular(18),
                 ),

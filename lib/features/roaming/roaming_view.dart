@@ -30,6 +30,70 @@ Future<void> showMusicRoaming(BuildContext context,
           autoStart: autoStart));
 }
 
+/// Home recommendations use the same feed as the picker, without opening it first.
+Future<void> startMusicRoaming(BuildContext context, {String? modeId}) async {
+  if (ModalRoute.of(context)?.isCurrent == false) return;
+  var auth = context.read<AuthController?>();
+  if (auth?.isLoggedIn != true) {
+    await Navigator.of(context)
+        .push(buildAppRoute(context, (_) => const LoginView()));
+    if (!context.mounted) return;
+    auth = context.read<AuthController?>();
+    if (auth?.isLoggedIn != true) return;
+  }
+  final controller = context.read<RoamingController?>();
+  if (controller == null) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text('音乐漫游暂不可用，请稍后重试')));
+    return;
+  }
+  if (controller.loading) return;
+  final generation = auth!.sessionGeneration;
+  final page = ModalRoute.of(context);
+  final root = Navigator.of(context, rootNavigator: true);
+  final rootPage = _rootRoamingPageRoute(context, root);
+  var started = controller.active &&
+      controller.session.modeId == modeId &&
+      controller.error == null;
+  if (!started) {
+    try {
+      started = await controller.start(modeId: modeId);
+    } catch (_) {
+      /* Stay on the requesting page and report the source failure. */
+    }
+  }
+  if (!context.mounted ||
+      !root.mounted ||
+      !identical(auth, context.read<AuthController?>()) ||
+      !auth.isLoggedIn ||
+      generation != auth.sessionGeneration ||
+      !TickerMode.valuesOf(context).enabled ||
+      page?.isCurrent != true ||
+      rootPage?.isCurrent != true) {
+    return;
+  }
+  if (!started) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(controller.error ?? '暂时无法开始漫游，请检查黑源授权后重试')));
+    return;
+  }
+  root.push(
+      buildPlayerRoute(reducedMotion: MediaQuery.disableAnimationsOf(context)));
+}
+
+ModalRoute<dynamic>? _rootRoamingPageRoute(
+    BuildContext context, NavigatorState root) {
+  var route = ModalRoute.of(context);
+  context.visitAncestorElements((element) {
+    if (element is StatefulElement && element.state is NavigatorState) {
+      if (identical(element.state, root)) return false;
+      route = ModalRoute.of(element) ?? route;
+    }
+    return true;
+  });
+  return route;
+}
+
 class RoamingView extends StatefulWidget {
   const RoamingView(
       {super.key,
@@ -327,7 +391,9 @@ class _RoamingViewState extends State<RoamingView> {
 }
 
 class RoamingSection extends StatefulWidget {
-  const RoamingSection({super.key});
+  const RoamingSection(
+      {super.key, this.showHeading = true, this.compact = false});
+  final bool showHeading, compact;
   @override
   State<RoamingSection> createState() => _RoamingSectionState();
 }
@@ -366,17 +432,8 @@ class _RoamingSectionState extends State<RoamingSection> {
     _startControllerError = null;
   }
 
-  ModalRoute<dynamic>? _rootPageRoute(NavigatorState root) {
-    var route = ModalRoute.of(context);
-    context.visitAncestorElements((element) {
-      if (element is StatefulElement && element.state is NavigatorState) {
-        if (identical(element.state, root)) return false;
-        route = ModalRoute.of(element) ?? route;
-      }
-      return true;
-    });
-    return route;
-  }
+  ModalRoute<dynamic>? _rootPageRoute(NavigatorState root) =>
+      _rootRoamingPageRoute(context, root);
 
   Future<void> _startScene(String? modeId) async {
     if (_starting) return;
@@ -449,32 +506,40 @@ class _RoamingSectionState extends State<RoamingSection> {
     final busy = controller.loading || _starting;
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        padding: widget.compact
+            ? const EdgeInsets.symmetric(horizontal: 18)
+            : const EdgeInsets.fromLTRB(20, 16, 20, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            const Expanded(
-                child: Text('音乐漫游',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
-            TextButton(
-                onPressed:
-                    android && busy ? null : () => showMusicRoaming(context),
-                child: Text(controller.active ? controller.modeName : '全部场景')),
-          ]),
-          const SizedBox(height: 12),
+          if (widget.showHeading) ...[
+            Row(children: [
+              const Expanded(
+                  child: Text('音乐漫游',
+                      style: TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w600))),
+              TextButton(
+                  onPressed:
+                      android && busy ? null : () => showMusicRoaming(context),
+                  child:
+                      Text(controller.active ? controller.modeName : '全部场景')),
+            ]),
+            const SizedBox(height: 12),
+          ],
           LayoutBuilder(builder: (context, c) {
-            const preferred = ['助眠', '通勤', '健身', 'EMO', '驾车', 'DJ', '抖音'];
-            final modes = [
-              for (final word in preferred)
+            final preferred = widget.compact
+                ? ['抖音', '驾车', '图书馆', '助眠', '通勤', '健身', 'EMO', 'DJ']
+                : ['助眠', '通勤', '健身', 'EMO', '驾车', 'DJ', '抖音'];
+            final candidates = [
+              for (final word in preferred.take(7))
                 ...controller.modes
                     .where((m) =>
                         m.name.toUpperCase().contains(word.toUpperCase()))
                     .take(1),
+              ...controller.modes,
             ];
-            final used = modes.map((m) => m.id).toSet();
-            modes.addAll(controller.modes
-                .where((m) => used.add(m.id))
-                .take(7 - modes.length));
+            final seen = <String>{};
+            final unique = candidates.where((mode) => seen.add(mode.id));
+            // Listen-now is the full roaming catalogue, not a seven-scene preview.
+            final modes = (widget.compact ? unique : unique.take(7)).toList();
 
             final labels = [
               '为你推荐',
@@ -486,6 +551,9 @@ class _RoamingSectionState extends State<RoamingSection> {
                 child: Row(children: [
                   for (var i = 0; i < labels.length; i++)
                     SizedBox(
+                        key: ValueKey(i == 0
+                            ? 'roaming-personal-recommendation'
+                            : 'roaming-scene-${modes.isNotEmpty ? modes[i - 1].id : "choose"}'),
                         width: 88,
                         child: GPressScale(
                             onTap: busy
@@ -505,8 +573,10 @@ class _RoamingSectionState extends State<RoamingSection> {
                                     }
                                   },
                             child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 10, horizontal: 4),
+                                padding: widget.compact
+                                    ? const EdgeInsets.only(right: 10)
+                                    : const EdgeInsets.symmetric(
+                                        vertical: 10, horizontal: 4),
                                 decoration: BoxDecoration(
                                     color: android &&
                                             controller.active &&
@@ -520,7 +590,40 @@ class _RoamingSectionState extends State<RoamingSection> {
                                         : Colors.transparent,
                                     borderRadius: BorderRadius.circular(12)),
                                 child: Column(children: [
-                                  if (android &&
+                                  if (widget.compact)
+                                    Container(
+                                      width: 78,
+                                      height: 78,
+                                      decoration: BoxDecoration(
+                                        color: i == 0
+                                            ? const Color(0xFF1C1C1E)
+                                            : scheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: _starting &&
+                                              _startingMode ==
+                                                  (i > 0 && modes.isNotEmpty
+                                                      ? modes[i - 1].id
+                                                      : null)
+                                          ? const SizedBox.square(
+                                              dimension: 23,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2))
+                                          : Icon(
+                                              _sceneIcon(
+                                                  i == 0
+                                                      ? 'recommended'
+                                                      : labels[i],
+                                                  i > 0 && modes.isNotEmpty
+                                                      ? modes[i - 1].id
+                                                      : null),
+                                              size: 40,
+                                              color: i == 0
+                                                  ? Colors.white
+                                                  : scheme.onSurface),
+                                    )
+                                  else if (android &&
                                       _starting &&
                                       _startingMode ==
                                           (i > 0 && modes.isNotEmpty
@@ -557,7 +660,7 @@ class _RoamingSectionState extends State<RoamingSection> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                          fontSize: 12,
+                                          fontSize: widget.compact ? 13 : 12,
                                           color: Theme.of(context)
                                               .colorScheme
                                               .onSurfaceVariant)),
@@ -600,6 +703,7 @@ IconData _sceneIcon(String name, String? id) {
   if (matches(['健身', '运动', 'workout', 'fitness', 'gym'])) {
     return Icons.fitness_center;
   }
+  if (matches(['图书馆', 'library', '阅读'])) return Icons.local_library_outlined;
   if (matches(['驾车', '驾驶', 'drive', 'driving'])) return Icons.directions_car;
   if (matches(['emo', '情绪', '伤感'])) return Icons.dark_mode;
   if (matches(['dj', '电音', 'dance'])) return Icons.graphic_eq;

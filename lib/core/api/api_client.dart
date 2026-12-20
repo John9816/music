@@ -26,15 +26,25 @@ class ApiException implements Exception {
 /// 带浏览器 UA/Referer，解析 {code, message, data} 响应外壳。
 /// 所有请求带超时 + 中文错误提示，避免网络异常时界面无限转圈。
 class ApiClient {
-  ApiClient._() : _client = http.Client();
+  ApiClient._()
+      : _client = http.Client(),
+        _now = DateTime.now;
 
-  ApiClient.forTesting(this._client);
+  ApiClient.forTesting(this._client, {DateTime Function()? now})
+      : _now = now ?? DateTime.now;
 
   static final ApiClient instance = ApiClient._();
 
   static const Duration timeout = Duration(seconds: 10);
 
   final http.Client _client;
+  final DateTime Function() _now;
+  static const _catalogTtl = Duration(minutes: 2);
+  static const _catalogCapacity = 64;
+  final Map<Uri, ({DateTime expires, Map<String, dynamic> data})>
+      _catalogCache = {};
+  final Map<Uri, Future<Map<String, dynamic>>> _catalogPending = {};
+  final Map<String, DateTime> _catalogCooldowns = {};
   String? bearerToken;
   Future<void> Function()? onUnauthorized;
 
@@ -59,28 +69,84 @@ class ApiClient {
   /// First-party public catalogs must never inherit application credentials
   /// or trigger session renewal on an upstream 401.
   Future<Map<String, dynamic>> getPublicCatalog(Uri uri) async {
-    final qqSearch = uri.host == 'c.y.qq.com' &&
-        uri.path == '/soso/fcgi-bin/search_for_qq_cp';
-    if (qqSearch && (_qqSearchCooldown?.elapsed.inSeconds ?? 60) < 60) {
-      throw ApiException('QQ 搜索暂时不可用');
+    _validateCatalogUri(uri);
+    final now = _now();
+    final cached = _catalogCache.remove(uri);
+    if (cached != null && now.isBefore(cached.expires)) {
+      _catalogCache[uri] = cached;
+      return cached.data;
     }
+    final pending = _catalogPending[uri];
+    if (pending != null) return pending;
+    final endpoint = '${uri.host}${uri.path}';
+    final cooldown = _catalogCooldowns[endpoint];
+    if (cooldown != null && now.isBefore(cooldown)) {
+      throw ApiException('官方曲库暂时不可用，请稍后重试');
+    }
+    final future = _loadCatalog(uri, endpoint);
+    _catalogPending[uri] = future;
+    return future;
+  }
+
+  Future<Map<String, dynamic>> _loadCatalog(Uri uri, String endpoint) async {
     try {
       final data = await _fetchCatalog(uri);
-      if (qqSearch) {
-        _qqSearchCooldown = null;
+      // A private/deleted QQ playlist is a content error, not an endpoint
+      // outage. Do not cache it or suppress unrelated public playlists.
+      if (uri.host == 'c.y.qq.com' &&
+          (uri.path == '/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg' ||
+              uri.path == '/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg') &&
+          (data['code'] != 0 || data['subcode'] != 0)) {
+        return data;
       }
+      if (data['code'] == 0 ||
+          data['code'] == 200 ||
+          (uri.host == 'nplserver.kuwo.cn' &&
+              uri.path == '/pl.svc' &&
+              data['result'] == 'ok')) {
+        _catalogCooldowns.remove(endpoint);
+        _catalogCache
+            .removeWhere((_, entry) => !_now().isBefore(entry.expires));
+        if (_catalogCache.length >= _catalogCapacity) {
+          _catalogCache.remove(_catalogCache.keys.first);
+        }
+        final frozen = _freezeCatalog(data) as Map<String, dynamic>;
+        _catalogCache[uri] = (expires: _now().add(_catalogTtl), data: frozen);
+        return frozen;
+      }
+      _cooldownCatalog(uri, endpoint);
       return data;
     } on Exception {
-      if (qqSearch) {
-        _qqSearchCooldown = Stopwatch()..start();
-      }
+      _cooldownCatalog(uri, endpoint);
       rethrow;
+    } finally {
+      _catalogPending.remove(uri);
     }
   }
 
-  Stopwatch? _qqSearchCooldown;
+  void _cooldownCatalog(Uri uri, String endpoint) {
+    _catalogCooldowns.removeWhere((_, until) => !_now().isBefore(until));
+    if (_catalogCooldowns.length >= _catalogCapacity) {
+      _catalogCooldowns.remove(_catalogCooldowns.keys.first);
+    }
+    final qqSearch = uri.host == 'c.y.qq.com' &&
+        uri.path == '/soso/fcgi-bin/search_for_qq_cp';
+    _catalogCooldowns[endpoint] =
+        _now().add(Duration(seconds: qqSearch ? 60 : 15));
+  }
 
-  Future<Map<String, dynamic>> _fetchCatalog(Uri uri) async {
+  static Object? _freezeCatalog(Object? value) {
+    if (value is Map<String, dynamic>) {
+      return Map<String, dynamic>.unmodifiable(
+          value.map((key, item) => MapEntry(key, _freezeCatalog(item))));
+    }
+    if (value is List) {
+      return List<dynamic>.unmodifiable(value.map(_freezeCatalog));
+    }
+    return value;
+  }
+
+  void _validateCatalogUri(Uri uri) {
     if (uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.port != 443 ||
@@ -89,10 +155,14 @@ class ApiClient {
           'c.y.qq.com',
           'u.y.qq.com',
           'search.kuwo.cn',
-          'wapi.kuwo.cn'
+          'wapi.kuwo.cn',
+          'nplserver.kuwo.cn'
         }.contains(uri.host)) {
       throw ArgumentError.value(uri.host, 'catalog host');
     }
+  }
+
+  Future<Map<String, dynamic>> _fetchCatalog(Uri uri) async {
     final request = http.Request('GET', uri)..followRedirects = false;
     request.headers['Accept'] = 'application/json';
     if (uri.host == 'c.y.qq.com' || uri.host == 'u.y.qq.com') {

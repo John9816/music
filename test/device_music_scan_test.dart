@@ -29,7 +29,7 @@ Map<String, dynamic> track(int id, {String title = '本地歌曲'}) => {
       'artist': '本地歌手',
       'album': '本地专辑',
       'durationMs': 120000,
-      'sizeBytes': 12345,
+      'sizeBytes': 123456,
     };
 
 void main() {
@@ -50,8 +50,13 @@ void main() {
 
   test('scans metadata and content URIs without copying device files',
       () async {
-    library.result =
-        DeviceMusicSnapshot(granted: true, tracks: [track(1), track(1)]);
+    library.result = DeviceMusicSnapshot(granted: true, tracks: [
+      track(1),
+      track(1),
+      {...track(2), 'sizeBytes': 12345},
+      {...track(3), 'relativePath': 'Music/.hidden/'},
+      {...track(4), 'relativePath': 'Recordings/'}
+    ]);
     await service.scanDevice();
     expect(service.songs, hasLength(1));
     final song = service.songs.single;

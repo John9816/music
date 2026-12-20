@@ -29,6 +29,21 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        DailyRecommendationReceiver.register(this, flutterEngine)
+        val connectivity = applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "duckmusic/downloads")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "isWifi") {
+                    val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                    result.success(caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+                } else result.notImplemented()
+            }
+        if (!flutterEngine.plugins.has(FloatingLyricsPlugin::class.java)) {
+            flutterEngine.plugins.add(FloatingLyricsPlugin())
+        }
+        if (!flutterEngine.plugins.has(SessionEqualizerPlugin::class.java)) {
+            flutterEngine.plugins.add(SessionEqualizerPlugin())
+        }
         // Draw edge-to-edge so Flutter's SystemUiMode.edgeToEdge takes effect and
         // MediaQuery padding accurately reports status bar / gesture / cutout insets.
         // Without this the window still fits system bars, which hides content behind

@@ -1,16 +1,33 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/app_config.dart';
 import '../../core/services/app_update_service.dart';
 import '../../widgets/glass.dart';
+import '../profile/legal_document_view.dart';
 import 'settings_components.dart';
 
 class AboutView extends StatefulWidget {
   const AboutView({super.key});
+
+  static Future<void> showLicenses(BuildContext context) async {
+    final full = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withAlpha(125),
+      builder: (_) => const _LicenseSheet(),
+    );
+    if (full == true && context.mounted) {
+      showLicensePage(context: context, applicationName: 'DuckMusic');
+    }
+  }
 
   @override
   State<AboutView> createState() => _AboutViewState();
@@ -23,6 +40,16 @@ class _AboutViewState extends State<AboutView> {
   String _updateText = '点击检查新版本';
   String _serviceStatus = '检查中';
   AppInstallIdentity? _identity;
+  bool _identityLoaded = false;
+  bool _checkingService = false;
+  final _events = <String>[];
+
+  // Only record local labels and numbers, never response bodies or errors.
+  void _record(String event) {
+    if (_events.length >= 30) _events.removeAt(0);
+    _events.add('${DateTime.now().toIso8601String()}  $event');
+  }
+
   /// 当前正在进行更新的服务实例，取消下载必须作用于同一个实例。
   AppUpdateService? _activeUpdateService;
 
@@ -38,11 +65,18 @@ class _AboutViewState extends State<AboutView> {
     super.initState();
     _checkService();
     AppUpdateService.androidIdentity().then((value) {
-      if (mounted) setState(() => _identity = value);
+      if (!mounted) return;
+      setState(() {
+        _identity = value;
+        _identityLoaded = true;
+      });
     });
   }
 
   Future<void> _checkService() async {
+    if (_checkingService) return;
+    _checkingService = true;
+    final timer = Stopwatch()..start();
     if (mounted) setState(() => _serviceStatus = '检查中');
     try {
       final response = await http
@@ -50,10 +84,15 @@ class _AboutViewState extends State<AboutView> {
           .timeout(const Duration(seconds: 6));
       if (!mounted) return;
       setState(() {
-        _serviceStatus = response.statusCode < 500 ? '运行正常' : '服务异常';
+        final code = response.statusCode;
+        _serviceStatus = code >= 200 && code < 300 ? '运行正常' : 'HTTP $code';
+        _record('服务检测 HTTP $code · ${timer.elapsedMilliseconds} ms');
       });
     } catch (_) {
+      _record('服务连接失败 · ${timer.elapsedMilliseconds} ms');
       if (mounted) setState(() => _serviceStatus = '暂时无法连接');
+    } finally {
+      _checkingService = false;
     }
   }
 
@@ -66,6 +105,7 @@ class _AboutViewState extends State<AboutView> {
     final service = AppUpdateService();
     final result = await service.checkLatest();
     if (!mounted) return;
+    _record('检查更新 ${result.status.name}');
     setState(() => _checkingUpdate = false);
     if (result.status == UpdateCheckStatus.failed) {
       setState(() => _updateText = result.message ?? '检查更新失败');
@@ -102,7 +142,7 @@ class _AboutViewState extends State<AboutView> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (!mounted || confirmed != true) return;
     if (release.assetUrl == null || Platform.isIOS) {
       final opened = await service.openReleaseDestination(release);
       if (!opened) _message('无法打开更新地址');
@@ -116,13 +156,19 @@ class _AboutViewState extends State<AboutView> {
     final path = await service.downloadUpdate(
       release.assetUrl!,
       onProgress: (progress) {
-        if (mounted) setState(() => _downloadProgress = progress);
+        if (mounted && _activeUpdateService == service) {
+          setState(() => _downloadProgress = progress);
+        }
       },
       onPhase: (phase) {
+        if (_activeUpdateService != service) return;
         if (mounted) setState(() => _downloadPhase = phase);
+        _record('下载 ${phase.name}');
       },
     );
     if (!mounted) return;
+    if (_activeUpdateService != service) return;
+    _record(path == null ? '下载失败' : '下载完成');
     setState(() => _downloadProgress = null);
     _activeUpdateService = null;
     if (path == null) {
@@ -136,6 +182,7 @@ class _AboutViewState extends State<AboutView> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) return _androidPage(context);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: GAppBar(
@@ -236,8 +283,309 @@ class _AboutViewState extends State<AboutView> {
     );
   }
 
+  String? get _version {
+    final version =
+        _identity?.version ?? const String.fromEnvironment('APP_VERSION');
+    return version.isEmpty ? null : version;
+  }
+
+  Future<void> _open(String address) async {
+    try {
+      if (await launchUrl(Uri.parse(address),
+          mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (_) {
+      // The system may have no external browser.
+    }
+    _message('无法打开链接');
+  }
+
+  Future<void> _diagnostics() async {
+    final report = [
+      'DuckMusic · ${_identity?.description ?? _version ?? '版本未知'}',
+      Platform.operatingSystem,
+      '服务状态：$_serviceStatus',
+      ..._events,
+    ].join('\n');
+    final copy = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+              title: const Text('本次诊断日志'),
+              content: SingleChildScrollView(child: SelectableText(report)),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('关闭')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('复制日志')),
+              ],
+            ));
+    if (copy != true) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: report));
+      _message('已复制诊断日志');
+    } catch (_) {
+      _message('复制失败');
+    }
+  }
+
+  Widget _androidPage(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final background = dark ? const Color(0xff1a1a1c) : const Color(0xfff2f2f7);
+    final secondary = dark ? const Color(0xffb5b5ba) : const Color(0xff626269);
+    final accent = dark ? const Color(0xffff375f) : const Color(0xffcb2049);
+    final identity = _identity;
+    final version = identity != null
+        ? '版本 ${identity.version}（构建 ${identity.buildNumber}）'
+        : !_identityLoaded
+            ? '正在读取版本'
+            : _version == null
+                ? '版本信息不可用'
+                : '版本 $_version';
+    const repo = 'https://github.com/${AppConfig.updateRepository}';
+    final waiting = _downloadProgress != null &&
+        _downloadPhase == UpdateDownloadPhase.waitingForNetwork;
+    final progress = _downloadProgress;
+    void legal(LegalDocumentType type) => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => LegalDocumentView(type: type)));
+
+    Widget card(List<Widget> children) => Material(
+          color: dark ? const Color(0xff272729) : Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children),
+        );
+    Widget heading(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 19, 16, 9),
+          child: Text(text,
+              style: TextStyle(color: secondary, fontSize: 14, height: 1.4)),
+        );
+    Widget row(IconData icon, String title, VoidCallback onTap,
+            {String? value, String? detail, bool first = false}) =>
+        InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: detail == null ? 53 : 64),
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 15),
+                child: Row(children: [
+                  SizedBox(
+                      width: 30, child: Icon(icon, size: 23, color: accent)),
+                  const SizedBox(width: 14),
+                  Expanded(
+                      child: Container(
+                    constraints:
+                        BoxConstraints(minHeight: detail == null ? 53 : 64),
+                    decoration: first
+                        ? null
+                        : BoxDecoration(
+                            border: Border(
+                                top: BorderSide(
+                                    color: scheme.onSurface.withAlpha(28),
+                                    width: 0.5))),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(children: [
+                      Expanded(
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(title, style: const TextStyle(fontSize: 17)),
+                            if (detail != null)
+                              Text(detail,
+                                  style: TextStyle(
+                                      fontSize: 14, color: secondary)),
+                          ])),
+                      if (value != null)
+                        Flexible(
+                            flex: 2,
+                            fit: FlexFit.tight,
+                            child: Text(value,
+                                textAlign: TextAlign.end,
+                                style:
+                                    TextStyle(color: secondary, fontSize: 16))),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 21, color: secondary),
+                    ]),
+                  )),
+                ])),
+          ),
+        );
+    return Scaffold(
+      backgroundColor: background,
+      appBar: AppBar(
+          backgroundColor: background,
+          scrolledUnderElevation: 0,
+          centerTitle: true,
+          leadingWidth: 80,
+          leading: BackButton(color: accent),
+          title: const Text('关于 DuckMusic',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
+      body: SafeArea(
+          top: false,
+          child: ListView(
+              padding: const EdgeInsets.fromLTRB(22, 18, 22, 145),
+              children: [
+                card([
+                  const SizedBox(height: 22),
+                  Center(
+                      child: ClipRRect(
+                          borderRadius: BorderRadius.circular(19),
+                          child: Image.asset('assets/branding/app_icon.png',
+                              width: 82, height: 82))),
+                  const SizedBox(height: 13),
+                  const Text('DuckMusic',
+                      textAlign: TextAlign.center,
+                      style:
+                          TextStyle(fontWeight: FontWeight.w700, fontSize: 21)),
+                  const SizedBox(height: 4),
+                  Text(version,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: secondary, fontSize: 14)),
+                  const SizedBox(height: 22),
+                ]),
+                heading('版本与服务'),
+                card([
+                  row(
+                      Icons.system_update_alt_rounded,
+                      '检查更新',
+                      waiting
+                          ? () {
+                              _activeUpdateService?.cancelDownload();
+                              _activeUpdateService = null;
+                              _record('取消下载');
+                              setState(() {
+                                _downloadProgress = null;
+                                _updateText = '已取消下载';
+                              });
+                            }
+                          : _checkUpdate,
+                      first: true,
+                      value: progress == null
+                          ? _updateText
+                          : waiting
+                              ? '等待联网，点按取消'
+                              : '正在下载 ${(progress * 100).round()}%'),
+                  row(Icons.history_rounded, '更新日志',
+                      () => _open('$repo/releases')),
+                  row(Icons.sensors_rounded, '服务状态', _checkService,
+                      value: _serviceStatus),
+                ]),
+                heading('支持与诊断'),
+                card([
+                  row(Icons.chat_bubble_outline_rounded, '意见反馈',
+                      () => _open('$repo/issues'),
+                      first: true, value: 'GitHub Issues'),
+                  row(Icons.ios_share_rounded, '导出诊断日志', _diagnostics,
+                      detail: '仅含版本、系统及本次服务与更新状态'),
+                ]),
+                heading('法律与许可'),
+                card([
+                  row(Icons.article_outlined, '用户协议',
+                      () => legal(LegalDocumentType.agreement),
+                      first: true),
+                  row(Icons.privacy_tip_outlined, '隐私政策',
+                      () => legal(LegalDocumentType.privacy)),
+                  row(Icons.code_rounded, '开源组件许可',
+                      () => AboutView.showLicenses(context)),
+                  row(Icons.source_outlined, '对应版本源码', () {
+                    if (_version == null) {
+                      _message('无法确定安装版本');
+                      return;
+                    }
+                    _open(
+                        'https://api.751152.xyz/updates/DuckMusic-Flutter-v$_version-source.tar.gz');
+                  }, value: 'AGPL-3.0'),
+                ]),
+              ])),
+    );
+  }
+
   void _message(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+}
+
+class _LicenseSheet extends StatelessWidget {
+  const _LicenseSheet();
+
+  // Summary from the SDK and package LICENSE files. The full notices are
+  // provided by Flutter's LicenseRegistry, including the assets in main.dart.
+  static const _licenses = {
+    'Flutter': 'BSD-3-Clause',
+    'provider': 'MIT',
+    'http': 'BSD-3-Clause',
+    'shared_preferences': 'BSD-3-Clause',
+    'path_provider': 'BSD-3-Clause',
+    'just_audio': 'MIT',
+    'media_kit': 'MIT',
+    'url_launcher': 'BSD-3-Clause',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    return SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+        child: Material(
+          color: dark ? const Color(0xff27262b) : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('开源组件许可',
+                        style: TextStyle(
+                            fontSize: 21, fontWeight: FontWeight.bold)),
+                    Text('DuckMusic 基于以下开源项目构建',
+                        style: TextStyle(
+                            color: scheme.onSurfaceVariant, fontSize: 13)),
+                    const SizedBox(height: 16),
+                    for (final entry in _licenses.entries)
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 46),
+                        decoration: BoxDecoration(
+                            border: Border(
+                                bottom: BorderSide(
+                                    color: scheme.onSurface.withAlpha(28),
+                                    width: 0.5))),
+                        child: Row(children: [
+                          Expanded(
+                              child: Text(entry.key,
+                                  style: const TextStyle(fontSize: 15))),
+                          Flexible(
+                              child: Text(entry.value,
+                                  textAlign: TextAlign.end,
+                                  style: TextStyle(
+                                      fontSize: 15,
+                                      color: scheme.onSurfaceVariant)))
+                        ]),
+                      ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: dark
+                                ? const Color(0xffff375f)
+                                : const Color(0xffcb2049),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size.fromHeight(52),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(15))),
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('查看完整开源许可列表',
+                            style: TextStyle(
+                                fontSize: 16, fontWeight: FontWeight.w600))),
+                  ])),
+        ));
   }
 }

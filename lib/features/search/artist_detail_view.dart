@@ -12,6 +12,9 @@ import '../../core/player/player_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/song_row.dart';
+import '../playlists/android_music_detail.dart';
+import '../playlists/playlist_detail_view.dart';
+import '../../core/models/playlist.dart';
 
 class ArtistDetailView extends StatefulWidget {
   const ArtistDetailView({
@@ -48,6 +51,17 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   late Future<ArtistCatalog> _catalogFuture;
   ArtistCatalog? _latestCatalog;
   int _selectedTab = 0;
+  bool _showOverview = false;
+  bool _androidCompact = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _androidCompact = Theme.of(context).platform == TargetPlatform.android &&
+        MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
+  }
+
+  bool get _showTracks => _androidCompact && !_showOverview;
   bool _bioExpanded = false;
   bool _loadingMore = false;
   String? _loadMoreError;
@@ -103,7 +117,9 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   }
 
   void _maybeLoadMore() {
-    if (!_scrollController.hasClients || _selectedTab == 0) return;
+    if (!_scrollController.hasClients || (!_showTracks && _selectedTab == 0)) {
+      return;
+    }
     if (_scrollController.position.extentAfter <= 600) {
       final catalog = _latestCatalog;
       if (catalog != null) _loadMoreCatalog(catalog);
@@ -112,7 +128,9 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
 
   void _scheduleAutoLoad() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _selectedTab == 0 || !_scrollController.hasClients) {
+      if (!mounted ||
+          (!_showTracks && _selectedTab == 0) ||
+          !_scrollController.hasClients) {
         return;
       }
       if (_scrollController.position.extentAfter <= 600) {
@@ -167,6 +185,37 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
   }
 
   void _showAlbum(ArtistAlbum artistAlbum) {
+    if (_androidCompact) {
+      final album = artistAlbum.album;
+      final id = album.sourceId ?? album.id.toString();
+      final source = widget.source;
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => PlaylistDetailView(
+          kind: PlaylistDetailKind.album,
+          playlist: Playlist(
+            id: album.id,
+            sourceId: album.sourceId,
+            source: widget.source,
+            name: album.name,
+            coverUrl: album.picUrl,
+            creatorName: album.artistName ?? widget.artistName,
+          ),
+          loader: () async {
+            if (id.isEmpty || id == '0' || widget.catalogLoader != null) {
+              return artistAlbum.songs;
+            }
+            try {
+              final tracks = await _musicApi.getAlbumDetail(id, source: source);
+              if (tracks.isNotEmpty) return tracks;
+            } catch (_) {
+              if (artistAlbum.songs.isEmpty) rethrow;
+            }
+            return artistAlbum.songs;
+          },
+        ),
+      ));
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
@@ -238,6 +287,52 @@ class _ArtistDetailViewState extends State<ArtistDetailView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_showTracks) {
+      final identity =
+          'artist:${widget.source}:${widget.artistId ?? widget.artistName}';
+      return FutureBuilder<ArtistInfo>(
+        future: _infoFuture,
+        builder: (context, info) => FutureBuilder<ArtistCatalog>(
+          future: _catalogFuture,
+          builder: (context, snapshot) {
+            final catalog = _latestCatalog;
+            return AndroidMusicDetail(
+              key: ValueKey(identity),
+              identity: identity,
+              title: info.data?.name ?? widget.artistName,
+              artwork: info.data?.imageUrl ?? widget.initialImageUrl,
+              count: info.data?.songCount ?? widget.initialTrackCount,
+              partial: catalog?.hasMore ?? false,
+              songs: catalog?.songs ?? const [],
+              loading: snapshot.connectionState != ConnectionState.done,
+              failed: snapshot.hasError,
+              controller: _scrollController,
+              refresh: () {
+                _reloadInfo();
+                _reloadCatalog();
+              },
+              openArtistInfo: () => setState(() => _showOverview = true),
+              footer: catalog == null
+                  ? null
+                  : SliverToBoxAdapter(child: _buildLoadMore(catalog)),
+            );
+          },
+        ),
+      );
+    }
+    if (_androidCompact) {
+      return PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) setState(() => _showOverview = false);
+        },
+        child: _overviewPage(context),
+      );
+    }
+    return _overviewPage(context);
+  }
+
+  Widget _overviewPage(BuildContext context) {
     return Scaffold(
       appBar: GAppBar(
         title: '歌手',

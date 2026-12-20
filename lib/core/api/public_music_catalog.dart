@@ -5,6 +5,7 @@ import '../models/song.dart';
 import 'api_client.dart';
 
 part 'kuwo_qq_catalog.dart';
+part 'official_playlist_catalog.dart';
 
 /// Anonymous source catalog calls. A null result means the existing provider
 /// should be tried. An empty list is an authoritative empty page.

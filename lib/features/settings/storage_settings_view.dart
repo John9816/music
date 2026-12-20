@@ -1,15 +1,11 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart' as launcher;
-
-import '../../core/config/app_config.dart';
-import '../../core/config/audio_quality_policy.dart';
+import 'download_settings_view.dart';
 import '../../core/services/cache_service.dart';
 import '../../core/services/song_download_service.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/music_page_background.dart';
 import 'settings_components.dart';
 
 class StorageSettingsView extends StatefulWidget {
@@ -22,7 +18,6 @@ class StorageSettingsView extends StatefulWidget {
 class _StorageSettingsViewState extends State<StorageSettingsView> {
   CacheSnapshot? _snapshot;
   int _downloadBytes = 0;
-  String _downloadPath = '';
   bool _loading = true;
 
   @override
@@ -35,13 +30,11 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
     final results = await Future.wait<Object>([
       CacheService.instance.snapshot(),
       CacheService.instance.downloadsSizeBytes(),
-      CacheService.instance.downloadsDirectory,
     ]);
     if (!mounted) return;
     setState(() {
       _snapshot = results[0] as CacheSnapshot;
       _downloadBytes = results[1] as int;
-      _downloadPath = (results[2] as Directory).path;
       _loading = false;
     });
   }
@@ -50,114 +43,91 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
     final snapshot = _snapshot;
-    return Scaffold(
-      appBar: GAppBar(
-        title: '存储与缓存',
-        onBack: () => Navigator.of(context).maybePop(),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
+    final children = <Widget>[
+      _overview(settings),
+      const SettingsSection('缓存策略'),
+      SettingsGroup(
         children: [
-          SettingsGroup(
-            children: [
-              SettingsRow(
-                icon: Icons.inventory_2_outlined,
-                title: '缓存占用',
-                subtitle: settings.audioCacheLimitBytes == 0
-                    ? '自动清理'
-                    : '达到上限后清理最早使用的歌曲',
-                value: _loading
-                    ? '计算中'
-                    : CacheService.formatBytes(snapshot?.totalBytes ?? 0),
-              ),
-            ],
+          SettingsRow(
+            icon: Icons.music_note_rounded,
+            title: '自动缓存歌曲',
+            trailing: SettingsSwitch(
+              value: settings.automaticAudioCache,
+              onChanged: settings.setAutomaticAudioCache,
+            ),
+            onToggle: settings.setAutomaticAudioCache,
           ),
-          const SettingsSection('自动管理'),
-          SettingsGroup(
-            children: [
-              SettingsRow(
-                icon: Icons.music_note_rounded,
-                title: '自动缓存歌曲',
-                subtitle: '播放时缓存兼容音源，其他音源自动直接播放',
-                trailing: SettingsSwitch(
-                  value: settings.automaticAudioCache,
-                  onChanged: settings.setAutomaticAudioCache,
-                ),
-                onToggle: settings.setAutomaticAudioCache,
-              ),
-              SettingsRow(
-                icon: Icons.inventory_rounded,
-                title: '歌曲缓存上限',
-                subtitle: '达到上限后自动清理最早使用的歌曲',
-                value: _cacheLimitLabel(settings.audioCacheLimitBytes),
-                onTap: () => _pickCacheLimit(settings),
-              ),
-              SettingsRow(
-                icon: Icons.schedule_rounded,
-                title: '歌曲缓存有效期',
-                subtitle: '从缓存生成时间开始计算，过期后自动清理',
-                value: '${settings.audioCacheValidityDays} 天',
-                onTap: () => _pickValidity(settings),
-              ),
-            ],
+          SettingsRow(
+            icon: Icons.inventory_rounded,
+            title: '歌曲缓存上限',
+            value: _cacheLimitLabel(settings.audioCacheLimitBytes),
+            onTap: () => _pickCacheLimit(settings),
           ),
-          const SettingsSection('下载'),
-          SettingsGroup(
-            children: [
-              SettingsRow(
-                icon: Icons.music_note_rounded,
-                title: '下载音质',
-                subtitle: '新任务使用此音质，已下载歌曲不会改变',
-                value: _downloadQualityLabel(settings.downloadQuality),
-                onTap: () => _pickDownloadQuality(settings),
-              ),
-              SettingsRow(
-                icon: Icons.folder_outlined,
-                title: '在文件管理器中显示',
-                subtitle: _downloadPath.isEmpty ? '正在准备下载目录' : _downloadPath,
-                onTap: _openDownloads,
-              ),
-              SettingsRow(
-                icon: Icons.download_for_offline_outlined,
-                title: '已下载占用',
-                subtitle: '不计入歌曲缓存上限',
-                value: CacheService.formatBytes(_downloadBytes),
-              ),
-              SettingsRow(
-                icon: Icons.delete_outline_rounded,
-                title: '清空全部下载',
-                subtitle: '删除已下载歌曲、歌词和未完成任务',
-                destructive: true,
-                onTap: _downloadBytes > 0 ? _clearDownloads : null,
-              ),
-            ],
-          ),
-          const SettingsSection('占用空间'),
-          SettingsGroup(
-            children: [
-              _categoryRow(CacheCategory.songs, '歌曲缓存', Icons.audio_file),
-              _categoryRow(CacheCategory.images, '图片缓存', Icons.image_outlined),
-              _categoryRow(CacheCategory.lyrics, '歌词缓存', Icons.lyrics_outlined),
-              _categoryRow(
-                  CacheCategory.pageData, '页面数据', Icons.storage_outlined),
-            ],
-          ),
-          const SettingsSection('清理'),
-          SettingsGroup(
-            children: [
-              SettingsRow(
-                icon: Icons.delete_sweep_outlined,
-                title: '清除全部缓存',
-                subtitle: '不会删除下载内容、收藏、歌单或账号数据',
-                destructive: true,
-                onTap: snapshot != null && snapshot.totalBytes > 0
-                    ? _clearAllCache
-                    : null,
-              ),
-            ],
+          SettingsRow(
+            icon: Icons.schedule_rounded,
+            title: '歌曲缓存有效期',
+            value: '${settings.audioCacheValidityDays} 天',
+            onTap: () => _pickValidity(settings),
           ),
         ],
       ),
+      _note('超出上限或过期的歌曲缓存会自动清理。'),
+      const SettingsSection('清理空间'),
+      SettingsGroup(
+        children: [
+          _categoryRow(CacheCategory.songs, '歌曲缓存', Icons.audio_file),
+          _categoryRow(CacheCategory.images, '图片缓存', Icons.image_outlined),
+          _categoryRow(CacheCategory.lyrics, '歌词缓存', Icons.lyrics_outlined),
+          _categoryRow(CacheCategory.pageData, '页面数据', Icons.storage_outlined),
+          SettingsRow(
+            icon: Icons.delete_sweep_outlined,
+            title: '清除全部缓存',
+            destructive: true,
+            onTap: snapshot != null && snapshot.totalBytes > 0
+                ? _clearAllCache
+                : null,
+          ),
+        ],
+      ),
+      _note('不影响下载、收藏与歌单。'),
+      const SettingsSection('下载'),
+      SettingsGroup(children: [
+        SettingsRow(
+            icon: Icons.download,
+            title: '下载设置',
+            subtitle: '音质、文件与歌词',
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const DownloadSettingsView()));
+              if (mounted) await _reload();
+            })
+      ]),
+      const SettingsSection('下载占用'),
+      SettingsGroup(children: [
+        SettingsRow(
+            icon: Icons.storage,
+            title: '已下载占用',
+            value: _loading ? '计算中' : CacheService.formatBytes(_downloadBytes)),
+        SettingsRow(
+            icon: Icons.delete_outline,
+            title: '清空全部下载',
+            destructive: true,
+            onTap: _downloadBytes > 0 ? _clearDownloads : null)
+      ]),
+    ];
+    if (PlatformMotion.isAndroid(context) &&
+        MediaQuery.sizeOf(context).width < 840) {
+      return PhoneSettingsPage(title: '存储与缓存', children: children);
+    }
+    return Scaffold(
+      appBar: GAppBar(
+          title: '存储与缓存', onBack: () => Navigator.of(context).maybePop()),
+      body: MusicPageBackground(
+          child: ListView(
+        padding: EdgeInsets.fromLTRB(
+            18, 4, 18, 32 + MediaQuery.paddingOf(context).bottom),
+        children: children,
+      )),
     );
   }
 
@@ -167,16 +137,20 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
       icon: icon,
       title: title,
       value: CacheService.formatBytes(bytes),
-      trailing: bytes > 0
-          ? GIconButton(
-              icon: Icons.delete_outline_rounded,
-              tooltip: '清理$title',
-              size: 18,
-              padding: 7,
-              tint: Theme.of(context).colorScheme.error,
-              onTap: () => _clearCategory(category, title),
-            )
-          : null,
+      trailing: GIconButton(
+        icon: Icons.delete_outline_rounded,
+        tooltip: '清理$title',
+        size: 18,
+        padding: 7,
+        tint: Theme.of(context).colorScheme.onSurfaceVariant,
+        onTap: () {
+          if (bytes > 0) {
+            _clearCategory(category, title);
+          } else {
+            _message('暂无可清理的$title');
+          }
+        },
+      ),
     );
   }
 
@@ -219,29 +193,82 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
     await _reload();
   }
 
-  Future<void> _pickDownloadQuality(SettingsController settings) async {
-    final value = await showSettingsPicker<String>(
-      context,
-      title: '下载音质',
-      current: settings.downloadQuality,
-      options: [
-        const (value: 'follow', label: '跟随播放音质', detail: null),
-        ...qualityOptionsForSource(settings.source)
-            .map((option) => (value: option.id, label: option.label, detail: option.detail)),
-      ],
-    );
-    if (value != null) await settings.setDownloadQuality(value);
-  }
+  Widget _note(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(14, 7, 14, 0),
+      child: Text(text,
+          style: TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              color: Theme.of(context).colorScheme.onSurfaceVariant)));
 
-  Future<void> _openDownloads() async {
-    if (_downloadPath.isEmpty) return;
-    final uri = Uri.directory(_downloadPath);
-    if (!await launcher.launchUrl(
-      uri,
-      mode: launcher.LaunchMode.externalApplication,
-    )) {
-      _message('无法打开下载目录');
-    }
+  Widget _overview(SettingsController settings) {
+    final snap = _snapshot;
+    int bytes(CacheCategory c) => snap?.bytesFor(c) ?? 0;
+    final sizes = [
+      bytes(CacheCategory.songs),
+      bytes(CacheCategory.images),
+      bytes(CacheCategory.lyrics) + bytes(CacheCategory.pageData)
+    ];
+    final total = snap?.totalBytes ?? 0;
+    const colors = [Color(0xffff375f), Color(0xff5e5ce6), Color(0xff30d158)];
+    const labels = ['歌曲', '图片', '歌词与数据'];
+    final secondary = TextStyle(
+        fontSize: 11,
+        height: 1.3,
+        color: Theme.of(context).colorScheme.onSurfaceVariant);
+    return SettingsGroup(children: [
+      Padding(
+          padding: const EdgeInsets.all(14),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('缓存占用', style: TextStyle(fontSize: 14, height: 1.2)),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Expanded(
+                  child: Text(
+                      _loading ? '计算中' : CacheService.formatBytes(total),
+                      style: const TextStyle(
+                          fontSize: 21,
+                          height: 1.2,
+                          fontWeight: FontWeight.w600))),
+              Text('上限 ${_cacheLimitLabel(settings.audioCacheLimitBytes)}',
+                  style: secondary)
+            ]),
+            const SizedBox(height: 10),
+            ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                    height: 7,
+                    child: total == 0
+                        ? ColoredBox(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHighest,
+                            child: const SizedBox.expand())
+                        : Row(children: [
+                            for (int i = 0; i < 3; i++)
+                              if (sizes[i] > 0)
+                                Expanded(
+                                    flex: ((sizes[i] / total) * 10000)
+                                        .round()
+                                        .clamp(150, 10000),
+                                    child: ColoredBox(
+                                        color: colors[i],
+                                        child: const SizedBox.expand()))
+                          ]))),
+            const SizedBox(height: 10),
+            FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(children: [
+                  for (int i = 0; i < 3; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Icon(Icons.circle, size: 7, color: colors[i]),
+                    const SizedBox(width: 4),
+                    Text('${labels[i]} ${CacheService.formatBytes(sizes[i])}',
+                        style: secondary)
+                  ]
+                ])),
+          ]))
+    ]);
   }
 
   Future<void> _clearCategory(CacheCategory category, String title) async {
@@ -260,7 +287,11 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
 
   Future<void> _clearDownloads() async {
     final downloads = context.read<SongDownloadService>();
-    if (!await _confirm('清空全部下载？', '已下载歌曲、歌词和未完成任务会被永久删除。')) return;
+    if (!await _confirm('清空全部下载？', '已下载歌曲和歌词会被永久删除。')) return;
+    if (downloads.progress.isNotEmpty) {
+      _message('请等待下载完成后再清空');
+      return;
+    }
     await downloads.clear();
     await CacheService.instance.clearDownloads();
     await _reload();
@@ -296,7 +327,4 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
   String _cacheLimitLabel(int bytes) => bytes == 0
       ? '自动管理'
       : CacheService.formatBytes(bytes).replaceAll('.0 ', ' ');
-
-  String _downloadQualityLabel(String value) =>
-      value == 'follow' ? '跟随播放音质' : AppConfig.qualityLabels[value] ?? value;
 }

@@ -68,6 +68,11 @@ void main() {
     await tester.pump();
     expect(artwork(), greaterThan(partial));
     expect(tester.getRect(header), fixedBounds);
+    final toolbar = find.byType(MobilePageToolbar);
+    expect(find.descendant(of: toolbar, matching: find.byType(BackdropFilter)),
+        findsOneWidget);
+    expect(find.ancestor(of: header, matching: find.byType(ShaderMask)),
+        findsOneWidget);
     final search = find.byTooltip('搜索');
     expect(search, findsOneWidget);
     await tester.tap(search);
@@ -95,7 +100,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('rapid Android tab changes paint only the selected destination',
+  testWidgets('rapid Android tab changes isolate the outgoing destination',
       (tester) async {
     await _pumpShell(tester, const Size(390, 844),
         platform: TargetPlatform.android);
@@ -103,10 +108,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     final libraryState = tester.state(find.byType(LibraryView));
-    expect(find.byType(DiscoverView), findsNothing);
+    expect(
+        find.ancestor(
+            of: find.byType(DiscoverView),
+            matching: find
+                .byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+        findsWidgets);
     await tester.tap(_navigationItem(tester, '我的'));
     await tester.pump();
-    expect(find.byType(LibraryView), findsNothing);
+    expect(
+        find.ancestor(
+            of: find.byType(LibraryView),
+            matching: find
+                .byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+        findsWidgets);
     expect(tester.getTopLeft(find.byType(ProfileView)).dx, 0);
     await tester.pumpAndSettle();
     expect(find.byType(ProfileView), findsOneWidget);
@@ -116,8 +131,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'Android primary pages appear in place without a second exposed page',
+  testWidgets('Android primary pages crossfade without exposing outgoing input',
       (tester) async {
     await _pumpShell(tester, const Size(390, 844),
         platform: TargetPlatform.android);
@@ -127,7 +141,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.getTopLeft(find.byType(ProfileView)).dx, 0);
-    expect(find.byType(LibraryView), findsNothing);
+    expect(
+        find.ancestor(
+            of: find.byType(LibraryView),
+            matching: find
+                .byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+        findsWidgets);
     final pageFade = find.ancestor(
       of: find.byType(ProfileView),
       matching: find.byWidgetPredicate((widget) =>

@@ -15,10 +15,13 @@ import '../../core/services/song_download_service.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/artwork_detail_toolbar.dart';
 import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_row.dart';
 import '../../core/utils/image_cache_manager.dart';
 import '../search/artist_names_link.dart';
+import 'android_music_detail.dart';
+import 'android_detail_sort.dart';
 
 enum PlaylistDetailKind { playlist, album }
 
@@ -69,6 +72,7 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
   bool _mobileTitleVisible = false;
   bool _mobilePlayHeaderPinned = false;
   bool _reverseOrder = false;
+  DetailOrder _androidOrder = DetailOrder.original;
   bool _downloadAllBusy = false;
   final ScrollController _mobileScrollController = ScrollController();
   final GlobalKey _mobileHeroKey = GlobalKey();
@@ -107,6 +111,7 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
       _mobileTitleVisible = false;
       _mobilePlayHeaderPinned = false;
       _reverseOrder = false;
+      _androidOrder = DetailOrder.original;
       _loadingFuture = null;
       _reload();
       if (_supportsPlaylistFavorites) unawaited(_loadFavoriteState());
@@ -324,11 +329,17 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
         : source;
   }
 
+  double _mobileToolbarExtent(BuildContext context) =>
+      Theme.of(context).platform == TargetPlatform.android
+          ? topSystemInset(context) + ArtworkDetailToolbar.heightOf(context)
+          : GToolbar.height;
+
   void _updateMobileTitle() {
     final hero = _mobileHeroKey.currentContext?.findRenderObject();
     if (hero is! RenderBox || !hero.hasSize) return;
     final pinned = _mobileScrollController.hasClients &&
-        _mobileScrollController.offset >= hero.size.height - GToolbar.height;
+        _mobileScrollController.offset >=
+            hero.size.height - _mobileToolbarExtent(context);
     if ((pinned != _mobileTitleVisible || pinned != _mobilePlayHeaderPinned) &&
         mounted) {
       setState(() {
@@ -336,6 +347,12 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
         _mobilePlayHeaderPinned = pinned;
       });
     }
+  }
+
+  Future<void> _showAndroidSort() async {
+    FocusScope.of(context).unfocus();
+    final order = await showDetailOrder(context, _androidOrder);
+    if (mounted && order != null) setState(() => _androidOrder = order);
   }
 
   void _toggleSearch() {
@@ -348,6 +365,41 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
   @override
   Widget build(BuildContext context) {
     if (MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
+      if (widget.kind == PlaylistDetailKind.album &&
+          Theme.of(context).platform == TargetPlatform.android) {
+        final album = widget.playlist;
+        final identity =
+            'album:${album.source}:${album.detailId}:${album.name}';
+        return FutureBuilder<List<Song>>(
+          future: _future,
+          builder: (context, snapshot) {
+            final loaded = snapshot.connectionState == ConnectionState.done;
+            final songs = !loaded || snapshot.hasError
+                ? const <Song>[]
+                : _paged
+                    ? _pagedSongs
+                    : snapshot.data ?? const <Song>[];
+            return AndroidMusicDetail(
+              key: ValueKey(identity),
+              identity: identity,
+              album: true,
+              title: album.name,
+              artwork: album.coverUrl ?? songs.firstOrNull?.album.picUrl,
+              artist: album.creatorName ?? songs.firstOrNull?.artistNames,
+              description: album.description,
+              count: album.trackCount,
+              partial: _hasMore,
+              songs: songs,
+              controller: _mobileScrollController,
+              loading: !loaded,
+              failed: snapshot.hasError,
+              refresh: _reload,
+              download: _downloadAllBusy ? null : _downloadAll,
+              footer: _paged ? _pagingFooter() : null,
+            );
+          },
+        );
+      }
       return _buildMobile(context);
     }
     return _buildDesktop(context);
@@ -501,6 +553,7 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
         children: [
           const _PlaylistAmbientBackground(),
           SafeArea(
+            top: Theme.of(context).platform != TargetPlatform.android,
             bottom: false,
             child: FutureBuilder<List<Song>>(
               future: _future,
@@ -521,6 +574,9 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
                               song.album.name.toLowerCase().contains(query),
                         )
                         .toList(growable: false);
+                if (Theme.of(context).platform == TargetPlatform.android) {
+                  visibleSongs = _androidOrder.apply(loadedSongs, _searchQuery);
+                }
                 if (_reverseOrder) {
                   visibleSongs = visibleSongs.reversed.toList(growable: false);
                 }
@@ -532,11 +588,12 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
                       allSongs: loadedSongs,
                       visibleSongs: visibleSongs,
                     ),
-                    if (_mobilePlayHeaderPinned)
+                    if (_mobilePlayHeaderPinned &&
+                        Theme.of(context).platform != TargetPlatform.android)
                       Positioned(
                         left: 0,
                         right: 0,
-                        top: GToolbar.height,
+                        top: _mobileToolbarExtent(context),
                         child: Container(
                           key: const ValueKey(
                             'mobile-play-panel-pinned-surface',
@@ -568,8 +625,11 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
                       ),
                     _MobilePlaylistTopBar(
                       title: widget.playlist.name,
+                      scrollController: _mobileScrollController,
                       titleVisible: _mobileTitleVisible,
                       searchOpen: _searchOpen,
+                      artwork: widget.playlist.coverUrl,
+                      onSort: _showAndroidSort,
                       onBack: () => Navigator.of(context).maybePop(),
                       onSearch: _toggleSearch,
                       onSearchChanged: (value) =>
@@ -593,7 +653,6 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
     required List<Song> visibleSongs,
   }) {
     const panelColor = Colors.transparent;
-    final current = context.select<PlayerController, Song?>((p) => p.current);
     return CustomScrollView(
       controller: _mobileScrollController,
       physics: const BouncingScrollPhysics(
@@ -623,6 +682,9 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
                 : () =>
                     context.read<PlayerController>().playQueue(visibleSongs),
             onDownload: allSongs.isEmpty ? null : () => _downloadAll(allSongs),
+            onMore: Theme.of(context).platform == TargetPlatform.android
+                ? _showMobileMoreActions
+                : null,
           ),
         ),
         if (widget.playlist.description?.trim().isNotEmpty == true)
@@ -648,14 +710,18 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
               ),
             ),
           ),
-        if (current != null)
-          SliverToBoxAdapter(
-            child: _MobileContinueRow(
-              song: current,
-              color: panelColor,
-              onTap: context.read<PlayerController>().togglePlay,
-            ),
+        SliverToBoxAdapter(
+          child: Selector<PlayerController, Song?>(
+            selector: (_, player) => player.current,
+            builder: (context, current, _) => current == null
+                ? const SizedBox.shrink()
+                : _MobileContinueRow(
+                    song: current,
+                    color: panelColor,
+                    onTap: context.read<PlayerController>().togglePlay,
+                  ),
           ),
+        ),
         if (snapshot.connectionState != ConnectionState.done)
           const SliverToBoxAdapter(
             child: ColoredBox(
@@ -778,7 +844,9 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
       context: context,
       position: RelativeRect.fromLTRB(
         MediaQuery.sizeOf(context).width - 20,
-        MediaQuery.paddingOf(context).top + GToolbar.height,
+        Theme.of(context).platform == TargetPlatform.android
+            ? _mobileToolbarExtent(context)
+            : MediaQuery.paddingOf(context).top + GToolbar.height,
         20,
         0,
       ),
@@ -820,25 +888,44 @@ class _PlaylistAmbientBackground extends StatelessWidget {
 class _MobilePlaylistTopBar extends StatelessWidget {
   const _MobilePlaylistTopBar({
     required this.title,
+    required this.scrollController,
     required this.titleVisible,
     required this.searchOpen,
     required this.onBack,
     required this.onSearch,
     required this.onSearchChanged,
     required this.onMore,
+    required this.onSort,
+    this.artwork,
   });
 
   final String title;
+  final ScrollController scrollController;
   final bool titleVisible;
   final bool searchOpen;
   final VoidCallback onBack;
   final VoidCallback onSearch;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onMore;
+  final String? artwork;
+  final VoidCallback onSort;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      return ArtworkDetailToolbar(
+        key: const ValueKey('mobile-playlist-top-bar-surface'),
+        title: title,
+        artwork: artwork,
+        titleVisible: titleVisible,
+        searchOpen: searchOpen,
+        onBack: onBack,
+        onSort: onSort,
+        onSearch: onSearch,
+        onSearchChanged: onSearchChanged,
+      );
+    }
     final overArtwork = !titleVisible && !searchOpen;
     final foreground = overArtwork ? Colors.white : scheme.onSurface;
     final buttonBackground =
@@ -1037,6 +1124,7 @@ class _MobilePlayAllPanel extends StatelessWidget {
     required this.onDownload,
     required this.onFavorite,
     this.compact = false,
+    this.onMore,
   });
 
   final Color color;
@@ -1048,6 +1136,7 @@ class _MobilePlayAllPanel extends StatelessWidget {
   final VoidCallback? onDownload;
   final VoidCallback? onFavorite;
   final bool compact;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1059,7 +1148,15 @@ class _MobilePlayAllPanel extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final scaledLabel = MediaQuery.textScalerOf(context).scale(16);
-            final stackActions = constraints.maxWidth < scaledLabel * 4 + 160;
+            final stackActions = constraints.maxWidth <
+                scaledLabel * 4 + 160 + (onMore == null ? 0 : 60);
+            final more = onMore == null
+                ? null
+                : _MobileToolButton(
+                    icon: Icons.more_horiz_rounded,
+                    tooltip: '更多',
+                    onTap: onMore,
+                  );
             final playButton = FilledButton.icon(
               onPressed: onPlay,
               style: FilledButton.styleFrom(
@@ -1068,7 +1165,7 @@ class _MobilePlayAllPanel extends StatelessWidget {
                 disabledBackgroundColor:
                     scheme.onSurface.withValues(alpha: 0.08),
                 disabledForegroundColor: scheme.onSurfaceVariant,
-                minimumSize: const Size(144, 48),
+                minimumSize: Size(onMore == null ? 144 : 96, 48),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 shape: const StadiumBorder(),
@@ -1121,6 +1218,10 @@ class _MobilePlayAllPanel extends StatelessWidget {
                         const SizedBox(width: 16),
                         favorite,
                       ],
+                      if (more != null) ...[
+                        const SizedBox(width: 12),
+                        more,
+                      ],
                     ],
                   ),
                 ],
@@ -1135,6 +1236,10 @@ class _MobilePlayAllPanel extends StatelessWidget {
                 if (favorite != null) ...[
                   const SizedBox(width: 12),
                   favorite,
+                ],
+                if (more != null) ...[
+                  const SizedBox(width: 12),
+                  more,
                 ],
               ],
             );

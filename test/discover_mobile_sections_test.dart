@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'package:duck_music/core/api/qishui_feed_api.dart';
+import 'package:duck_music/core/player/roaming_controller.dart';
+import 'package:duck_music/features/roaming/roaming_view.dart';
+import 'package:duck_music/features/player/player_view.dart';
 
 import 'package:duck_music/core/api/music_api.dart';
 import 'package:duck_music/core/api/user_api.dart';
@@ -33,8 +37,14 @@ void main() {
     expect(
         headers,
         orderedEquals([
-          '专属精选', '最近播放', '此刻想听', '精选歌单',
-          '常听艺人的新作', '新歌速递', '新碟上架', '榜单',
+          '专属精选',
+          '最近播放',
+          '此刻想听',
+          '精选歌单',
+          '常听艺人的新作',
+          '新歌速递',
+          '新碟上架',
+          '榜单',
         ]));
     expect(find.text('最新专辑'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -101,7 +111,8 @@ void main() {
       await tester.tap(find.text('远方的歌单').hitTestable());
       await tester.pumpAndSettle();
       expect(api.offsets, [0, 100]);
-      expect(api.playlistRequests, [('remote-list', 'qq'), ('remote-list', 'qq')]);
+      expect(
+          api.playlistRequests, [('remote-list', 'qq'), ('remote-list', 'qq')]);
       if (failSecondPage) {
         expect(find.text('加载失败，请检查网络后重试'), findsOneWidget);
         expect(find.text('今日新歌'), findsNothing);
@@ -204,6 +215,95 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+  testWidgets(
+      'personal feature starts the roaming recommendation without picker',
+      (tester) async {
+    late _HomeRoaming roaming;
+    await _pump(tester, _MobileMusicApi(),
+        auth: _HistoryAuth(),
+        roamingBuilder: (player, auth) => roaming = _HomeRoaming(player, auth));
+    addTearDown(() {
+      if (!roaming.result.isCompleted) roaming.result.complete(false);
+    });
+    final card = find.byKey(const ValueKey('home-personal-recommendation'));
+    await Scrollable.ensureVisible(tester.element(card), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(card.hitTestable());
+    await tester.pump();
+    expect(roaming.requestedMode, isNull);
+    expect(roaming.starts, 1);
+    expect(find.byType(RoamingView), findsNothing);
+    await tester.tap(card.hitTestable());
+    await tester.pump();
+    expect(roaming.starts, 1);
+    roaming.result.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerView), findsOneWidget);
+    expect(find.byType(RoamingView), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('listen-now uses real roaming scene ids and starts in place',
+      (tester) async {
+    late _HomeRoaming roaming;
+    await _pump(tester, _MobileMusicApi(),
+        auth: _HistoryAuth(),
+        roamingBuilder: (player, auth) => roaming = _HomeRoaming(player, auth));
+    addTearDown(() {
+      if (!roaming.result.isCompleted) roaming.result.complete(false);
+    });
+    final scene = find.byKey(const ValueKey('roaming-scene-drive-real'));
+    await tester.scrollUntilVisible(scene, 200, scrollable: _pageScroll);
+    await Scrollable.ensureVisible(tester.element(scene), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(find.text('图书馆'), findsOneWidget);
+    expect(find.text('连接黑源账号'), findsNothing);
+    final section = tester.widget<RoamingSection>(find.byType(RoamingSection));
+    expect(section.compact, isTrue);
+    expect(section.showHeading, isFalse);
+    await tester.tap(scene.hitTestable());
+    await tester.pump();
+    expect(roaming.requestedMode, 'drive-real');
+    expect(roaming.starts, 1);
+    expect(find.byType(RoamingView), findsNothing);
+    roaming.result.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.byType(PlayerView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('listen-now keeps all scenes beyond seven and their real ids',
+      (tester) async {
+    late _ManyHomeRoaming roaming;
+    await _pump(tester, _MobileMusicApi(),
+        auth: _HistoryAuth(),
+        roamingBuilder: (player, auth) =>
+            roaming = _ManyHomeRoaming(player, auth));
+    addTearDown(() {
+      if (!roaming.result.isCompleted) roaming.result.complete(false);
+    });
+    final section = find.byType(RoamingSection);
+    await tester.scrollUntilVisible(section, 200, scrollable: _pageScroll);
+    await tester.pumpAndSettle();
+    for (var index = 0; index < 12; index++) {
+      expect(
+          find.byKey(ValueKey('roaming-scene-scene-$index')), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('roaming-personal-recommendation')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('roaming-scene-recommended')),
+        findsOneWidget);
+    final last = find.byKey(const ValueKey('roaming-scene-scene-11'));
+    await Scrollable.ensureVisible(tester.element(last), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(last.hitTestable());
+    await tester.pump();
+    expect(roaming.requestedMode, 'scene-11');
+    expect(roaming.starts, 1);
+    roaming.result.complete(false);
+    await tester.pumpAndSettle();
+    expect(find.byType(RoamingView), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Finder get _pageScroll => find
@@ -223,16 +323,20 @@ Future<void> _pump(WidgetTester tester, MusicApi api,
     {Size size = const Size(390, 844),
     double scale = 1,
     AuthController? auth,
-    UserApi? userApi}) async {
+    UserApi? userApi,
+    RoamingController Function(PlayerController, AuthController)?
+        roamingBuilder}) async {
   SharedPreferences.setMockInitialValues(const {});
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   final settings = SettingsController();
   final player = PlayerController(settings: settings);
   auth ??= AuthController();
+  final roaming = roamingBuilder?.call(player, auth);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     settings.dispose();
+    roaming?.dispose();
     player.dispose();
     auth!.dispose();
     tester.view.resetDevicePixelRatio();
@@ -243,6 +347,8 @@ Future<void> _pump(WidgetTester tester, MusicApi api,
         ChangeNotifierProvider<SettingsController>.value(value: settings),
         ChangeNotifierProvider<PlayerController>.value(value: player),
         ChangeNotifierProvider<AuthController>.value(value: auth),
+        if (roaming != null)
+          ChangeNotifierProvider<RoamingController>.value(value: roaming),
       ],
       child: MaterialApp(
         theme: AppTheme.forAccent('rhythmRed', dark: true)
@@ -385,4 +491,47 @@ class _PagedMusicApi extends _MobileMusicApi {
           durationMs: 180000)
     ], hasMore: false, nextOffset: 200);
   }
+}
+
+class _HomeRoaming extends RoamingController {
+  _HomeRoaming(PlayerController player, AuthController auth)
+      : super(player: player, auth: auth);
+  final result = Completer<bool>();
+  int starts = 0;
+  String? requestedMode;
+  bool pending = false;
+  @override
+  bool get loading => pending;
+  @override
+  List<RoamingMode> get modes => const [
+        RoamingMode(id: 'drive-real', name: '驾车'),
+        RoamingMode(id: 'library-real', name: '图书馆'),
+        RoamingMode(id: 'douyin-real', name: '抖音漫游'),
+      ];
+  @override
+  Future<void> loadModes() async {}
+  @override
+  Future<bool> start({String? modeId}) async {
+    pending = true;
+    requestedMode = modeId;
+    starts++;
+    notifyListeners();
+    final started = await result.future;
+    pending = false;
+    notifyListeners();
+    return started;
+  }
+}
+
+class _ManyHomeRoaming extends _HomeRoaming {
+  _ManyHomeRoaming(super.player, super.auth);
+
+  @override
+  List<RoamingMode> get modes => [
+        for (var index = 0; index < 12; index++)
+          RoamingMode(
+              id: 'scene-$index', name: index == 0 ? '驾车' : '测试场景 $index'),
+        const RoamingMode(id: 'scene-0', name: '驾车'),
+        const RoamingMode(id: 'recommended', name: '为你推荐'),
+      ];
 }

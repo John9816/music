@@ -21,6 +21,7 @@ void main() {
     await defaults.load();
     expect(defaults.accentId, 'rhythmRed');
     expect(defaults.darkTheme.scheme.primary, const Color(0xFFEC356F));
+    expect(defaults.lightTheme.scheme.primary, const Color(0xFFFF2D55));
     for (final id in ['inkBlue', 'skyBlue', 'forestGreen']) {
       SharedPreferences.setMockInitialValues({'accent_color': id});
       final settings = SettingsController();
@@ -47,7 +48,7 @@ void main() {
         AppTheme.forAccent('skyBlue', dark: false)
             .scheme
             .surfaceContainerLowest,
-        const Color(0xFFF6F7F9));
+        const Color(0xFFF4F4F7));
   });
 
   testWidgets('Android content cards use the neutral card surface',
@@ -86,7 +87,8 @@ void main() {
     Future<void> pump({required bool highContrast}) => tester.pumpWidget(
           MaterialApp(
             theme: AppTheme.forAccent('skyBlue', dark: true)
-                .data.copyWith(platform: TargetPlatform.android),
+                .data
+                .copyWith(platform: TargetPlatform.android),
             home: MediaQuery(
               data: MediaQueryData(highContrast: highContrast),
               child: RepaintBoundary(
@@ -102,7 +104,9 @@ void main() {
                     ),
                   ),
                   const Positioned(
-                    left: 0, right: 0, bottom: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
                     child: GSystemBarGlass(
                       background: DarkPalette.navigation,
                       bottom: true,
@@ -115,19 +119,25 @@ void main() {
           ),
         );
     Future<Color> sample() async {
-      final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(capture));
+      final boundary =
+          tester.renderObject<RenderRepaintBoundary>(find.byKey(capture));
       return (await tester.runAsync(() async {
         final image = await boundary.toImage();
         try {
-          final bytes = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          final bytes =
+              (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
           final index = (560 * image.width + 30) * 4;
-          return Color.fromARGB(bytes.getUint8(index + 3), bytes.getUint8(index),
-              bytes.getUint8(index + 1), bytes.getUint8(index + 2));
+          return Color.fromARGB(
+              bytes.getUint8(index + 3),
+              bytes.getUint8(index),
+              bytes.getUint8(index + 1),
+              bytes.getUint8(index + 2));
         } finally {
           image.dispose();
         }
       }))!;
     }
+
     await pump(highContrast: false);
     final red = await sample();
     controller.jumpTo(200);
@@ -156,7 +166,9 @@ void main() {
         home: Scaffold(
           body: GSystemBarGlass(
               background: background,
-              artwork: background == theme.colorScheme.surfaceContainerLowest ? 0 : 1,
+              artwork: background == theme.colorScheme.surfaceContainerLowest
+                  ? 0
+                  : 1,
               child: const SizedBox(height: 100)),
         ),
       ));

@@ -20,6 +20,9 @@ import '../library/library_view.dart';
 import '../settings/account_security_view.dart';
 import '../settings/appearance_settings_view.dart';
 import '../settings/playback_settings_view.dart';
+import '../settings/about_view.dart';
+import '../settings/local_scan_settings_view.dart';
+import '../settings/floating_lyrics_view.dart';
 import 'listening_report_view.dart';
 import '../settings/notifications_view.dart';
 import '../settings/qishui_account_view.dart';
@@ -286,20 +289,10 @@ class _ProfileViewState extends State<ProfileView> {
       const SizedBox(height: 18),
       ProfileSummaryCard(
         onTap: () => _openLogin(context),
-        onReport: (report) async {
-          final visibility = widget.onReportVisibility;
-          visibility?.call(true);
-          try {
-            await _openPage(
-                context,
-                ListeningReportView(
-                    initial: report,
-                    session: auth.sessionGeneration,
-                    owner: auth));
-          } finally {
-            visibility?.call(false);
-          }
-        },
+        onReport: (report) => _openPage(
+            context,
+            ListeningReportView(
+                initial: report, session: auth.sessionGeneration, owner: auth)),
       ),
       const _ProfileSection('账户'),
       _ProfileGroup(children: [
@@ -368,11 +361,21 @@ class _ProfileViewState extends State<ProfileView> {
           onTap: () => _openPage(context, const StorageSettingsView()),
         ),
         _ProfileRow(
-          icon: Icons.tune_rounded,
-          iconColor: const Color(0xFF8E8E93),
-          title: '更多设置',
-          onTap: () => _openSettings(context),
-        ),
+            icon: Icons.folder_open_rounded,
+            iconColor: const Color(0xff3086ed),
+            title: '本地音乐扫描',
+            onTap: () => _openPage(context, const LocalScanSettingsView())),
+        if (PlatformMotion.isAndroid(context))
+          _ProfileRow(
+              icon: Icons.subtitles_outlined,
+              iconColor: const Color(0xffff375f),
+              title: '悬浮歌词',
+              onTap: () => _openPage(context, const FloatingLyricsView())),
+        _ProfileRow(
+            icon: Icons.info_outline_rounded,
+            iconColor: const Color(0xff8e8e93),
+            title: '关于 DuckMusic',
+            onTap: () => _openPage(context, const AboutView())),
       ]),
       const _ProfileSection('我的音乐'),
       _ProfileGroup(children: [
@@ -473,9 +476,20 @@ class _ProfileViewState extends State<ProfileView> {
   }
 
   Future<void> _openPage(BuildContext context, Widget page) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => page),
-    );
+    final keepDock = page is ListeningReportView ||
+        page is NotificationsView ||
+        page is StorageSettingsView ||
+        page is LocalScanSettingsView ||
+        page is FloatingLyricsView ||
+        page is AboutView;
+    final visibility = keepDock ? widget.onReportVisibility : null;
+    visibility?.call(true);
+    try {
+      await Navigator.of(context)
+          .push<void>(MaterialPageRoute(builder: (_) => page));
+    } finally {
+      visibility?.call(false);
+    }
   }
 
   void _openSettings(BuildContext context) {

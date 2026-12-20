@@ -344,8 +344,8 @@ void main() {
       await tester.tap(find.text('我的').last);
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'profile-phone-$mode');
-      final moreSettings = find.text('更多设置');
-      await tester.scrollUntilVisible(moreSettings, 180,
+      final appearanceSettings = find.text('外观与显示');
+      await tester.scrollUntilVisible(appearanceSettings, 180,
           scrollable: find
               .descendant(
                   of: find.byType(ProfileView),
@@ -353,11 +353,11 @@ void main() {
                       widget is Scrollable &&
                       widget.axisDirection == AxisDirection.down))
               .first);
-      await Scrollable.ensureVisible(tester.element(moreSettings),
+      await Scrollable.ensureVisible(tester.element(appearanceSettings),
           alignment: .5);
       await tester.pumpAndSettle();
-      expect(moreSettings.hitTestable(), findsOneWidget);
-      await tester.tap(moreSettings.hitTestable());
+      expect(appearanceSettings.hitTestable(), findsOneWidget);
+      await tester.tap(appearanceSettings.hitTestable());
       await tester.pumpAndSettle();
       await _verifyAndCapture(tester, 'settings-phone-$mode');
     });

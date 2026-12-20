@@ -62,6 +62,7 @@ void main() {
           appTheme.colorScheme.onSurface);
       await tester.tap(find.text('蔡依林'));
       await tester.pumpAndSettle();
+      await _openArtistOverview(tester);
       expect(find.text('流行音乐歌手的详细资料'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -242,10 +243,18 @@ void main() {
     expect(find.text('合作歌手 11').hitTestable(), findsOneWidget);
     await tester.tap(find.text('合作歌手 11'));
     await tester.pumpAndSettle();
+    await _openArtistOverview(tester);
     expect(find.text('最后一位歌手的简介'), findsOneWidget);
     expect(find.text('选择歌手'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+}
+
+Future<void> _openArtistOverview(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('更多'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('歌手主页'));
+  await tester.pumpAndSettle();
 }
 
 Widget _app(Widget home, {double textScale = 1}) => MaterialApp(

@@ -67,20 +67,19 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         _lastPlaybackStore =
             lastPlaybackStore ?? SharedPreferencesLastPlaybackStore(),
         _beforePlayback = beforePlayback {
-    final effect =
-        audioPlayer == null && defaultTargetPlatform == TargetPlatform.android
-            ? AndroidEqualizer()
-            : null;
-    equalizer = EqualizerController(
-        target: effect == null ? null : AndroidEqualizerTarget(effect));
     _player = audioPlayer ??
         AudioPlayer(
           useProxyForRequestHeaders:
               !usesNativeAudioHeaders(defaultTargetPlatform),
-          audioPipeline: effect == null
-              ? null
-              : AudioPipeline(androidAudioEffects: [effect]),
         );
+    // Plugin pipeline effects activate before ExoPlayer has a session on some
+    // devices, leaving the first load hanging. Bind our effect after load.
+    equalizer = EqualizerController(
+      target: audioPlayer == null &&
+              defaultTargetPlatform == TargetPlatform.android
+          ? SessionEqualizerTarget(() => _player.androidAudioSessionId)
+          : null,
+    );
     PlaybackCoordinator.instance.register(this, pause);
     _positionController = StreamController<Duration>.broadcast(
       sync: true,
@@ -182,9 +181,10 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
   // --- 下一首预加载（对标 TuneFreeNext 的 _ensureNextPrepared /
   //     _prepareNextPlayable / _activatePreparedNext）---
-  // 当前歌起播后提前解析下一首的播放地址并缓存；切歌命中即瞬时起播，
-  // 不再需要等待网络解析，这正是安卓端“加载慢”的根治点。
+  // 当前歌起播后提前解析下一首；切歌复用已完成或正在进行的解析，
+  // 避免快速切歌时重复请求同一个播放地址。
   final Map<String, _PrefetchedPlayback> _prefetched = {};
+  final Map<String, Future<ResolvedPlaybackInfo?>> _prefetchPending = {};
   int _prefetchGeneration = 0;
   static const Duration _prefetchTtl = Duration(minutes: 5);
 
@@ -210,9 +210,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   void _invalidatePrefetch() {
     _prefetchGeneration++;
     _prefetched.clear();
+    _prefetchPending.clear();
   }
 
   String _songKey(Song song) => '${song.source}:${song.id}';
+
+  String _prefetchKey(Song song) => '${_songKey(song)}:'
+      '${normalizeQualityForSource(song.source, _settings.qualityForSource(song.source))}';
 
   void appendQueue(List<Song> songs, {required int generation}) {
     if (generation != _queueGeneration || songs.isEmpty) return;
@@ -558,6 +562,17 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     final resumePosition = _pendingResumePosition;
     _pendingResumePosition = null;
     final seq = ++_playSeq;
+    final timingSong = _queue[index];
+    final timing = Stopwatch()..start();
+    var lastTimingMs = 0;
+    void trace(String stage) {
+      if (!kDebugMode) return;
+      final elapsed = timing.elapsedMilliseconds;
+      debugPrint('PLAY_TIMING seq=$seq source=${timingSong.source} '
+          'id=${timingSong.id} stage=$stage '
+          'delta_ms=${elapsed - lastTimingMs} total_ms=$elapsed');
+      lastTimingMs = elapsed;
+    }
     // 新的播放请求取消上一轮待执行的自动跳过，避免手动干预后被旧定时器切走。
     _autoSkipTimer?.cancel();
     final previousSeek = _resetSeekSession();
@@ -574,6 +589,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     _emitNativePosition(force: true);
     notifyListeners();
     onSongChanged?.call(_current!);
+    trace('selected');
     try {
       await PlaybackCoordinator.instance.activate(this);
       if (seq != _playSeq) return;
@@ -587,6 +603,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       }
       await _player.stop();
       if (seq != _playSeq) return;
+      trace('stopped');
       final song = _current!;
       final localUri = song.source == 'local'
           ? await LocalMusicService.instance.playbackUriFor(song)
@@ -608,17 +625,35 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         downloaded = await _localAudioFor(song);
       }
       if (seq != _playSeq) return; // 已被更新的操作取代
+      trace('local_checked');
       final artworkUrl = normalizeRemoteImageUrl(song.album.picUrl);
       _updateArtworkColor(seq, artworkUrl);
       final fromNetwork = localUri == null && downloaded == null;
-      final prefetched =
-          fromNetwork ? _prefetched.remove(_songKey(song)) : null;
+      var prefetched =
+          fromNetwork ? _prefetched.remove(_prefetchKey(song)) : null;
+      if (fromNetwork && prefetched == null) {
+        final pending = _prefetchPending[_prefetchKey(song)];
+        if (pending != null) {
+          try {
+            final info = await pending;
+            if (info != null) {
+              prefetched = _PrefetchedPlayback(info, DateTime.now());
+            }
+          } on ApiException catch (error) {
+            if (_isPlaybackAccessError(error)) rethrow;
+          } catch (_) {
+            // 后台预解析失败时仍走正常解析（含音质回退/自动换源）。
+          }
+          if (seq != _playSeq) return;
+        }
+      }
       final fresh = prefetched != null &&
           DateTime.now().difference(prefetched.resolvedAt) < _prefetchTtl;
       var resolved = fromNetwork
           ? (fresh ? prefetched.resolved : await _resolveAudioUrl(song))
           : null;
       if (seq != _playSeq) return;
+      trace(fresh ? 'prefetch_ready' : 'url_resolved');
 
       Future<AudioIdentity> load({required bool useCache}) async {
         final remote = resolved;
@@ -672,10 +707,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
                     ? headers
                     : null,
                 tag: mediaItem);
+        trace('audio_load_start cache=${cacheFile != null} '
+            'host=${audioUri.host} upstream=${identity.source}');
         await _player.setAudioSource(source).timeout(Duration(
             seconds: identity.source == 'qishui' && audioUri.scheme != 'file'
                 ? 90
                 : 20));
+        trace('audio_load_ready');
         await _speedWrites;
         if (seq == _playSeq && _player.speed != _settings.playbackSpeed) {
           // A device/decoder that rejects a saved rate can still play the song.
@@ -740,7 +778,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       _audioIdentity = identity;
       _effectiveQuality = resolved?.quality ?? downloaded?.quality ?? 'local';
       _positionSourceReady = true;
-      unawaited(equalizer.initialize());
+      unawaited(equalizer.refresh());
       while (seq == _playSeq && _deferredSeek != null) {
         final deferredSeek = _deferredSeek!;
         _deferredSeek = null;
@@ -759,9 +797,11 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
       await _prepareForPlayback();
       if (seq != _playSeq) return;
+      trace('playback_prepared');
       // just_audio 的 play Future 在暂停或播放结束后才完成，不能在这里
       // await，否则整首歌期间都会被误判为“正在加载”。
       final playback = _player.play();
+      trace('play_requested');
       notifyListeners();
       unawaited(_lastPlaybackStore.save(song).catchError((_) {}));
       unawaited(_maintainAudioCache(_settings));
@@ -775,6 +815,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         _setPlaybackError(seq, error);
       }));
     } catch (e) {
+      trace('failed type=${e.runtimeType}');
       _setPlaybackError(seq, e);
     } finally {
       if (seq == _playSeq) {
@@ -808,23 +849,29 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     if (nextIndex == null) return;
     final song = _queue[nextIndex];
     if (song.source == 'local') return;
-    final key = _songKey(song);
+    final key = _prefetchKey(song);
     final cached = _prefetched[key];
     if (cached != null &&
         DateTime.now().difference(cached.resolvedAt) < _prefetchTtl) {
       return;
     }
+    if (_prefetchPending.containsKey(key)) return;
     final generation = _prefetchGeneration;
-    unawaited(() async {
+    late final Future<ResolvedPlaybackInfo?> pending;
+    pending = () async {
       try {
         // 下一首可能已有下载文件或本地缓存，此时无需网络预解析。
         final hasLocal = await _hasLocalAudio(song);
-        if (hasLocal) return;
-        if (seq != _playSeq || generation != _prefetchGeneration) return;
+        if (hasLocal) return null;
+        if (seq != _playSeq || generation != _prefetchGeneration) return null;
         final resolved = await _resolveAudioUrl(song, prefetch: true);
-        if (seq != _playSeq || generation != _prefetchGeneration) return;
-        // 队列顺序可能已变，确认这首歌仍是预期的下一首。
-        if (_peekNextIndex() != nextIndex) return;
+        // 切歌后前台仍可消费这个 Future；只禁止旧请求写入后台缓存。
+        if (seq != _playSeq || generation != _prefetchGeneration) {
+          return resolved;
+        }
+        if (_peekNextIndex() != nextIndex || _prefetchKey(song) != key) {
+          return resolved;
+        }
         _prefetched[key] = _PrefetchedPlayback(resolved, DateTime.now());
         // 音源就绪的同时预热下一首封面：切歌瞬间封面与主色已就位，
         // 消除模糊背景二次加载造成的视觉卡顿。
@@ -836,10 +883,17 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
             unawaited(warm(nextUri).catchError((_) {}));
           }
         }
-      } catch (_) {
-        // 预取失败静默忽略：切歌时会走正常解析，用户无感。
+        return resolved;
+      } finally {
+        if (identical(_prefetchPending[key], pending)) {
+          _prefetchPending.remove(key);
+        }
       }
-    }());
+    }();
+    _prefetchPending[key] = pending;
+    // 未被前台消费的预解析失败也必须有人处理，避免未捕获异常。
+    unawaited(
+        pending.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
   }
 
   /// 后台预热当前封面并提取主色。切歌时旧主色保留，新主色就绪后由 UI

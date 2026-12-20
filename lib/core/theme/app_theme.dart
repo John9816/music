@@ -66,8 +66,11 @@ class AppTheme {
   /// 仅替换强调色，避免切换主题色时意外强制进入深色模式。
   static AppTheme forAccent(String accentId, {required bool dark}) {
     final accent = AppAccent.byId(accentId);
-    final accentColor =
-        dark && accent.id == 'inkBlue' ? const Color(0xFF9DBBE0) : accent.color;
+    final accentColor = accent.id == 'rhythmRed'
+        ? (dark ? _darkScheme.primary : _lightScheme.primary)
+        : dark && accent.id == 'inkBlue'
+            ? const Color(0xFF9DBBE0)
+            : accent.color;
     final base = dark ? _darkScheme : _lightScheme;
     final surfaces = _neutralSurfaces(dark: dark);
     final primaryContainer = Color.alphaBlend(
@@ -79,7 +82,7 @@ class AppTheme {
       onPrimary: _contrastingText(accentColor),
       primaryContainer: primaryContainer,
       onPrimaryContainer: _contrastingText(primaryContainer),
-      inversePrimary: accent.color,
+      inversePrimary: accentColor,
       surface: surfaces.surface,
       surfaceContainerLowest: surfaces.lowest,
       surfaceContainerLow: surfaces.low,
@@ -122,9 +125,9 @@ class AppTheme {
       );
     }
     return const (
-      lowest: Color(0xFFF6F7F9),
+      lowest: LightPalette.background,
       surface: Colors.white,
-      low: Color(0xFFF0F2F5),
+      low: Color(0xFFF2F2F7),
       container: Colors.white,
       high: Color(0xFFEAEDF1),
       highest: Color(0xFFDEE3E9),
@@ -196,13 +199,13 @@ class AppTheme {
     errorContainer: Color(0x33FF3B30),
     onErrorContainer: Color(0xFF7A0018),
     surface: Colors.white,
-    onSurface: Color(0xFF202126),
-    surfaceContainerLowest: Color(0xFFF7F8FA),
+    onSurface: LightPalette.textPrimary,
+    surfaceContainerLowest: LightPalette.background,
     surfaceContainerLow: Color(0xFFF2F2F7),
     surfaceContainer: Color(0xFFF7F7FA),
     surfaceContainerHigh: Color(0xFFEBEBF0),
     surfaceContainerHighest: Color(0xFFE1E1E6),
-    onSurfaceVariant: Color(0xFF737780),
+    onSurfaceVariant: LightPalette.textSecondary,
     outline: Color(0xFF98989D),
     outlineVariant: Color(0x263C3C43),
     shadow: Color(0x143C3C43),

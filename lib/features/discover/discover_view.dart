@@ -638,9 +638,9 @@ class _DiscoverViewState extends State<DiscoverView> {
               icon: Icons.music_off_rounded, text: '暂时没有推荐歌曲，稍后再来看看'),
       ])),
       SliverToBoxAdapter(child: _mobileSection(context, '最近播放')),
-      SliverToBoxAdapter(child: _buildRecent(context)),
+      SliverToBoxAdapter(child: Builder(builder: _buildRecent)),
       SliverToBoxAdapter(child: _mobileSection(context, '此刻想听')),
-      SliverToBoxAdapter(child: _buildMobileRoaming(context)),
+      SliverToBoxAdapter(child: Builder(builder: _buildMobileRoaming)),
       SliverToBoxAdapter(
           child: _mobileSection(context, '精选歌单',
               trailing: _playlistHeaderActions(context))),
@@ -947,6 +947,8 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   Widget _buildMobileFeatures(BuildContext context, List<Song> daily) {
+    final personalActive = context.select<RoamingController?, bool>(
+        (r) => r?.active == true && r?.session.modeId == null);
     final extra = (MediaQuery.textScalerOf(context).scale(28) - 28)
         .clamp(0, double.infinity);
     final width = extra > 5.6
@@ -968,13 +970,15 @@ class _DiscoverViewState extends State<DiscoverView> {
                       onPlay: () => _play(context, daily, 0))),
               const SizedBox(width: 11),
               SizedBox(
+                  key: const ValueKey('home-personal-recommendation'),
                   width: width,
                   child: MobileFeatureCard(
                       title: '为你推荐',
                       roaming: true,
-                      subtitle: '连接你的黑源账号',
+                      subtitle:
+                          personalActive ? '正在为你推荐，点击返回播放页' : '好音乐，顺着你的口味继续',
                       detail: '音乐漫游 · 随时开听',
-                      onTap: () => showMusicRoaming(context))),
+                      onTap: () => startMusicRoaming(context))),
             ]));
   }
 
@@ -1081,58 +1085,8 @@ class _DiscoverViewState extends State<DiscoverView> {
     ]);
   }
 
-  Widget _buildMobileRoaming(BuildContext context) {
-    final roaming = context.watch<RoamingController?>();
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: DecoratedBox(
-          decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
-              gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFFF325D), Color(0xFFBA2445)])),
-          child: GPressScale(
-            onTap: () => showMusicRoaming(context),
-            borderRadius: BorderRadius.circular(14),
-            child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 109.4),
-                child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.auto_awesome,
-                              size: 23, color: Colors.white),
-                          const SizedBox(height: 12),
-                          Text(roaming?.active == true ? '继续音乐漫游' : '连接黑源账号',
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: TypeScale.semibold)),
-                          const SizedBox(height: 5),
-                          Row(children: [
-                            Expanded(
-                              child: Text(
-                                  roaming?.active == true
-                                      ? roaming!.modeName
-                                      : '按你的口味连续推荐，上滑就换下一首',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color:
-                                          Colors.white.withValues(alpha: .82))),
-                            ),
-                            const SizedBox(width: 8),
-                            Icon(Icons.chevron_right_rounded,
-                                size: 20,
-                                color: Colors.white.withValues(alpha: .85)),
-                          ]),
-                        ]))),
-          )),
-    );
-  }
+  Widget _buildMobileRoaming(BuildContext context) =>
+      const RoamingSection(showHeading: false, compact: true);
 
   Widget _buildMobileCardSkeleton(BuildContext context) => SizedBox(
       height: _playlistCardHeight(context),

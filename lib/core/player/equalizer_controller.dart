@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -48,6 +49,45 @@ class AndroidEqualizerTarget implements EqualizerTarget {
   }
 }
 
+/// Unlike the plugin audio pipeline, this adapter never activates during load.
+class SessionEqualizerTarget implements EqualizerTarget {
+  SessionEqualizerTarget(this.audioSessionId);
+
+  final int? Function() audioSessionId;
+  static const channel = MethodChannel('duckmusic/session_equalizer');
+
+  int _readySession() {
+    final id = audioSessionId();
+    if (id == null || id <= 0) throw StateError('音频会话尚未就绪');
+    return id;
+  }
+
+  @override
+  Future<EqualizerBands> parameters() async {
+    final data = await channel.invokeMapMethod<String, dynamic>(
+        'parameters', {'sessionId': _readySession()});
+    if (data == null) throw StateError('音效参数不可用');
+    return EqualizerBands(
+      frequencies: (data['frequencies'] as List)
+          .map((value) => (value as num).toDouble())
+          .toList(),
+      minDb: (data['minDb'] as num).toDouble(),
+      maxDb: (data['maxDb'] as num).toDouble(),
+    );
+  }
+
+  @override
+  Future<void> apply(bool enabled, List<double> gains) async {
+    await channel.invokeMethod<void>('apply', {
+      'sessionId': _readySession(),
+      'enabled': enabled,
+      'gains': gains,
+    });
+  }
+
+  Future<void> release() => channel.invokeMethod<void>('release');
+}
+
 class EqualizerController extends ChangeNotifier {
   EqualizerController({EqualizerTarget? target}) : _target = target;
   final EqualizerTarget? _target;
@@ -82,6 +122,22 @@ class EqualizerController extends ChangeNotifier {
   Future<void> initialize() {
     if (_disposed || _target == null || available) return Future.value();
     return _initializing ??= _load().whenComplete(() => _initializing = null);
+  }
+
+  /// Rebind saved effects after each loaded source, without delaying playback.
+  Future<void> refresh() async {
+    if (_disposed || _target == null) return;
+    if (!available) {
+      await initialize();
+      return;
+    }
+    try {
+      await _pending;
+      if (!_disposed) await _apply();
+    } catch (_) {
+      _error = '音效暂不可用，请重试';
+      _notify();
+    }
   }
 
   Future<void> _load() async {
@@ -189,6 +245,10 @@ class EqualizerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    final target = _target;
+    if (target is SessionEqualizerTarget) {
+      unawaited(target.release().catchError((Object _) {}));
+    }
     super.dispose();
   }
 }

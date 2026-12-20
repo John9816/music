@@ -9,6 +9,7 @@ import '../models/song.dart';
 import '../models/playback_info.dart';
 import 'song_download_service.dart';
 import 'device_music_library.dart';
+import 'local_scan_settings.dart';
 
 class LocalMusicService extends ChangeNotifier with WidgetsBindingObserver {
   LocalMusicService({Directory? directory, DeviceMusicLibrary? deviceLibrary})
@@ -27,6 +28,23 @@ class LocalMusicService extends ChangeNotifier with WidgetsBindingObserver {
   bool _scanAgain = false, _requestPermission = false, _disposed = false;
   bool _observing = false, devicePermissionGranted = false;
   String? scanError;
+  LocalScanSettings _settings = LocalScanSettings();
+  LocalScanSettings get scanSettings => _settings;
+  Future<void> _pendingSave = Future.value();
+
+  Future<void> saveScanSettings(LocalScanSettings value) {
+    final save = _pendingSave.then((_) async {
+      await initialize();
+      final path = '${_directory!.path}/scan-settings.json';
+      final temp = File('$path.tmp');
+      await temp.writeAsString(jsonEncode(value), flush: true);
+      await temp.rename(path);
+      _settings = value;
+      if (!_disposed) notifyListeners();
+    });
+    _pendingSave = save.catchError((Object _) {});
+    return save;
+  }
   bool get supportsDeviceScan => _deviceLibrary.supported;
   bool get scanning => _scanning != null;
   List<Song> get songs => [
@@ -79,6 +97,7 @@ class LocalMusicService extends ChangeNotifier with WidgetsBindingObserver {
         _scanAgain = false;
         final ask = _requestPermission;
         _requestPermission = false;
+        final filters = _settings;
         final snapshot = await _deviceLibrary.scan(requestPermission: ask);
         if (_disposed) break;
         devicePermissionGranted = snapshot.granted;
@@ -96,7 +115,7 @@ class LocalMusicService extends ChangeNotifier with WidgetsBindingObserver {
               continue;
             }
             final id = 'device:${uri.path}';
-            if (_hiddenDeviceSongs.contains(id)) continue;
+            if (_hiddenDeviceSongs.contains(id) || !filters.accepts(data)) continue;
             final song = Song.fromV1({
               'id': id,
               'source': 'local',
@@ -142,6 +161,15 @@ class LocalMusicService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> initialize() => _initializing ??= _load();
   Future<void> _load() async {
     final root = await _root();
+    final settings = File('${root.path}/scan-settings.json');
+    if (await settings.exists()) {
+      try {
+        final json = jsonDecode(await settings.readAsString());
+        if (json is Map) _settings = LocalScanSettings.fromJson(json);
+      } on FormatException {
+        // An invalid preferences file must not block the music library.
+      }
+    }
     final hidden = File('${root.path}/hidden-device-songs.json');
     if (await hidden.exists()) {
       _hiddenDeviceSongs.addAll(

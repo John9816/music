@@ -214,7 +214,7 @@ void main() {
       (tester) async {
     await _pumpPlayer(tester);
     await _openPlaybackSettings(tester);
-    await tester.tap(find.text('睡眠定时'));
+    await tester.tap(find.text('定时关闭'));
     await tester.pumpAndSettle();
     expect(find.text('定时关闭'), findsOneWidget);
     await tester.tap(find.byTooltip('选择时长'));
@@ -236,7 +236,7 @@ void main() {
       (tester) async {
     final harness = await _pumpPlayer(tester);
     await _openPlaybackSettings(tester);
-    await tester.tap(find.text('睡眠定时'));
+    await tester.tap(find.text('定时关闭'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('选择时长'));
     await tester.pumpAndSettle();
@@ -361,7 +361,7 @@ void main() {
     expect(find.byTooltip('歌曲百科'), findsNothing);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    for (final label in ['蓝牙与投屏', '歌曲百科', '下载歌曲']) {
+    for (final label in ['下载', '蓝牙与投屏', '歌曲百科']) {
       await tester.ensureVisible(find.text(label));
       await tester.pumpAndSettle();
       expect(find.text(label).hitTestable(), findsOneWidget);
@@ -379,6 +379,8 @@ void main() {
     await _pumpPlayer(tester);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('播放模式'));
+    await tester.pumpAndSettle();
     expect(find.text('列表循环').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('列表循环'));
     await tester.pumpAndSettle();
@@ -393,9 +395,9 @@ void main() {
     await _pumpPlayer(tester);
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('下载歌曲'));
+    await tester.ensureVisible(find.text('下载'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('下载歌曲'));
+    await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
     expect(
@@ -982,7 +984,7 @@ void main() {
         (tester) async {
       final harness = await _pumpPlayer(tester, size: size, textScale: 2);
       await _openPlaybackSettings(tester);
-      await tester.tap(find.text('睡眠定时'));
+      await tester.tap(find.text('定时关闭'));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -1509,9 +1511,9 @@ Future<void> _openPlaybackSettings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('更多'));
   await tester.pumpAndSettle();
   expect(find.byType(BottomSheet), findsOneWidget);
-  await tester.ensureVisible(find.text('睡眠定时'));
+  await tester.ensureVisible(find.text('定时关闭'));
   await tester.pumpAndSettle();
-  expect(find.text('睡眠定时').hitTestable(), findsOneWidget);
+  expect(find.text('定时关闭').hitTestable(), findsOneWidget);
 }
 
 AnimationController _equalizerAnimation(WidgetTester tester) {

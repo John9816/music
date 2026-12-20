@@ -115,7 +115,8 @@ void main() {
     for (final accent in AppAccent.all) {
       final light = AppTheme.forAccent(accent.id, dark: false);
       final dark = AppTheme.forAccent(accent.id, dark: true);
-      expect(light.scheme.primary, accent.color);
+      expect(light.scheme.primary,
+          accent.id == 'rhythmRed' ? const Color(0xFFFF2D55) : accent.color);
       expect(dark.scheme.primary,
           accent.id == 'inkBlue' ? const Color(0xFF9DBBE0) : accent.color);
       expect(light.data.scaffoldBackgroundColor,

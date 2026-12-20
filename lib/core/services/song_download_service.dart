@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 
 import '../api/music_api.dart';
 import '../models/song.dart';
 import '../models/playback_info.dart';
 import '../player/audio_source_policy.dart';
+import '../settings/download_preferences.dart';
 import 'cache_service.dart';
 
 class SongDownloadResult {
@@ -115,14 +118,17 @@ class SongDownloadService extends ChangeNotifier {
     required MusicApi musicApi,
     required http.Client client,
     required Future<Directory> Function() downloadsDirectory,
+    Future<DownloadPreferences> Function()? preferences,
   })  : _musicApi = musicApi,
         _client = client,
+        _preferences = preferences,
         _downloadsDirectory = downloadsDirectory;
 
   static final SongDownloadService instance = SongDownloadService._(
     musicApi: MusicApi(),
     client: http.Client(),
     downloadsDirectory: () => CacheService.instance.downloadsDirectory,
+    preferences: DownloadPreferences.load,
   );
 
   @visibleForTesting
@@ -130,12 +136,16 @@ class SongDownloadService extends ChangeNotifier {
     required MusicApi musicApi,
     required http.Client client,
     required Future<Directory> Function() downloadsDirectory,
+    Future<DownloadPreferences> Function()? preferences,
   }) = SongDownloadService._;
 
   static const _manifestName = '.downloads.json';
   final MusicApi _musicApi;
   final http.Client _client;
   final Future<Directory> Function() _downloadsDirectory;
+  final Future<DownloadPreferences> Function()? _preferences;
+  final _reserved = <String>{};
+  Future<void> _writes = Future.value();
   final Map<String, DownloadedSong> _downloads = {};
   final Map<String, double> _progress = {};
   Future<void>? _initializing;
@@ -194,7 +204,12 @@ class SongDownloadService extends ChangeNotifier {
 
     File? partial;
     IOSink? sink;
+    String? stem;
+    File? sidecar;
     try {
+      final prefs = await _preferences?.call();
+      final wifi = prefs?.enabled(DownloadFlag.wifi) ?? false;
+      if (wifi) await _checkWifi();
       final info = await _musicApi.getPlaybackInfo(
         song.id,
         source: song.source,
@@ -219,14 +234,31 @@ class SongDownloadService extends ChangeNotifier {
         Uri.parse(url).path,
         quality,
       );
-      final prefix = _safeFileName('${song.source}_${song.id}');
-      final title = _safeFileName('${song.name} - ${song.artistNames}');
-      final target = File('${directory.path}/${prefix}_$title.$extension');
+      final title = prefs == null
+          ? '${song.source}_${song.id}_${song.name} - ${song.artistNames}'
+          : prefs.naming.format(song.artistNames, song.name);
+      final base = '${directory.path}/${_safeFileName(title)}';
+      var candidate = base;
+      for (var i = 2;
+          _reserved.contains(candidate.toLowerCase()) ||
+              ['mp3', 'flac', 'aac', 'wav', 'm4a', 'lrc']
+                  .any((ext) => File('$candidate.$ext').existsSync());
+          i++) {
+        candidate = '$base ($i)';
+      }
+      stem = candidate;
+      _reserved.add(stem.toLowerCase());
+      final target = File('$stem.$extension');
+      final timer = Stopwatch()..start();
       partial = File('${target.path}.part');
       sink = partial.openWrite();
       final total = response.contentLength ?? 0;
       var received = 0;
       await for (final chunk in response.stream) {
+        if (wifi && timer.elapsedMilliseconds >= 2000) {
+          await _checkWifi();
+          timer.reset();
+        }
         sink.add(chunk);
         received += chunk.length;
         final value = total > 0 ? received / total : 0.0;
@@ -237,9 +269,37 @@ class SongDownloadService extends ChangeNotifier {
       await sink.flush();
       await sink.close();
       sink = null;
-      if (await target.exists()) await target.delete();
+      if (received == 0) throw Exception('下载内容为空');
+      if (prefs != null) {
+        if (wifi) await _checkWifi();
+        final id = info.audioIdentity;
+        String? lyric;
+        if (id.canLoadLyrics &&
+            (prefs.enabled(DownloadFlag.lyrics) ||
+                prefs.enabled(DownloadFlag.sidecar))) {
+          try {
+            lyric = await _musicApi
+                .getLyric(id.id!, source: id.source, requireVerified: true)
+                .timeout(const Duration(seconds: 8));
+          } catch (_) {/* Lyrics are optional. */}
+        }
+        if (extension == 'mp3' || extension == 'flac') {
+          if (wifi) await _checkWifi();
+          final art = prefs.enabled(DownloadFlag.cover)
+              ? await _art(song.album.picUrl)
+              : null;
+          await _tag(partial, extension, art,
+              prefs.enabled(DownloadFlag.lyrics) ? lyric : null);
+        }
+        if (lyric != null &&
+            lyric.trim().isNotEmpty &&
+            prefs.enabled(DownloadFlag.sidecar)) {
+          sidecar = File('$stem.lrc');
+          await sidecar.writeAsString(lyric, flush: true);
+        }
+      }
       final file = await partial.rename(target.path);
-      partial = null;
+      partial = file;
       _downloads[key] = DownloadedSong(
         song: song,
         path: file.path,
@@ -249,13 +309,20 @@ class SongDownloadService extends ChangeNotifier {
         audioIdentity: info.audioIdentity,
       );
       await _saveManifest();
+      partial = null;
+      sidecar = null;
       onProgress?.call(1);
       return SongDownloadResult(file: file, alreadyExists: false);
     } catch (_) {
+      if (partial != null && _downloads[key]?.path == partial.path) {
+        _downloads.remove(key);
+      }
+      if (sidecar != null && await sidecar.exists()) await sidecar.delete();
       await sink?.close();
       if (partial != null && await partial.exists()) await partial.delete();
       rethrow;
     } finally {
+      if (stem != null) _reserved.remove(stem.toLowerCase());
       _progress.remove(key);
       notifyListeners();
     }
@@ -264,6 +331,7 @@ class SongDownloadService extends ChangeNotifier {
   Future<void> delete(DownloadedSong entry) async {
     final file = File(entry.path);
     if (await file.exists()) await file.delete();
+    await _deleteLyrics(entry);
     _downloads.remove(keyFor(entry.song));
     await _saveManifest();
     notifyListeners();
@@ -274,6 +342,7 @@ class SongDownloadService extends ChangeNotifier {
     for (final entry in _downloads.values) {
       final file = File(entry.path);
       if (await file.exists()) await file.delete();
+      await _deleteLyrics(entry);
     }
     _downloads.clear();
     await _saveManifest();
@@ -304,7 +373,13 @@ class SongDownloadService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _saveManifest() async {
+  Future<void> _saveManifest() {
+    final next = _writes.then((_) => _writeManifest());
+    _writes = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _writeManifest() async {
     final directory = await _downloadsDirectory();
     if (!await directory.exists()) await directory.create(recursive: true);
     final manifest = File('${directory.path}/$_manifestName');
@@ -313,7 +388,6 @@ class SongDownloadService extends ChangeNotifier {
       jsonEncode(_downloads.values.map((entry) => entry.toJson()).toList()),
       flush: true,
     );
-    if (await manifest.exists()) await manifest.delete();
     await temporary.rename(manifest.path);
   }
 
@@ -341,6 +415,197 @@ class SongDownloadService extends ChangeNotifier {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) return 'song';
-    return cleaned.length <= 100 ? cleaned : cleaned.substring(0, 100).trim();
+    return String.fromCharCodes(cleaned.runes.take(56)).trim();
+  }
+
+  Future<void> _deleteLyrics(DownloadedSong entry) async {
+    final path =
+        entry.path.replaceFirst(RegExp(r'\.(mp3|flac|wav|aac|m4a)$'), '.lrc');
+    if (path != entry.path && await File(path).exists()) {
+      await File(path).delete();
+    }
+  }
+
+  Future<void> _checkWifi() async {
+    if (Platform.isAndroid) {
+      if (await const MethodChannel('duckmusic/downloads')
+              .invokeMethod<bool>('isWifi') !=
+          true) {
+        throw Exception('请连接 Wi-Fi 或关闭「仅 Wi-Fi 下载」');
+      }
+      return;
+    }
+    final interfaces = await NetworkInterface.list();
+    if (!interfaces.any((i) =>
+        RegExp(r'^(wlan\d+|wl[pso]\w+|wi-fi|wifi|无线局域网)$', caseSensitive: false)
+            .hasMatch(i.name) ||
+        ((Platform.isIOS || Platform.isMacOS) && i.name == 'en0'))) {
+      throw Exception('未检测到 Wi-Fi，请连接 Wi-Fi 或关闭「仅 Wi-Fi 下载」');
+    }
+  }
+
+  Future<Uint8List?> _art(String? url) async {
+    if (url == null || url.isEmpty) return null;
+    try {
+      final response = await _client
+          .send(http.Request('GET', Uri.parse(url)))
+          .timeout(const Duration(seconds: 6));
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk
+          in response.stream.timeout(const Duration(seconds: 6))) {
+        if (response.statusCode != 200 ||
+            bytes.length + chunk.length > 4194304) {
+          return null;
+        }
+        bytes.add(chunk);
+      }
+      final data = bytes.takeBytes();
+      if (data.length > 8 &&
+          ((data[0] == 255 && data[1] == 216) ||
+              (data[0] == 137 && data[1] == 80))) {
+        return data;
+      }
+    } catch (_) {/* Keep the audio when artwork is unavailable. */}
+    return null;
+  }
+}
+
+// Stream the audio unchanged after rebuilding only the metadata prefix.
+Future<void> _tag(
+    File audio, String format, Uint8List? art, String? lyric) async {
+  if (art == null && lyric == null) return;
+  final output = File('${audio.path}.tag');
+  final input = await audio.open();
+  try {
+    final header = await input.read(10);
+    if (header.length < 10) return;
+    final mime = ascii.encode(art?.first == 137 ? 'image/png' : 'image/jpeg');
+    final prefix = BytesBuilder(copy: false);
+    List<int> size(int n, {int bits = 8}) =>
+        [for (int i = 3; i >= 0; i--) (n >> (bits * i)) & ((1 << bits) - 1)];
+    int offset = 0;
+    if (format == 'mp3') {
+      int version = 4;
+      if (ascii.decode(header.take(3).toList(), allowInvalid: true) == 'ID3') {
+        version = header[3];
+        if ((version != 3 && version != 4) || header[5] != 0) return;
+        offset = 10 + header.skip(6).fold<int>(0, (n, b) => (n << 7) | b);
+        if (offset >= await input.length()) return;
+      } else if (header.first != 255 || header[1] & 224 != 224) {
+        return;
+      }
+      final frames = BytesBuilder(copy: false);
+      void frame(String name, List<int> data) {
+        frames.add([
+          ...ascii.encode(name),
+          ...size(data.length, bits: version == 4 ? 7 : 8),
+          0,
+          0
+        ]);
+        frames.add(data);
+      }
+
+      if (art != null) frame('APIC', [0, ...mime, 0, 3, 0, ...art]);
+      if (lyric != null) {
+        frame('USLT', [
+          1,
+          ...ascii.encode('und'),
+          255,
+          254,
+          0,
+          0,
+          255,
+          254,
+          for (final unit in lyric.codeUnits) ...[unit & 255, unit >> 8]
+        ]);
+      }
+      final length = frames.length + (offset == 0 ? 0 : offset - 10);
+      if (length >= 1 << 28) return;
+      prefix.add(
+          [...ascii.encode('ID3'), version, 0, 0, ...size(length, bits: 7)]);
+      prefix.add(frames.takeBytes());
+      offset = offset == 0 ? 0 : 10;
+    } else {
+      if (String.fromCharCodes(header.take(4)) != 'fLaC') return;
+      prefix.add(ascii.encode('fLaC'));
+      await input.setPosition(4);
+      var last = false, comment = false;
+      while (!last) {
+        final block = await input.read(4);
+        if (block.length != 4) return;
+        last = block[0] & 128 != 0;
+        final type = block.first & 127;
+        final length = block[1] << 16 | block[2] << 8 | block[3];
+        if (prefix.length + length > 16777216) return;
+        final data = await input.read(length);
+        if (data.length != length) return;
+        if (type == 4 && lyric != null) {
+          if (length < 8) return;
+          final view = ByteData.sublistView(data);
+          final pos = 4 + view.getUint32(0, Endian.little);
+          if (pos + 4 > length) return;
+          view.setUint32(
+              pos, view.getUint32(pos, Endian.little) + 1, Endian.little);
+          final text = utf8.encode('LYRICS=$lyric');
+          if (length + 4 + text.length >= 1 << 24) return;
+          prefix.add([4, ...size(length + 4 + text.length).skip(1)]);
+          prefix.add(data);
+          prefix.add(size(text.length).reversed.toList());
+          prefix.add(text);
+          comment = true;
+        } else if (type != 6 || art == null) {
+          prefix.add([type, ...block.skip(1)]);
+          prefix.add(data);
+        }
+      }
+      offset = await input.position();
+      if (!comment && lyric != null) {
+        final text = utf8.encode('LYRICS=$lyric');
+        if (text.length + 12 >= 1 << 24) return;
+        prefix.add([
+          4,
+          ...size(12 + text.length).skip(1),
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          ...size(text.length).reversed,
+          ...text
+        ]);
+      }
+      if (art != null) {
+        prefix.add([
+          6,
+          ...size(32 + mime.length + art.length).skip(1),
+          ...size(3),
+          ...size(mime.length),
+          ...mime,
+          ...List.filled(20, 0),
+          ...size(art.length)
+        ]);
+        prefix.add(art);
+      }
+      prefix.add([129, 0, 0, 0]); // Final zero-length FLAC padding block.
+    }
+    await input.close();
+    final sink = output.openWrite();
+    try {
+      sink.add(prefix.takeBytes());
+      await sink.addStream(audio.openRead(offset));
+    } finally {
+      await sink.close();
+    }
+    await output.rename(audio.path);
+  } catch (_) {
+    /* Preserve the original audio on optional metadata failure. */
+  } finally {
+    try {
+      await input.close();
+    } on FileSystemException {/* Already closed before rename. */}
+    if (await output.exists()) await output.delete();
   }
 }

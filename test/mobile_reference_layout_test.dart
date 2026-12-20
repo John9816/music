@@ -23,7 +23,7 @@ void main() {
     await _pump(tester, const ProfileView(embedded: true));
     final title = find.text('我的');
     expect(tester.getCenter(title).dx, closeTo(1272 / 7, .5));
-    expect(tester.widget<Text>(title).style!.fontSize, 15.5);
+    expect(tester.widget<Text>(title).style!.fontSize, 14.3);
     expect(find.byTooltip('设置'), findsNothing);
     final account =
         tester.getRect(find.byKey(const ValueKey('profile-account-card')));
@@ -35,7 +35,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile navigation marks the active destination at finger size',
+  testWidgets('mobile navigation matches the reference geometry and selection',
       (tester) async {
     var selected = 0;
     await _pump(
@@ -52,18 +52,22 @@ void main() {
         ),
       ),
     );
-    double indicator(int index) => tester
-        .getSize(find.byKey(ValueKey('mobile-nav-indicator-$index')))
-        .width;
+    Finder destination(String label) => find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == label);
     expect(tester.widget<Text>(find.text('探索')).style!.fontSize, 11);
     expect(tester.getSize(find.byType(MobileNavigation)).height,
+        closeTo(45.1, .01));
+    expect(tester.getSize(destination('资料库')).width,
         greaterThanOrEqualTo(kMinInteractiveDimension));
-    expect(indicator(0), greaterThan(0));
-    expect(indicator(1), 0);
+    expect(tester.widget<Semantics>(destination('探索')).properties.selected,
+        isTrue);
+    expect(find.byKey(const ValueKey('mobile-nav-indicator-0')), findsNothing);
     await tester.tap(find.text('资料库'));
     await tester.pumpAndSettle();
-    expect(indicator(0), 0);
-    expect(indicator(1), greaterThan(0));
+    expect(tester.widget<Semantics>(destination('探索')).properties.selected,
+        isFalse);
+    expect(tester.widget<Semantics>(destination('资料库')).properties.selected,
+        isTrue);
     expect(tester.takeException(), isNull);
   });
 

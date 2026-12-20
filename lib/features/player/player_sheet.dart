@@ -18,6 +18,9 @@ Future<T?> showPlayerSheet<T>(
       showDragHandle: false,
       backgroundColor: Colors.transparent,
       barrierColor: const Color(0x99000000),
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
       elevation: 0,
       builder: (sheet) {
         final size = MediaQuery.sizeOf(sheet);
@@ -67,3 +70,46 @@ Future<T?> showPlayerSheet<T>(
         );
       },
     );
+
+const panelMuted = Color(0xffa2a3aa);
+
+Widget panelGroup(List<Widget> children) => Material(
+    color: playerCardColor,
+    borderRadius: BorderRadius.circular(16),
+    clipBehavior: Clip.antiAlias,
+    child: Column(children: children));
+
+Widget panelHeading(String text, {String? value}) => SizedBox(
+    height: 35,
+    child: Row(children: [
+      Expanded(
+          child: Text(text,
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+      if (value != null)
+        Text(value, style: const TextStyle(fontSize: 12, color: panelMuted))
+    ]));
+
+Widget panelHeader(BuildContext context, String title, String subtitle) =>
+    SizedBox(
+        height: 64,
+        child: Row(children: [
+          Expanded(
+              child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.bold)),
+                Text(subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: panelMuted))
+              ])),
+          IconButton(
+              tooltip: '关闭$title',
+              onPressed: () => Navigator.pop(context),
+              icon:
+                  const Icon(Icons.close_rounded, size: 21, color: panelMuted))
+        ]));

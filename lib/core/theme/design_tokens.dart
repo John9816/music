@@ -66,12 +66,12 @@ class DarkPalette {
 class LightPalette {
   LightPalette._();
 
-  static const Color background = Color(0xFFF7F8FA);
+  static const Color background = Color(0xFFF4F4F7);
   static const Color surface = Color(0xFFFFFFFF);
   static const Color surfaceRaised = Color(0xFFF7F7FA);
   static const Color surfaceHigh = Color(0xFFEBEBF0);
-  static const Color textPrimary = Color(0xFF202126);
-  static const Color textSecondary = Color(0xFF737780);
+  static const Color textPrimary = Color(0xFF141418);
+  static const Color textSecondary = Color(0xFF6E6E76);
   static const Color textTertiary = Color(0xFF98989D);
   static const Color hairline = Color(0x143C3C43); // 8%
   static const Color hairlineStrong = Color(0x263C3C43); // 15%

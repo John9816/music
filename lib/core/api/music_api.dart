@@ -186,6 +186,10 @@ class MusicApi {
         (category == null || category.isEmpty || category == '全部')) {
       final result = await _public.kuwoPlaylists(offset, limit);
       if (result != null) return result;
+    } else if (source == 'qq' &&
+        (category == null || category.isEmpty || category == '全部')) {
+      final result = await _public.qqPlaylists(offset, limit);
+      if (result != null) return result;
     }
     final data = await _client.getJson('api/v1/music/playlist', params: {
       'source': source,
@@ -207,6 +211,9 @@ class MusicApi {
       if (rows != null) return rows;
     } else if (source == 'kuwo') {
       final rows = await _public.kuwoPlaylists(0, limit);
+      if (rows != null) return rows;
+    } else if (source == 'qq') {
+      final rows = await _public.qqPlaylists(0, limit);
       if (rows != null) return rows;
     }
     final data = await _client.getJson('api/v1/music/playlist/recommend',
@@ -236,6 +243,10 @@ class MusicApi {
       final page = await _public.trackPage(id.toString(), 0, 300);
       if (page != null) return page.songs;
     }
+    if (source == 'qq' || source == 'kuwo') {
+      final page = await _public.sourcePlaylistPage(source, '$id', 0, 300);
+      if (page != null) return page.songs;
+    }
     final data = await _client.getJson('api/v1/music/playlist/detail', params: {
       'source': source,
       'page': '1',
@@ -254,6 +265,15 @@ class MusicApi {
     final size = limit.clamp(1, 100);
     if (source == 'netease') {
       final page = await _public.trackPage(id, offset, size);
+      if (page != null) {
+        return PlaylistSongPage(
+            songs: page.songs,
+            hasMore: page.hasMore,
+            nextOffset: page.nextOffset);
+      }
+    }
+    if (source == 'qq' || source == 'kuwo') {
+      final page = await _public.sourcePlaylistPage(source, id, offset, size);
       if (page != null) {
         return PlaylistSongPage(
             songs: page.songs,

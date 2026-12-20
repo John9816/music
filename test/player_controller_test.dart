@@ -1323,6 +1323,120 @@ void main() {
     expect(api.prefetchRequests, contains('second'));
   });
 
+  for (final outcome in ['success', 'failure', 'access-denied', 'replaced']) {
+    test('advancing during prefetch handles $outcome', () async {
+      final settings = SettingsController();
+      await settings.setAutomaticAudioCache(false);
+      final api = _HeldPrefetchMusicApi();
+      final native = _ControllableAudioPlayer();
+      final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: api,
+        localFileFor: (_) async => null,
+        localAudioFor: (_) async => null,
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: _MemoryLastPlaybackStore(),
+        enableAutoSkip: false,
+        enableSourceFallback: false,
+      );
+      addTearDown(() {
+        player.dispose();
+        settings.dispose();
+      });
+      await player.playQueue([
+        _playbackSong('first', const Duration(minutes: 3)),
+        _playbackSong('second', const Duration(minutes: 3)),
+        _playbackSong('third', const Duration(minutes: 3)),
+      ]);
+      await api.started.future;
+      final next = player.next();
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(api.playRequests, ['first']);
+      expect(api.prefetchRequests, ['second']);
+      expect(player.loading, isTrue);
+      if (outcome == 'replaced') await player.playAt(2);
+      if (outcome == 'failure') {
+        api.held.completeError(ApiException('预解析暂不可用', statusCode: 422));
+      } else if (outcome == 'access-denied') {
+        api.held.completeError(ApiException('需要会员', statusCode: 403));
+      } else {
+        api.held.complete(PlaybackInfo.fromJson(
+          {'playUrl': 'https://media.example.com/second-prefetched.m4a'},
+          id: 'second',
+          source: 'netease',
+        ));
+      }
+      await next;
+      if (outcome == 'access-denied') {
+        expect(api.playRequests, ['first']);
+        expect(player.requiresMembership, isTrue);
+        expect(native.loadCount, 1);
+      } else {
+        expect(
+            api.playRequests,
+            outcome == 'failure'
+                ? ['first', 'second']
+                : outcome == 'replaced'
+                    ? ['first', 'third']
+                    : ['first']);
+        expect(player.current!.id, outcome == 'replaced' ? 'third' : 'second');
+        expect(native.loadCount, 2);
+        expect(player.playing, isTrue);
+        expect(player.error, isNull);
+      }
+    });
+  }
+
+  for (final held in [false, true]) {
+    test('changing quality bypasses ${held ? "pending" : "completed"} prefetch',
+        () async {
+      final settings = SettingsController();
+      await settings.setAutomaticAudioCache(false);
+      await settings.setQualityForSource('netease', 'exhigh');
+      final api = _HeldPrefetchMusicApi();
+      final player = PlayerController(
+        settings: settings,
+        audioPlayer: _ControllableAudioPlayer(),
+        musicApi: api,
+        localFileFor: (_) async => null,
+        localAudioFor: (_) async => null,
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: _MemoryLastPlaybackStore(),
+        enableAutoSkip: false,
+      );
+      addTearDown(() {
+        player.dispose();
+        settings.dispose();
+      });
+      await player.playQueue([
+        _playbackSong('first', const Duration(minutes: 3)),
+        _playbackSong('second', const Duration(minutes: 3)),
+      ]);
+      await api.started.future;
+      void release() => api.held.complete(PlaybackInfo.fromJson(
+          {'playUrl': 'https://media.example.com/second-old-quality.m4a'},
+          id: 'second', source: 'netease'));
+      if (!held) {
+        release();
+        for (var i = 0; i < 6; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+      await settings.setQualityForSource('netease', 'standard');
+      await player.next();
+      expect(api.playRequests, ['first', 'second']);
+      expect(player.effectiveQuality, 'standard');
+      expect(player.error, isNull);
+      if (held) release();
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
+  }
+
   testWidgets('an unplayable song is skipped so the next song starts',
       (tester) async {
     final settings = SettingsController();
@@ -1860,6 +1974,27 @@ class _ScriptedMusicApi extends MusicApi {
   Future<String?> getLyric(String id,
           {String source = 'netease', bool requireVerified = false}) async =>
       null;
+}
+
+class _HeldPrefetchMusicApi extends _ScriptedMusicApi {
+  final started = Completer<void>();
+  final held = Completer<PlaybackInfo>();
+
+  @override
+  Future<PlaybackInfo> getPlaybackInfo(
+    String id, {
+    String source = 'netease',
+    String quality = 'exhigh',
+    bool prefetch = false,
+  }) async {
+    if (prefetch && id == 'second') {
+      prefetchRequests.add(id);
+      if (!started.isCompleted) started.complete();
+      return held.future;
+    }
+    return super.getPlaybackInfo(id,
+        source: source, quality: quality, prefetch: prefetch);
+  }
 }
 
 /// 支持自动换源测试：指定 id 解析失败，searchSongs 返回可注入的候选。

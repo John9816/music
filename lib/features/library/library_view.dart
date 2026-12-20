@@ -278,7 +278,7 @@ class _LibraryViewState extends State<LibraryView> {
                       slivers: [
                         SliverToBoxAdapter(
                           child: android
-                              ? SizedBox(height: headerHeight + Space.lg)
+                              ? SizedBox(height: headerHeight + 14)
                               : _LibraryHeader(
                                   compact: mobile,
                                   onImport: _openImport,
@@ -324,7 +324,7 @@ class _LibraryViewState extends State<LibraryView> {
                                     padding: EdgeInsets.fromLTRB(
                                         android ? 18 : 20,
                                         platform == TargetPlatform.android
-                                            ? 27.4
+                                            ? 26.8
                                             : 32,
                                         android ? 18 : 20,
                                         android ? 10.9 : 14),
@@ -398,12 +398,17 @@ class _LibraryViewState extends State<LibraryView> {
                                                   (android ? 10.9 : 16) *
                                                       (columns - 1)) /
                                               columns;
-                                      final cardHeight = coverSize +
-                                          10 +
-                                          textScaler.scale(15) * 1.25 * 2 +
-                                          3 +
-                                          textScaler.scale(13) * 1.2 +
-                                          4;
+                                      final cardHeight = android
+                                          ? coverSize +
+                                              8.5 +
+                                              textScaler.scale(13) * 1.3 +
+                                              textScaler.scale(11) * 1.3
+                                          : coverSize +
+                                              10 +
+                                              textScaler.scale(15) * 1.25 * 2 +
+                                              3 +
+                                              textScaler.scale(13) * 1.2 +
+                                              4;
                                       return SliverGrid.builder(
                                         gridDelegate:
                                             SliverGridDelegateWithFixedCrossAxisCount(
@@ -487,8 +492,10 @@ class _LibraryData {
 
 class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader(
-      {required this.onImport, required this.onCreate, required this.compact,
-       this.scrollController});
+      {required this.onImport,
+      required this.onCreate,
+      required this.compact,
+      this.scrollController});
   final ScrollController? scrollController;
   final VoidCallback onImport, onCreate;
   final bool compact;
@@ -627,7 +634,7 @@ class _LibraryGrid extends StatelessWidget {
               key: ValueKey('library-destination-$i'),
               onTap: rows[i].$3,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 45.1),
+                constraints: const BoxConstraints(minHeight: 45.2),
                 child: Stack(children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(
@@ -639,7 +646,9 @@ class _LibraryGrid extends StatelessWidget {
                               size: 21,
                               color: scheme.brightness == Brightness.dark
                                   ? const Color(0xffff375f)
-                                  : legibleAccent(context))),
+                                  : MediaQuery.highContrastOf(context)
+                                      ? scheme.onSurface
+                                      : scheme.primary)),
                       const SizedBox(width: 12),
                       Expanded(
                           child: Text(rows[i].$2,
@@ -652,14 +661,16 @@ class _LibraryGrid extends StatelessWidget {
                   if (i < rows.length - 1)
                     Positioned(
                         bottom: 0,
-                        left: 52,
+                        left: 52.6,
                         right: 0,
                         child: Divider(
                             height: .5,
                             thickness: .5,
                             color: scheme.brightness == Brightness.dark
                                 ? const Color(0xff78787a)
-                                : scheme.onSurfaceVariant.withValues(alpha: .5))),
+                                : MediaQuery.highContrastOf(context)
+                                    ? scheme.onSurfaceVariant
+                                    : const Color(0xFFE9E9ED))),
                 ]),
               ),
             ),
@@ -979,11 +990,14 @@ class _OwnedPlaylistRow extends StatelessWidget {
             const SizedBox(height: 5),
             Text(
               userPlaylistName(playlist),
-              maxLines: 2,
+              maxLines:
+                  Theme.of(context).platform == TargetPlatform.android ? 1 : 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 13,
-                height: 1.25,
+                height: Theme.of(context).platform == TargetPlatform.android
+                    ? 1.3
+                    : 1.25,
                 fontWeight: FontWeight.w500,
                 color: scheme.onSurface,
               ),
@@ -995,7 +1009,9 @@ class _OwnedPlaylistRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
-                height: 1.2,
+                height: Theme.of(context).platform == TargetPlatform.android
+                    ? 1.3
+                    : 1.2,
                 color: scheme.onSurfaceVariant,
               ),
             ),

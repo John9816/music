@@ -708,7 +708,7 @@ class _HomeShellState extends State<HomeShell> {
                               key: const ValueKey('android-navigation-rail'),
                               background: scheme.brightness == Brightness.dark
                                   ? DarkPalette.navigation
-                                  : scheme.surfaceContainerLowest,
+                                  : scheme.surfaceContainerLow,
                               bottom: true,
                               child: SafeArea(
                                 top: false,
@@ -1057,6 +1057,25 @@ class _AnimatedTabStackState extends State<_AnimatedTabStack>
       return;
     }
     if (_androidPhone) {
+      final primarySwitch = const {0, 5, 6}.contains(widget.index) &&
+          const {0, 5, 6}.contains(oldWidget.index);
+      if (primarySwitch) {
+        // 4.3.9 keeps the outgoing primary page visible during the fade.
+        // The inactive layer remains isolated from input, focus and semantics.
+        final opacity = List.generate(
+            widget.children.length, (i) => _value(_fromOpacity, _toOpacity, i));
+        _controller.stop();
+        _fromOpacity = opacity;
+        _toOpacity = List.generate(
+            widget.children.length, (i) => i == widget.index ? 1 : 0);
+        _fromOffset = List.filled(widget.children.length, 0);
+        _toOffset = List.filled(widget.children.length, 0);
+        _paintOrder.remove(widget.index);
+        _paintOrder.add(widget.index);
+        _controller.duration = Motion.tab;
+        _controller.forward(from: 0);
+        return;
+      }
       // Keep the incoming page interactive and the status area in place.
       // Avoid compositing two scroll views through the entire transition.
       _settleSelection();

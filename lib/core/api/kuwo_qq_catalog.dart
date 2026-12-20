@@ -292,18 +292,18 @@ _Row _kuwoRow(_Row r, String type) {
           'ALLARTISTID allartistid ARTISTIDS ARTISTID artistid DC_ARTISTID');
       return {
         'source': 'kuwo',
-        'id':
-            field('DC_TARGETID MUSICRID')?.replaceFirst(RegExp(r'^MUSIC_'), ''),
-        'name': field('NAME SONGNAME'),
-        'artist': field('ARTIST')?.replaceAll('&', '/'),
+        'id': field('DC_TARGETID MUSICRID id')
+            ?.replaceFirst(RegExp(r'^MUSIC_'), ''),
+        'name': field('NAME SONGNAME name'),
+        'artist': field('ARTIST artist')?.replaceAll('&', '/'),
         'artistIds': ids?.split(RegExp(r'[,;&|/\s]+')),
-        'album': field('ALBUM'),
+        'album': field('ALBUM album'),
         'albumId': field('ALBUMID albumid'),
         'coverUrl': _kuwoImage(
                 field('albumpic pic web_albumpic_short'), 'star/albumcover') ??
             _kuwoImage(field('hts_MVPIC MVPIC'), 'wmvpic') ??
             _kuwoImage(field('web_artistpic_short PICPATH'), 'star/starheads'),
-        'durationMs': (_number(r['DURATION']) ?? 0) * 1000
+        'durationMs': (_number(r['DURATION'] ?? r['duration']) ?? 0) * 1000
       };
   }
 }

@@ -5,6 +5,7 @@ import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/library/library_view.dart';
 import 'package:duck_music/features/profile/user_library_view.dart';
+import 'package:duck_music/widgets/glass.dart' show GPressScale;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -45,6 +46,19 @@ void main() {
       expect(find.text('资料库'), findsOneWidget);
     });
   }
+
+  testWidgets('Android library uses the measured row and card geometry',
+      (tester) async {
+    await _pumpLibrary(tester, api: _LibraryApi(), auth: _LibraryAuth());
+    final row = find.byKey(const ValueKey('library-destination-0'));
+    expect(tester.getSize(row).height, closeTo(45.2, .01));
+    final title = find.text('通勤歌单');
+    final card = find.ancestor(of: title, matching: find.byType(GPressScale));
+    final size = tester.getSize(card);
+    expect(size.height - size.width, closeTo(39.7, .01));
+    expect(tester.widget<Text>(title).maxLines, 1);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('owned playlists show real content and open using string IDs',
       (tester) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:duck_music/features/settings/settings_view.dart';
 import 'package:duck_music/core/models/song.dart';
 import 'package:duck_music/core/models/artist_info.dart';
@@ -624,6 +626,15 @@ void main() {
     expect(catalog.albums.single.songs, hasLength(2));
   });
 
+  Future<void> openArtistOverview(WidgetTester tester, String name) async {
+    expect(find.byType(ArtistDetailView), findsOneWidget);
+    expect(find.text(name), findsOneWidget);
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('歌手主页'));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('artist detail loads subsequent catalog pages', (tester) async {
     SharedPreferences.setMockInitialValues(const {});
     final player = _PreviewPlayerController();
@@ -640,6 +651,8 @@ void main() {
     addTearDown(timer.dispose);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 844);
+    final nextPage = Completer<void>();
+    final offsets = <int>[];
     final firstSong = _song(
       '1',
       '第一页歌曲',
@@ -680,7 +693,8 @@ void main() {
               nextOffset: 30,
             ),
             catalogPageLoader: (offset) async {
-              expect(offset, 30);
+              offsets.add(offset);
+              await nextPage.future;
               return ArtistCatalog.fromSongs(
                 artistName: '歌手甲',
                 searchedSongs: [secondSong],
@@ -691,10 +705,21 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    await tester.pump();
+    expect(offsets, [30]);
+    expect(find.text('1+ 首歌曲'), findsOneWidget);
+    expect(find.text('第一页歌曲'), findsOneWidget);
+    expect(find.text('第二页歌曲'), findsNothing);
+    nextPage.complete();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('歌曲 1+'));
+    expect(offsets, [30]);
+    expect(find.text('2 首歌曲'), findsOneWidget);
+    expect(find.text('第一页歌曲'), findsOneWidget);
+    expect(find.text('第二页歌曲'), findsOneWidget);
+    await openArtistOverview(tester, '歌手甲');
+    await tester.tap(find.text('歌曲 2'));
     await tester.pumpAndSettle();
-    expect(find.text('歌曲 2'), findsOneWidget);
     expect(find.text('第一页歌曲'), findsOneWidget);
     expect(find.text('第二页歌曲'), findsOneWidget);
   });
@@ -741,6 +766,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await openArtistOverview(tester, '王俊凯');
     expect(find.text('歌手'), findsOneWidget);
     expect(find.text('王俊凯'), findsWidgets);
     expect(find.text('歌手简介'), findsOneWidget);
@@ -787,6 +813,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(parentTapped, isFalse);
+    await openArtistOverview(tester, '王俊凯');
     expect(find.text('歌手'), findsOneWidget);
     expect(find.text('测试歌手简介'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -822,6 +849,7 @@ void main() {
 
     await tester.tap(find.text('歌手乙'));
     await tester.pumpAndSettle();
+    await openArtistOverview(tester, '歌手乙');
     expect(find.text('歌手'), findsOneWidget);
     expect(find.text('歌手乙简介'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -2009,6 +2037,7 @@ void main() {
 
     expect(find.text('通知'), findsOneWidget);
     expect(find.text('存储与缓存'), findsOneWidget);
+    expect(find.text('更多设置'), findsNothing);
     expect(find.text('账号安全'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('打开资料库'), 200,
         scrollable: find
@@ -2322,21 +2351,29 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('更多'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('歌曲百科'));
+        final android = platform == TargetPlatform.android;
+        final details = find.text(android ? '音频详情与音效' : '歌曲百科');
+        await tester.ensureVisible(details);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('歌曲百科'));
+        await tester.tap(details);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.ensureVisible(find.text('当前音质'));
+        final quality = find.text(android && player.effectiveQuality == null
+            ? '设置音质'
+            : '当前音质');
+        await tester.ensureVisible(quality);
         await tester.pumpAndSettle();
         expect(
-          viewport.contains(tester.getCenter(find.text('当前音质'))),
+          viewport.contains(tester.getCenter(quality)),
           isTrue,
         );
-        await tester.ensureVisible(find.byTooltip('关闭歌曲信息'));
+        final close = find.byTooltip(android ? '关闭音频详情' : '关闭歌曲信息');
+        await tester.ensureVisible(close);
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('关闭歌曲信息'));
+        await tester.tap(close);
         await tester.pumpAndSettle();
+        expect(close, findsNothing);
+        expect(find.byTooltip('更多').hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
     }
@@ -2742,17 +2779,13 @@ void main() {
     expect(find.text('打开资料库'), findsOneWidget);
     expect(find.text('喜欢的音乐'), findsNothing);
     expect(find.text('播放历史'), findsNothing);
-    await _tapProfileRow(tester, '更多设置');
-    await tester.pumpAndSettle();
-    expect(find.text('外观与显示'), findsOneWidget);
-    await tester.tap(find.text('播放设置'));
+    expect(find.text('更多设置'), findsNothing);
+    await _tapProfileRow(tester, '播放设置');
     await tester.pumpAndSettle();
     expect(find.text('播放音质'), findsOneWidget);
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    expect(find.byType(SettingsView), findsOneWidget);
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pumpAndSettle();
+    expect(find.byType(ProfileView), findsOneWidget);
     await _tapProfileRow(tester, '工具箱');
     await tester.pumpAndSettle();
     expect(find.text('工具箱'), findsOneWidget);
@@ -2848,7 +2881,7 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    await _tapProfileRow(tester, '更多设置');
+    await _tapProfileRow(tester, '外观与显示');
     await tester.pumpAndSettle();
     expect(find.text('外观与显示'), findsOneWidget);
 
@@ -2924,7 +2957,7 @@ void main() {
 
     await tester.tap(find.text('我的').last);
     await tester.pumpAndSettle();
-    await _tapProfileRow(tester, '更多设置');
+    await _tapProfileRow(tester, '播放设置');
     await tester.pumpAndSettle();
     await _sendSystemBack(tester);
     expect(find.byType(ProfileView), findsOneWidget);

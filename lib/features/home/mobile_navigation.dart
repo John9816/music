@@ -17,8 +17,11 @@ class MobileNavigation extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final int unreadNotifications;
   static double heightOf(BuildContext context) => math.max(
-        kMinInteractiveDimension,
-        34 + MediaQuery.textScalerOf(context).scale(11) * 1.1,
+        MediaQuery.highContrastOf(context) ||
+                MediaQuery.accessibleNavigationOf(context)
+            ? kMinInteractiveDimension
+            : 45.1,
+        33 + MediaQuery.textScalerOf(context).scale(11) * 1.1,
       );
   static const _labels = ['探索', '资料库', '我的'];
 
@@ -28,7 +31,11 @@ class MobileNavigation extends StatelessWidget {
     final motion = PlatformMotion.duration(context, Motion.tab);
     final highContrast = MediaQuery.highContrastOf(context);
     final selectedColor = highContrast ? scheme.onSurface : scheme.primary;
-    final inactiveInk = Color.lerp(scheme.onSurface, scheme.onSurfaceVariant, .55)!;
+    final inactiveInk = highContrast
+        ? scheme.onSurface
+        : scheme.brightness == Brightness.light
+            ? const Color(0xFF999999)
+            : Color.lerp(scheme.onSurface, scheme.onSurfaceVariant, .55)!;
     final cutoutColor = scheme.brightness == Brightness.dark
         ? const Color(0xFF1C1C1E)
         : scheme.surface;
@@ -57,27 +64,7 @@ class MobileNavigation extends StatelessWidget {
                   child: SizedBox.expand(
                     child: Column(
                       children: [
-                        SizedBox(
-                          height: 5,
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: AnimatedContainer(
-                              key: ValueKey('mobile-nav-indicator-$index'),
-                              duration: motion,
-                              curve: Motion.responsive,
-                              width: index == selected ? 32 : 0,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(2),
-                                gradient: LinearGradient(colors: [
-                                  selectedColor.withValues(alpha: .18),
-                                  selectedColor,
-                                  selectedColor.withValues(alpha: .18),
-                                ]),
-                              ),
-                            ),
-                          ),
-                        ),
+                        const SizedBox(height: 5),
                         Stack(
                           clipBehavior: Clip.none,
                           children: [
@@ -189,8 +176,8 @@ class _NavigationGlyph extends CustomPainter {
           ..lineTo(7, 16)
           ..lineTo(10, 10)
           ..close();
-        canvas.drawPath(needle,
-            selected ? (Paint()..color = cutoutColor) : stroke);
+        canvas.drawPath(
+            needle, selected ? (Paint()..color = cutoutColor) : stroke);
       case 1:
         canvas.drawLine(const Offset(7, 2), const Offset(17, 2), stroke);
         canvas.drawLine(const Offset(5, 5), const Offset(19, 5), stroke);

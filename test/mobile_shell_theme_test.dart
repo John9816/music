@@ -10,7 +10,7 @@ import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/home/home_shell.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
 import 'package:duck_music/features/profile/profile_view.dart';
-import 'package:duck_music/features/settings/settings_view.dart';
+import 'package:duck_music/features/settings/appearance_settings_view.dart';
 import 'package:duck_music/widgets/glass.dart' show GAppBar;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -164,23 +164,23 @@ void main() {
         );
         await tester.tap(find.text('我的').last);
         await tester.pumpAndSettle();
-        final moreSettings = find.text('更多设置');
+        final appearanceSettings = find.text('外观与显示');
         final profileScroll = find.descendant(
             of: find.byType(ProfileView),
             matching: find.byWidgetPredicate((widget) =>
                 widget is Scrollable &&
                 widget.axisDirection == AxisDirection.down));
         expect(profileScroll, findsOneWidget);
-        await tester.scrollUntilVisible(moreSettings, 180,
+        await tester.scrollUntilVisible(appearanceSettings, 180,
             scrollable: profileScroll.first);
-        await Scrollable.ensureVisible(tester.element(moreSettings),
+        await Scrollable.ensureVisible(tester.element(appearanceSettings),
             alignment: .5);
         await tester.pumpAndSettle();
-        expect(moreSettings.hitTestable(), findsOneWidget);
-        await tester.tap(moreSettings.hitTestable());
+        expect(appearanceSettings.hitTestable(), findsOneWidget);
+        await tester.tap(appearanceSettings.hitTestable());
         await tester.pumpAndSettle();
 
-        expect(find.byType(SettingsView), findsOneWidget);
+        expect(find.byType(AppearanceSettingsView), findsOneWidget);
         expect(find.text('外观与显示'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('mobile-bottom-nav-surface')),
@@ -196,7 +196,7 @@ void main() {
                   .dy,
               tester.view.physicalSize.height - bottomInset);
         } else {
-          expect(tester.getBottomRight(find.byType(SettingsView)).dy,
+          expect(tester.getBottomRight(find.byType(AppearanceSettingsView)).dy,
               tester.view.physicalSize.height - bottomInset);
         }
 
@@ -207,7 +207,7 @@ void main() {
         expect(find.byKey(const ValueKey('mobile-mini-player-surface')),
             findsNothing);
         expect(find.text('外观与显示'), findsOneWidget);
-        expect(tester.getSize(find.byType(SettingsView)).height,
+        expect(tester.getSize(find.byType(AppearanceSettingsView)).height,
             tester.view.physicalSize.height - 300);
         tester.view.viewInsets = FakeViewPadding.zero;
         tester.view.padding = FakeViewPadding(top: 24, bottom: bottomInset);
