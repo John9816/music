@@ -1412,8 +1412,8 @@ void main() {
         settings.dispose();
       });
       await player.playQueue([
-        _playbackSong('first', const Duration(minutes: 3)),
-        _playbackSong('second', const Duration(minutes: 3)),
+        _playbackSong('first', const Duration(minutes: 3), source: 'netease'),
+        _playbackSong('second', const Duration(minutes: 3), source: 'netease'),
       ]);
       await api.started.future;
       void release() => api.held.complete(PlaybackInfo.fromJson(

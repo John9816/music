@@ -198,7 +198,7 @@ Future<void> _pumpPlaylist(
       name: index == 0 ? '去见你' : '测试歌曲 $index',
       source: 'netease',
       artists: const [Artist(id: 1, name: '徐秉龙')],
-      album: const Album(id: 1, name: '去见你'),
+      album: Album(id: 1, name: '测试专辑 $index'),
       durationMs: 96000,
       availableQualities: const ['flac'],
     ),

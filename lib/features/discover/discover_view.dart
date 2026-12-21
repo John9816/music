@@ -983,10 +983,10 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   double _mobileFeatureHeight(BuildContext context) =>
-      170.9 +
+      171.4 +
       (MediaQuery.textScalerOf(context).scale(28) - 28)
               .clamp(0, double.infinity) *
-          7;
+          8;
 
   void _openDailyPlaylist(BuildContext context, List<Song> daily) {
     Navigator.of(context).push<void>(MaterialPageRoute(
