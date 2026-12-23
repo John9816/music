@@ -3,7 +3,7 @@
 class AppConfig {
   AppConfig._();
 
-  static const String appName = '柒伍壹壹音乐';
+  static const String appName = 'DuckMusic';
 
   /// Release builds inject this from pubspec.yaml with --dart-define.
   static const String appVersion = String.fromEnvironment(

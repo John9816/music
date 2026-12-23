@@ -9,7 +9,7 @@ import '../../core/config/app_config.dart';
 import '../../widgets/glass.dart';
 import 'legal_document_view.dart';
 
-/// 柒伍壹壹音乐的账号入口。
+/// DuckMusic的账号入口。
 class LoginView extends StatefulWidget {
   const LoginView({super.key, this.allowBack = true});
 
@@ -958,9 +958,16 @@ class _AuthBrand extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 14),
-        const Text(
-          AppConfig.appName,
-          style: TextStyle(fontSize: 21, fontWeight: TypeScale.heavy),
+        const Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              AppConfig.appName,
+              maxLines: 1,
+              style: TextStyle(fontSize: 21, fontWeight: TypeScale.heavy),
+            ),
+          ),
         ),
       ],
     );

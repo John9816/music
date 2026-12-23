@@ -1,4 +1,4 @@
-# 柒伍壹壹音乐 · Flutter 跨平台版
+# DuckMusic · Flutter 跨平台版
 
 一套 Flutter 代码覆盖 **iOS / Android / macOS / Windows** 四端。
 

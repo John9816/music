@@ -387,11 +387,11 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
 
     if lyricStatusItem == nil {
       lyricStatusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-      lyricStatusItem?.button?.toolTip = "柒伍壹壹音乐状态栏歌词"
+      lyricStatusItem?.button?.toolTip = "DuckMusic状态栏歌词"
       lyricStatusItem?.button?.target = self
       lyricStatusItem?.button?.action = #selector(statusItemClicked)
     }
-    lyricStatusItem?.button?.title = text.isEmpty ? "柒伍壹壹音乐" : text
+    lyricStatusItem?.button?.title = text.isEmpty ? "DuckMusic" : text
   }
 
   @objc private func statusItemClicked() {

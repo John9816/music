@@ -876,7 +876,7 @@ void main() {
     expect(auth.initialized, isTrue);
     expect(find.byType(LoginView), findsOneWidget);
     expect(find.byType(HomeShell), findsNothing);
-    expect(find.text('柒伍壹壹音乐'), findsOneWidget);
+    expect(find.text('DuckMusic'), findsOneWidget);
     expect(find.text('继续聆听'), findsOneWidget);
     expect(find.text('我已阅读并同意'), findsOneWidget);
     expect(find.text('忘记密码'), findsOneWidget);

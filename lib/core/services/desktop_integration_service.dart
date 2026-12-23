@@ -188,7 +188,7 @@ class DesktopIntegrationService extends ChangeNotifier {
 
   void _updateStatusLyric(Duration position) {
     if (!Platform.isMacOS || !settings.statusBarLyrics) return;
-    var text = player.current?.name ?? '柒伍壹壹音乐';
+    var text = player.current?.name ?? 'DuckMusic';
     for (final line in _lyrics) {
       if (line.time > position) break;
       text = line.text;
