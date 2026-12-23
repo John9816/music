@@ -277,6 +277,53 @@ class PublicMusicCatalog {
     }
   }
 
+  /// 歌手最新发行：按时间倒序拉歌手歌曲，聚合出最近的专辑/单曲。
+  ///
+  /// 网易云公开的歌手专辑端点（/api/artist/albums）常被风控，
+  /// 而已在用的歌手歌曲端点支持 order=time，歌曲行里带完整专辑信息
+  /// （含 publishTime），聚合去重即可拿到最新发行，无需签名。
+  /// 返回 null 表示接口不可用；空列表表示确实没有。
+  Future<List<({Album album, int? publishTimeMs})>?> artistLatestAlbums(
+      String id,
+      {int songLimit = 30,
+      int albumLimit = 3}) async {
+    if (!RegExp(r'^[0-9]+$').hasMatch(id)) return null;
+    try {
+      final data = await client.getPublicCatalog(_netease(
+          '/api/v2/artist/songs',
+          {'id': id, 'offset': '0', 'limit': '$songLimit', 'order': 'time'}));
+      final rows = data['songs'];
+      if (data['code'] != 200 || rows is! List) return null;
+      final seen = <String>{};
+      final albums = <({Album album, int? publishTimeMs})>[];
+      for (final r in rows) {
+        if (r is! Map<String, dynamic>) continue;
+        final rawAlbum = r['album'] ?? r['al'];
+        if (rawAlbum is! Map<String, dynamic>) continue;
+        final albumId = rawAlbum['id']?.toString() ?? '';
+        final albumName = rawAlbum['name']?.toString().trim() ?? '';
+        if (albumId.isEmpty || albumId == '0' || albumName.isEmpty) continue;
+        if (!seen.add(albumId)) continue;
+        final publish = rawAlbum['publishTime'];
+        albums.add((
+          album: Album(
+            id: _int(rawAlbum['id']),
+            sourceId: albumId,
+            name: albumName,
+            picUrl: rawAlbum['picUrl']?.toString(),
+            artistName:
+                artists(rawAlbum['artists']).map((a) => a.name).join(' / '),
+          ),
+          publishTimeMs: publish is num && publish > 0 ? publish.toInt() : null,
+        ));
+        if (albums.length >= albumLimit) break;
+      }
+      return albums;
+    } on Exception {
+      return null;
+    }
+  }
+
   static Playlist playlist(Map<String, dynamic> row) => Playlist.fromV1({
         ...row,
         'source': 'netease',

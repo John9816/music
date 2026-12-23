@@ -13,6 +13,8 @@ import '../../core/models/playlist.dart';
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/roaming_controller.dart';
+import '../../core/services/artist_releases_service.dart';
+import '../../core/services/taste_profile.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
@@ -72,6 +74,11 @@ class _DiscoverViewState extends State<DiscoverView> {
   String? _playlistCategory;
   int _playlistRequestVersion = 0;
   final _recent = _DiscoverSection<Song>();
+  final _releases = _DiscoverSection<ArtistRelease>();
+  bool _releasesHasProfile = true;
+  late final ArtistReleasesService _releasesService;
+  Future<List<Map<String, dynamic>>>? _historyFuture;
+  String? _historyFutureToken;
   bool _mobileSectionsStarted = false;
   AuthController? _recentAuth;
   String? _recentToken;
@@ -85,6 +92,7 @@ class _DiscoverViewState extends State<DiscoverView> {
     super.initState();
     _api = widget.api ?? MusicApi();
     _userApi = widget.userApi ?? UserApi();
+    _releasesService = ArtistReleasesService(musicApi: _api, userApi: _userApi);
     _albumController.addListener(_syncAlbumScrollState);
     _reloadDaily();
     _reloadAlbums();
@@ -93,8 +101,8 @@ class _DiscoverViewState extends State<DiscoverView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_androidHomeLayout(context)) return;
-    if (!_mobileSectionsStarted) {
+    final androidHome = _androidHomeLayout(context);
+    if (androidHome && !_mobileSectionsStarted) {
       _mobileSectionsStarted = true;
       _reloadPlaylists();
       _reloadCharts();
@@ -110,14 +118,21 @@ class _DiscoverViewState extends State<DiscoverView> {
     _recentAuth = auth;
     _recentToken = token;
     _recentGeneration = generation;
+    _historyFuture = null;
+    _historyFutureToken = null;
     final version = ++_recentRequestVersion;
     _recent.data = token == null ? const [] : null;
     _recent.error = null;
     _recent.loading = null;
+    _releases.data = token == null ? const [] : null;
+    _releases.error = null;
+    _releases.loading = null;
+    _releasesHasProfile = true;
     if (auth != null && token != null && generation != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_isCurrentRecent(auth, token, generation, version)) {
-          _reloadRecent();
+          if (androidHome) _reloadRecent();
+          _reloadReleases();
         }
       });
     }
@@ -196,6 +211,56 @@ class _DiscoverViewState extends State<DiscoverView> {
       auth.sessionGeneration == generation &&
       _recentRequestVersion == version;
 
+  /// 最近播放与口味画像共用同一次历史请求，避免重复拉取。
+  Future<List<Map<String, dynamic>>> _sharedHistory(String token) {
+    if (_historyFuture == null || _historyFutureToken != token) {
+      _historyFutureToken = token;
+      _historyFuture = _userApi.getHistory(token);
+    }
+    return _historyFuture!;
+  }
+
+  Future<void> _reloadReleases({bool forceRefresh = false}) {
+    final auth = _recentAuth;
+    final token = _recentToken;
+    final generation = _recentGeneration;
+    if (auth == null || token == null || generation == null) {
+      return Future<void>.value();
+    }
+    if (_releases.loading != null && !forceRefresh) {
+      return _releases.loading!;
+    }
+    final version = _recentRequestVersion;
+    final accountKey = auth.userId ?? auth.username ?? 'account';
+    final future = _releasesService
+        .load(
+      token: token,
+      accountKey: accountKey,
+      forceRefresh: forceRefresh,
+      historyLoader: () => _sharedHistory(token),
+    )
+        .then<void>((result) {
+      if (!_isCurrentRecent(auth, token, generation, version)) return;
+      setState(() {
+        _releases.data = result.releases;
+        _releasesHasProfile = result.hasProfile;
+        _releases.error = null;
+        _releases.loading = null;
+      });
+    }, onError: (Object error, StackTrace stack) {
+      if (!_isCurrentRecent(auth, token, generation, version)) return;
+      setState(() {
+        _releases.error = error;
+        _releases.loading = null;
+      });
+    });
+    setState(() {
+      _releases.error = null;
+      _releases.loading = future;
+    });
+    return future;
+  }
+
   Future<void> _reloadRecent() {
     final auth = _recentAuth;
     final token = _recentToken;
@@ -209,8 +274,9 @@ class _DiscoverViewState extends State<DiscoverView> {
     final existing = _recent.loading;
     if (existing != null) return existing;
     final version = ++_recentRequestVersion;
-    final future = Future<List<Map<String, dynamic>>>.sync(
-        () => _userApi.getHistory(token)).then<void>((items) {
+    final future =
+        Future<List<Map<String, dynamic>>>.sync(() => _sharedHistory(token))
+            .then<void>((items) {
       if (!_isCurrentRecent(auth, token, generation, version)) return;
       final songs = items.map(Song.fromUserLibraryItem).toList();
       songs.sort((a, b) =>
@@ -408,6 +474,12 @@ class _DiscoverViewState extends State<DiscoverView> {
                             _buildAlbumSkeleton(context),
                         ],
                       ),
+                    ),
+                    const SliverToBoxAdapter(
+                      child: SectionHeader('常听艺人的新作'),
+                    ),
+                    SliverToBoxAdapter(
+                      child: Builder(builder: _buildArtistReleases),
                     ),
                     const SliverToBoxAdapter(child: RoamingSection()),
                     SliverToBoxAdapter(
@@ -646,36 +718,7 @@ class _DiscoverViewState extends State<DiscoverView> {
               trailing: _playlistHeaderActions(context))),
       SliverToBoxAdapter(child: _buildRecommendedPlaylists(context)),
       SliverToBoxAdapter(child: _mobileSection(context, '常听艺人的新作')),
-      SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          child: MusicGlassSurface(
-            radius: BorderRadius.circular(14),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.album_outlined,
-                    size: 19,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '暂时无法获取常听艺人的新作',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      SliverToBoxAdapter(child: Builder(builder: _buildArtistReleases)),
       SliverToBoxAdapter(
         child: _mobileSection(
           context,
@@ -994,6 +1037,106 @@ class _DiscoverViewState extends State<DiscoverView> {
             playlist: Playlist(id: 0, name: '每日推荐'),
             loader: () async => daily,
             musicApi: _api)));
+  }
+
+  Widget _buildArtistReleases(BuildContext context) {
+    final auth = context.watch<AuthController?>();
+    if (auth?.isLoggedIn != true) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: MusicGlassSurface(
+          radius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('登录后，根据你常听的歌手为你找新作'),
+              const SizedBox(height: 8),
+              GButton(
+                  label: '登录',
+                  filled: false,
+                  onTap: auth == null
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                              builder: (_) => const LoginView()))),
+            ]),
+          ),
+        ),
+      );
+    }
+    final releases = _releases.data;
+    return Column(children: [
+      if (_releases.error != null)
+        _buildSectionError(context,
+            title: '常听艺人的新作',
+            hasData: releases != null && releases.isNotEmpty,
+            onRetry: () => _reloadReleases(forceRefresh: true)),
+      if (releases == null && _releases.error == null)
+        _buildAlbumSkeleton(context)
+      else if (releases != null && releases.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: MusicGlassSurface(
+            radius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(children: [
+                Icon(Icons.album_outlined,
+                    size: 19,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _releasesHasProfile
+                        ? '你常听的歌手最近没有新作，过段时间再来看看'
+                        : '多听几首歌、收藏喜欢的歌手，这里会为你找他们的新作',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        )
+      else if (releases != null)
+        SizedBox(
+          height: _albumSectionHeight(context) +
+              MediaQuery.textScalerOf(context).scale(11) * 1.3 * 2 +
+              4,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            itemCount: releases.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (context, i) => _ArtistReleaseCard(
+              release: releases[i],
+              onTap: () => _openRelease(context, releases[i]),
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  void _openRelease(BuildContext context, ArtistRelease release) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PlaylistDetailView(
+          kind: PlaylistDetailKind.album,
+          playlist: Playlist(
+            id: int.tryParse(release.albumId) ?? 0,
+            sourceId: release.albumId,
+            name: release.albumName,
+            source: release.source,
+            coverUrl: release.coverUrl,
+          ),
+          loader: () =>
+              _api.getAlbumDetail(release.albumId, source: release.source),
+        ),
+      ),
+    );
   }
 
   Widget _buildRecent(BuildContext context) {
@@ -1779,6 +1922,57 @@ class _AlbumCard extends StatelessWidget {
                 height: 1.35,
                 fontWeight: FontWeight.w500,
                 color: scheme.onSurface,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArtistReleaseCard extends StatelessWidget {
+  const _ArtistReleaseCard({required this.release, required this.onTap});
+
+  final ArtistRelease release;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final coverSize = _albumCoverSize(context);
+    final date = release.publishDate;
+    final dateText = date == null
+        ? release.artistName
+        : '${release.artistName} · ${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    return GPressScale(
+      onTap: onTap,
+      child: SizedBox(
+        width: coverSize,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AsyncCover(url: release.coverUrl, size: coverSize, radius: 10),
+            const SizedBox(height: 10),
+            Text(
+              release.albumName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: _albumTitleSize(context),
+                height: 1.35,
+                fontWeight: FontWeight.w500,
+                color: scheme.onSurface,
+              ),
+            ),
+            Text(
+              dateText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.3,
+                color: scheme.onSurfaceVariant,
               ),
             ),
           ],

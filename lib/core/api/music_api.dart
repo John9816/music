@@ -447,6 +447,27 @@ class MusicApi {
         .toList();
   }
 
+  /// 按歌手名解析网易云歌手并拉最新发行（专辑/单曲）。
+  ///
+  /// 历史/收藏里只有歌手名没有平台 ID，先搜歌手并要求名字精确匹配，
+  /// 避免同名歌手串号。找不到或接口不可用返回空列表。
+  /// 目前只有网易云有免签名直连接口，QQ/酷我暂不支持。
+  Future<List<({Album album, int? publishTimeMs})>> getArtistLatestAlbums(
+      String artistName) async {
+    final name = artistName.trim();
+    if (name.isEmpty) return const [];
+    final artists = await searchArtists(name, source: 'netease', limit: 5);
+    SearchArtist? match;
+    for (final artist in artists) {
+      if (artist.name.trim().toLowerCase() == name.toLowerCase()) {
+        match = artist;
+        break;
+      }
+    }
+    if (match == null || match.id.isEmpty) return const [];
+    return await _public.artistLatestAlbums(match.id) ?? const [];
+  }
+
   /// 获取专辑歌曲。
   Future<List<Song>> getAlbumDetail(
     String id, {
