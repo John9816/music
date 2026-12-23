@@ -47,11 +47,16 @@ class UpdateRelease {
     required this.version,
     required this.releasePageUrl,
     this.assetUrl,
+    this.notes,
   });
 
   final String version;
   final String releasePageUrl;
   final String? assetUrl;
+
+  /// 更新说明（manifest 的 releaseNotes/notes/changelog/description，
+  /// 或 GitHub Release 的 body）。没有时为 null。
+  final String? notes;
 }
 
 class UpdateCheckResult {
@@ -183,6 +188,7 @@ class AppUpdateService {
           requiredNamePrefix: AppConfig.updateAssetPrefix,
           architecture: currentArchitecture,
         ),
+        notes: _cleanNotes(json['body']),
       );
       return isNewer(version, currentVersion)
           ? UpdateCheckResult.available(release)
@@ -224,6 +230,10 @@ class AppUpdateService {
         version: version,
         releasePageUrl: 'https://api.751152.xyz/updates/latest.json',
         assetUrl: assetUrl,
+        notes: _cleanNotes(manifest['releaseNotes'] ??
+            manifest['notes'] ??
+            manifest['changelog'] ??
+            manifest['description']),
       );
       return isNewer(version, currentVersion)
           ? UpdateCheckResult.available(release)
@@ -648,6 +658,13 @@ class AppUpdateService {
       UpdateTarget.android => name.contains('android') || name.contains('apk'),
       UpdateTarget.ios || UpdateTarget.unsupported => false,
     };
+  }
+
+  /// 清洗更新说明：非字符串/空白视为没有，过长截断避免对话框被撑爆。
+  static String? _cleanNotes(Object? raw) {
+    final text = raw?.toString().trim();
+    if (text == null || text.isEmpty) return null;
+    return text.length > 2000 ? '${text.substring(0, 2000)}…' : text;
   }
 
   static bool isNewer(String latest, String current) {

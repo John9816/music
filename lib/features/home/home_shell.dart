@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../../core/api/notification_api.dart';
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
+import '../../core/services/auto_update_prompt.dart';
 import '../../core/services/desktop_integration_service.dart';
 import '../../core/services/local_music_service.dart';
 import '../../core/models/song.dart';
@@ -128,6 +129,11 @@ class _HomeShellState extends State<HomeShell> {
     unawaited(LocalMusicService.instance.startAutomaticScan());
     _settings.addListener(_onSettingsChanged);
     _auth.addListener(_onAuthChanged);
+    // 启动自动检测新版本：主界面首帧后延迟静默检查（仅 Android，
+    // 有新版才弹，失败/无新版不打扰；每次运行最多一次）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(maybeShowAutoUpdatePrompt(context));
+    });
   }
 
   Future<void> _loadUnreadNotifications() async {
