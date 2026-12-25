@@ -24,6 +24,7 @@ class AuthApi {
   AuthApi({ApiClient? client}) : _client = client ?? ApiClient.instance;
 
   final ApiClient _client;
+  ApiClient get client => _client;
 
   Future<Map<String, dynamic>> login(String account, String password) async {
     final value = account.trim();
@@ -91,7 +92,8 @@ class AuthApi {
   }
 
   Future<Map<String, dynamic>> getMe(String token) async {
-    final data = await _client.getJson('api/user/me', headers: {
+    final data = await _client
+        .getJson('api/user/me', retryUnauthorized: false, headers: {
       'Authorization': 'Bearer $token',
     });
     return data;

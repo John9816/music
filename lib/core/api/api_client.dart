@@ -47,6 +47,14 @@ class ApiClient {
   final Map<String, DateTime> _catalogCooldowns = {};
   String? bearerToken;
   Future<void> Function()? onUnauthorized;
+  Future<void> Function()? beforeAuthorizedRequest;
+  int _session = 0;
+
+  // Rotation keeps outstanding requests in the same session.
+  void replaceSession(String? token) {
+    _session++;
+    bearerToken = token;
+  }
 
   Map<String, String> get _headers => {
         'User-Agent':
@@ -54,13 +62,13 @@ class ApiClient {
         'Referer': 'https://y.qq.com',
         'Accept-Language': 'zh-CN',
         'Content-Type': 'application/json',
-        if (bearerToken != null) 'Authorization': 'Bearer $bearerToken',
       };
 
-  Map<String, String> _requestHeaders(Map<String, String>? headers) {
+  Map<String, String> _requestHeaders(Map<String, String>? headers,
+      {bool useSession = true}) {
     final merged = {..._headers, ...?headers};
     final token = bearerToken;
-    if (token != null && token.isNotEmpty) {
+    if (useSession && token != null && token.isNotEmpty) {
       merged['Authorization'] = 'Bearer $token';
     }
     return merged;
@@ -215,16 +223,20 @@ class ApiClient {
     Map<String, String>? headers,
     bool retryUnauthorized = true,
   }) {
+    // Authentication endpoints supply their own credentials (including
+    // the captured logout bearer) and must never renew the active session.
+    final useSession = !path.startsWith('api/auth/');
     return _request(
       () {
         final uri = Uri.parse('${AppConfig.apiBaseUrl}$path');
         return _client.post(
           uri,
-          headers: _requestHeaders(headers),
+          headers: _requestHeaders(headers, useSession: useSession),
           body: jsonEncode(body ?? const {}),
         );
       },
-      retryUnauthorized: retryUnauthorized,
+      retryUnauthorized: useSession && retryUnauthorized,
+      useSession: useSession,
     );
   }
 
@@ -311,12 +323,23 @@ class ApiClient {
     Future<http.Response> Function() send, {
     bool retry = false,
     bool retryUnauthorized = true,
+    bool useSession = true,
   }) async {
+    final session = _session;
+    final prepare = beforeAuthorizedRequest;
+    if (useSession && bearerToken != null && prepare != null) {
+      await prepare();
+      if (session != _session || bearerToken == null) {
+        throw ApiException('登录状态已变更，请重试');
+      }
+    }
+    var sentToken = bearerToken;
     http.Response? res;
     try {
       res = await send().timeout(timeout);
     } catch (e) {
-      if (retry) {
+      if (retry && session == _session) {
+        sentToken = bearerToken;
         try {
           res = await send().timeout(timeout);
         } catch (_) {}
@@ -330,16 +353,20 @@ class ApiClient {
     } on ApiException catch (error) {
       if (!retryUnauthorized ||
           !error.unauthorized ||
-          bearerToken == null ||
-          onUnauthorized == null) {
+          sentToken == null ||
+          session != _session ||
+          bearerToken == null) {
         rethrow;
       }
-      final previousToken = bearerToken;
-      try {
-        await onUnauthorized!();
-      } catch (_) {}
-      if (bearerToken == null || bearerToken == previousToken) rethrow;
-      return _request(send, retryUnauthorized: false);
+      if (sentToken == bearerToken) {
+        await onUnauthorized?.call();
+      }
+      if (session != _session ||
+          bearerToken == null ||
+          bearerToken == sentToken) {
+        rethrow;
+      }
+      return _request(send, retryUnauthorized: false, useSession: false);
     }
   }
 
@@ -363,7 +390,7 @@ class ApiClient {
     }
     final code = json['code'];
     final message = json['message']?.toString();
-    final unauthorized = _isUnauthorized(res.statusCode, code, message);
+    final unauthorized = _isUnauthorized(res.statusCode, code);
     if (unauthorized) {
       throw ApiException(
         '登录已失效，请重新登录',
@@ -387,25 +414,19 @@ class ApiClient {
     return {'value': data};
   }
 
-  bool _isUnauthorized(int statusCode, Object? code, String? message) {
+  bool _isUnauthorized(int statusCode, Object? code) {
     if (statusCode == 401) return true;
-    if (code is num && (code.toInt() == 401 || code.toInt() == 40101)) {
-      return true;
-    }
-    if (code is String) {
-      final normalized = code.toUpperCase();
-      if (normalized == 'UNAUTHORIZED' ||
-          normalized == 'AUTH_REQUIRED' ||
-          normalized == 'TOKEN_EXPIRED') {
-        return true;
-      }
-    }
-    final normalizedMessage = message?.toLowerCase() ?? '';
-    return normalizedMessage.contains('未登录') ||
-        normalizedMessage.contains('登录已失效') ||
-        normalizedMessage.contains('token expired') ||
-        normalizedMessage.contains('unauthorized') ||
-        normalizedMessage.contains('unauthenticated');
+    if (statusCode >= 500 || statusCode == 429) return false;
+    return const {
+      '401',
+      '40101',
+      'UNAUTHORIZED',
+      'AUTH_REQUIRED',
+      'TOKEN_EXPIRED',
+      'INVALID_REFRESH_TOKEN',
+      'REFRESH_TOKEN_EXPIRED',
+      'REFRESH_TOKEN_REVOKED',
+    }.contains(code?.toString().toUpperCase());
   }
 }
 

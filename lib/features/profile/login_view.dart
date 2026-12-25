@@ -676,7 +676,9 @@ class _ForgotPasswordViewState extends State<ForgotPasswordView> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
-      await context.read<AuthController>().clearSessionAfterPasswordReset();
+      await context
+          .read<AuthController>()
+          .clearSessionAfterPasswordReset(email: email);
       if (!mounted) return;
       navigator.popUntil((route) => route.isFirst);
       messenger.removeCurrentSnackBar();

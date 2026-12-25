@@ -28,7 +28,8 @@ class AuthController extends ChangeNotifier {
         _legacySessionSource =
             legacySessionSource ?? const MethodChannelLegacyAuthSessionSource(),
         _now = now ?? DateTime.now {
-    ApiClient.instance.onUnauthorized = _handleUnauthorized;
+    _api.client.onUnauthorized = _handleUnauthorized;
+    _api.client.beforeAuthorizedRequest = _prepareRequest;
   }
 
   final AuthApi _api;
@@ -47,7 +48,27 @@ class AuthController extends ChangeNotifier {
   bool _initialized = false;
   String? _error;
   Future<bool>? _refreshFuture;
-  bool _refreshRejected = false;
+  Future<void>? _loadFuture;
+  int _epoch = 0;
+  DateTime? _nextPreparation;
+
+  void _replaceSession() {
+    _epoch++;
+    _refreshFuture = null;
+    _nextPreparation = null;
+    _api.client.replaceSession(_token);
+  }
+
+  @override
+  void dispose() {
+    _epoch++;
+    if (_api.client.onUnauthorized == _handleUnauthorized) {
+      _api.client.onUnauthorized = null;
+      _api.client.beforeAuthorizedRequest = null;
+    }
+    super.dispose();
+  }
+
   bool _restoring = false;
   int _sessionGeneration = 0;
   bool _sessionEstablished = false;
@@ -66,14 +87,20 @@ class AuthController extends ChangeNotifier {
   /// credentials rotate or its profile changes. This value is process-local.
   int get sessionGeneration => _sessionGeneration;
 
-  Future<void> load() async {
+  Future<void> load() =>
+      _loadFuture ??= _load().whenComplete(() => _loadFuture = null);
+
+  Future<void> _load() async {
+    final initial = _epoch;
     _loading = true;
     _restoring = true;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (initial != _epoch) return;
       _token = _normalizedString(prefs.getString(_tokenKey));
       _refresh = _normalizedString(prefs.getString(_refreshKey));
-      _expiresAtMs = prefs.getInt(_expiresAtMsKey);
+      _expiresAtMs =
+          prefs.getInt(_expiresAtMsKey) ?? _jwtExpiresAtMs(_token ?? '');
       _userId = prefs.getString(_userIdKey);
       _username = prefs.getString(_usernameKey);
       _email = prefs.getString(_emailKey);
@@ -82,24 +109,17 @@ class AuthController extends ChangeNotifier {
       if (_avatarUrl != storedAvatarUrl) {
         await _writeOrRemove(prefs, _avatarUrlKey, _avatarUrl);
       }
+      if (initial != _epoch) return;
       if (_token == null && _refresh == null) {
         await _migrateLegacySession(prefs);
       }
-      ApiClient.instance.bearerToken = _token;
-
-      if (_token == null && _refresh != null) {
-        final refreshed = await _refreshSession();
-        if (!refreshed && _refreshRejected) {
-          await _clearSession(error: '登录已失效，请重新登录');
-        }
-      } else if (_token != null && _hasRefreshToken && _accessTokenNearExpiry) {
-        final refreshed = await _refreshSession();
-        if (!refreshed && _refreshRejected) {
-          await _clearSession(error: '登录已失效，请重新登录');
-        }
-      }
-      if (_token != null) {
-        await _restoreProfile();
+      if (initial != _epoch) return;
+      _api.client.bearerToken = _token;
+      final preflight =
+          _hasRefreshToken && (_token == null || _accessTokenNearExpiry);
+      if (preflight) await _refreshSession();
+      if (initial == _epoch && _token != null) {
+        await _restoreProfile(allowRefresh: !preflight);
       }
     } finally {
       _restoring = false;
@@ -123,6 +143,8 @@ class AuthController extends ChangeNotifier {
       );
       if (accessToken == null) throw Exception('登录响应缺少 accessToken');
       _token = accessToken;
+      _replaceSession();
+      final session = _epoch;
       _refresh = _pickRefreshToken(d);
       _expiresAtMs = _resolveExpiresAtMs(d, accessToken);
       _applyProfile(d, clearMissing: true);
@@ -131,11 +153,10 @@ class AuthController extends ChangeNotifier {
       } else {
         _username ??= normalizedAccount;
       }
-      ApiClient.instance.bearerToken = _token;
       await _persist();
+      if (session != _epoch) return false;
       if (_email == null || _avatarUrl == null) await _restoreProfile();
-      if (_token == null) return false;
-      await _persist();
+      if (session != _epoch || _token == null) return false;
       _syncSessionGeneration(newSession: true);
       return true;
     } catch (e) {
@@ -173,16 +194,17 @@ class AuthController extends ChangeNotifier {
       );
       if (accessToken == null) throw Exception('注册响应缺少 accessToken');
       _token = accessToken;
+      _replaceSession();
+      final session = _epoch;
       _refresh = _pickRefreshToken(d);
       _expiresAtMs = _resolveExpiresAtMs(d, accessToken);
       _applyProfile(d, clearMissing: true);
       _username ??= username;
       _email ??= email;
-      ApiClient.instance.bearerToken = _token;
       await _persist();
+      if (session != _epoch) return false;
       if (_avatarUrl == null) await _restoreProfile();
-      if (_token == null) return false;
-      await _persist();
+      if (session != _epoch || _token == null) return false;
       _syncSessionGeneration(newSession: true);
       return true;
     } catch (e) {
@@ -195,6 +217,7 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    final session = _epoch;
     final accessToken = _token;
     final refreshToken = _refresh;
     try {
@@ -203,17 +226,25 @@ class AuthController extends ChangeNotifier {
       }
     } catch (_) {
     } finally {
-      await _clearSession();
+      if (_epoch == session) await _clearSession();
     }
   }
 
   /// 密码重置后服务端会使所有令牌失效，此处只清理本地会话。
-  Future<void> clearSessionAfterPasswordReset() => _clearSession();
+  Future<void> clearSessionAfterPasswordReset({String? email}) async {
+    if (email != null &&
+        _email != null &&
+        email.trim().toLowerCase() != _email!.trim().toLowerCase()) {
+      return;
+    }
+    await _clearSession();
+  }
 
   Future<bool> updateProfile({
     required String username,
     required String email,
   }) async {
+    final session = _epoch;
     final token = _token;
     if (token == null) {
       _error = '请先登录';
@@ -225,6 +256,7 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
     try {
       final data = await _api.updateProfile(username, email, token);
+      if (session != _epoch) return false;
       _applyProfile(data);
       await _persist();
       return true;
@@ -241,6 +273,7 @@ class AuthController extends ChangeNotifier {
     required List<int> bytes,
     required String filename,
   }) async {
+    final session = _epoch;
     final token = _token;
     if (token == null) {
       _error = '请先登录';
@@ -252,6 +285,7 @@ class AuthController extends ChangeNotifier {
     notifyListeners();
     try {
       final data = await _api.uploadAvatar(bytes, filename, token);
+      if (session != _epoch) return false;
       _applyProfile(data);
       await _persist();
       return true;
@@ -264,49 +298,40 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleUnauthorized() async {
-    if (_restoring || _token == null) return;
-    final refreshed = await _refreshSession();
-    if (!refreshed) {
-      if (_refreshRejected || !_hasRefreshToken) {
-        await _clearSession(error: '登录已失效，请重新登录');
-        return;
-      }
-      _error = '登录凭据暂时无法验证，已保留本机登录状态';
-      notifyListeners();
-    }
+  Future<void> _prepareRequest() async {
+    if (_restoring || !_hasRefreshToken || !_accessTokenNearExpiry) return;
+    if (_nextPreparation?.isAfter(_now()) ?? false) return;
+    await _refreshSession();
   }
 
-  Future<void> _restoreProfile() async {
+  Future<void> _handleUnauthorized() async {
+    // Only the account endpoint can invalidate an access-only session.
+    if (_restoring || _token == null || !_hasRefreshToken) return;
+    await _refreshSession();
+  }
+
+  Future<void> _restoreProfile({bool allowRefresh = true}) async {
+    final session = _epoch;
+    final token = _token!;
     try {
-      final me = await _api.getMe(_token!);
+      final me = await _api.getMe(token);
+      if (session != _epoch) return;
       _applyProfile(me);
       _error = null;
       await _persist();
     } on ApiException catch (error) {
+      if (session != _epoch) return;
       if (!error.unauthorized) {
         _error = error.message;
-        return;
-      }
-      final refreshed = await _refreshSession();
-      if (!refreshed) {
-        if (_refreshRejected || !_hasRefreshToken) {
-          await _clearSession(error: '登录已失效，请重新登录');
-        } else {
-          _error = '登录凭据暂时无法验证，已保留本机登录状态';
-        }
-        return;
-      }
-      try {
-        final me = await _api.getMe(_token!);
-        _applyProfile(me);
-        _error = null;
-        await _persist();
-      } catch (_) {
-        _error = '账号信息暂时无法同步，已保留本机登录状态';
+      } else if (!_hasRefreshToken) {
+        await _clearSession(error: '登录已失效，请重新登录');
+      } else if (allowRefresh && (token != _token || await _refreshSession())) {
+        if (session == _epoch) await _restoreProfile(allowRefresh: false);
+      } else if (session == _epoch) {
+        _error = '登录凭据暂时无法验证，已保留本机登录状态';
       }
     } catch (_) {
-      _error = '账号信息暂时无法同步，已保留本机登录状态';
+      if (session == _epoch) _error = '账号信息暂时无法同步，已保留本机登录状态';
     }
   }
 
@@ -315,7 +340,6 @@ class AuthController extends ChangeNotifier {
     if (activeRefresh != null) return activeRefresh;
     final refresh = _refresh;
     if (refresh == null || refresh.isEmpty) {
-      _refreshRejected = false;
       return Future.value(false);
     }
     late final Future<bool> future;
@@ -327,9 +351,10 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<bool> _performRefresh(String refresh) async {
-    _refreshRejected = false;
+    final session = _epoch;
     try {
       final data = await _api.refreshToken(refresh);
+      if (session != _epoch) return false;
       final nextToken = _pickAny(
         data,
         const ['accessToken', 'access_token', 'token'],
@@ -340,18 +365,27 @@ class AuthController extends ChangeNotifier {
       _expiresAtMs = _resolveExpiresAtMs(data, nextToken);
       _applyProfile(data);
       _error = null;
-      ApiClient.instance.bearerToken = nextToken;
+      _api.client.bearerToken = nextToken;
       await _persist();
+      if (session != _epoch) return false;
       notifyListeners();
       return true;
     } on ApiException catch (error) {
-      _refreshRejected = error.unauthorized ||
-          error.statusCode == 400 ||
+      if (session != _epoch) return false;
+      final rejected = error.unauthorized ||
           error.statusCode == 401 ||
-          error.statusCode == 403;
+          ((error.statusCode == 400 || error.statusCode == 403) &&
+              RegExp(r'invalid refresh token|refresh token (is )?(forbidden|expired|revoked|invalid)|刷新(令牌|凭据)(已)?(过期|失效|无效|被拒绝)|刷新被拒绝',
+                      caseSensitive: false)
+                  .hasMatch(error.message));
+      if (rejected) await _clearSession(error: '登录已失效，请重新登录');
       return false;
     } catch (_) {
       return false;
+    } finally {
+      if (session == _epoch) {
+        _nextPreparation = _now().add(const Duration(seconds: 15));
+      }
     }
   }
 
@@ -373,9 +407,6 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clearSession({String? error}) async {
-    try {
-      await onSessionCleared?.call();
-    } catch (_) {}
     _token = null;
     _refresh = null;
     _username = null;
@@ -385,15 +416,11 @@ class AuthController extends ChangeNotifier {
     _userId = null;
     _error = error;
     _syncSessionGeneration();
-    ApiClient.instance.bearerToken = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_tokenKey);
-    await prefs.remove(_refreshKey);
-    await prefs.remove(_usernameKey);
-    await prefs.remove(_emailKey);
-    await prefs.remove(_avatarUrlKey);
-    await prefs.remove(_expiresAtMsKey);
-    await prefs.remove(_userIdKey);
+    _replaceSession();
+    await _persist();
+    try {
+      await onSessionCleared?.call();
+    } catch (_) {}
     try {
       await _legacySessionSource.clear();
     } catch (_) {}
@@ -402,23 +429,28 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
-    await _writeOrRemove(prefs, _tokenKey, _token);
-    await _writeOrRemove(prefs, _refreshKey, _refresh);
+    // Queue the rotated refresh credential first, without waiting for a
+    // separate access-token write before handing it to the platform.
+    await Future.wait([
+      _writeOrRemove(prefs, _refreshKey, _refresh),
+      _writeOrRemove(prefs, _tokenKey, _token),
+      _writeIntOrRemove(prefs, _expiresAtMsKey, _expiresAtMs),
+    ]);
     await _writeOrRemove(prefs, _usernameKey, _username);
     await _writeOrRemove(prefs, _emailKey, _email);
     await _writeOrRemove(prefs, _avatarUrlKey, _avatarUrl);
-    await _writeIntOrRemove(prefs, _expiresAtMsKey, _expiresAtMs);
     await _writeOrRemove(prefs, _userIdKey, _userId);
   }
 
   Future<void> _migrateLegacySession(SharedPreferences prefs) async {
+    final session = _epoch;
     LegacyAuthSession? legacySession;
     try {
       legacySession = await _legacySessionSource.read();
     } catch (_) {
       return;
     }
-    if (legacySession == null) return;
+    if (session != _epoch || legacySession == null) return;
 
     final accessWritten =
         await prefs.setString(_tokenKey, legacySession.accessToken);
@@ -439,6 +471,7 @@ class AuthController extends ChangeNotifier {
         prefs.getInt(_expiresAtMsKey) == legacySession.expiresAtMs &&
         prefs.getString(_userIdKey) == legacySession.userId;
 
+    if (session != _epoch) return;
     if (!verified) {
       await prefs.remove(_tokenKey);
       await prefs.remove(_refreshKey);
@@ -579,7 +612,10 @@ class AuthController extends ChangeNotifier {
     final nested = data['user'];
     final profile =
         nested is Map ? {...data, ...Map<String, dynamic>.from(nested)} : data;
-    _username = _pick(profile, 'username', 'userName', 'name') ?? _username;
+    _userId = _pick(profile, 'userId', 'user_id', 'id') ??
+        (clearMissing ? null : _userId);
+    _username = _pick(profile, 'username', 'userName', 'name') ??
+        (clearMissing ? null : _username);
     _email = _pick(profile, 'email') ?? (clearMissing ? null : _email);
     if (_containsAny(profile, const ['avatarUrl', 'avatar_url', 'avatar'])) {
       _avatarUrl = _normalizeAvatarUrl(
