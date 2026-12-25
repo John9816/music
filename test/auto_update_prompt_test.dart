@@ -11,6 +11,11 @@ const _release = UpdateRelease(
   notes: '修复若干问题',
 );
 
+class _UncachedUpdateService extends AppUpdateService {
+  @override
+  Future<String?> cachedApk(String url, String version) async => null;
+}
+
 class _MemoryStore implements AutoUpdateDismissalStore {
   ({String version, DateTime at})? value;
 
@@ -30,6 +35,8 @@ AutoUpdateChecker _checker({
   bool android = true,
 }) {
   return AutoUpdateChecker(
+    service: _UncachedUpdateService(),
+    isWifi: () async => false,
     checkLatest: checkLatest,
     store: store ?? _MemoryStore(),
     clock: () => now ?? DateTime(2026, 12, 23, 12),

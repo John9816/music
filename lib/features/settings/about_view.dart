@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/config/app_config.dart';
 import '../../core/services/app_update_service.dart';
+import '../../core/services/auto_update_prompt.dart';
 import '../../widgets/glass.dart';
 import '../profile/legal_document_view.dart';
 import 'settings_components.dart';
@@ -35,6 +36,7 @@ class AboutView extends StatefulWidget {
 
 class _AboutViewState extends State<AboutView> {
   bool _checkingUpdate = false;
+  bool? _backgroundUpdates;
   double? _downloadProgress;
   UpdateDownloadPhase _downloadPhase = UpdateDownloadPhase.connecting;
   String _updateText = '点击检查新版本';
@@ -64,6 +66,11 @@ class _AboutViewState extends State<AboutView> {
   void initState() {
     super.initState();
     _checkService();
+    if (Platform.isAndroid) {
+      BackgroundUpdateSettings.enabled().then((value) {
+        if (mounted) setState(() => _backgroundUpdates = value);
+      });
+    }
     AppUpdateService.androidIdentity().then((value) {
       if (!mounted) return;
       setState(() {
@@ -155,6 +162,7 @@ class _AboutViewState extends State<AboutView> {
     _activeUpdateService = service;
     final path = await service.downloadUpdate(
       release.assetUrl!,
+      version: release.version,
       onProgress: (progress) {
         if (mounted && _activeUpdateService == service) {
           setState(() => _downloadProgress = progress);
@@ -471,6 +479,17 @@ class _AboutViewState extends State<AboutView> {
                           : waiting
                               ? '等待联网，点按取消'
                               : '正在下载 ${(progress * 100).round()}%'),
+                  SwitchListTile.adaptive(
+                    title: const Text('后台自动下载更新'),
+                    subtitle: const Text('仅限 Wi-Fi，下载完成后提示安装'),
+                    value: _backgroundUpdates ?? true,
+                    onChanged: _backgroundUpdates == null
+                        ? null
+                        : (value) async {
+                            setState(() => _backgroundUpdates = value);
+                            await BackgroundUpdateSettings.setEnabled(value);
+                          },
+                  ),
                   row(Icons.history_rounded, '更新日志',
                       () => _open('$repo/releases')),
                   row(Icons.sensors_rounded, '服务状态', _checkService,

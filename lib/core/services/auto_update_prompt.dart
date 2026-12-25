@@ -2,14 +2,26 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_update_service.dart';
 
-/// 启动自动检测新版本（仅 Android，与手动「检查更新」的正式通道一致）。
-///
-/// 行为：进入主界面后延迟几秒静默检查一次；有新版弹对话框，
-/// 「立即更新」走 [AppUpdateService] 现有下载/安装流程，
+class BackgroundUpdateSettings {
+  static const _key = 'background_apk_download';
+  static const _channel = MethodChannel('duckmusic/downloads');
+
+  static Future<bool> enabled() async =>
+      (await SharedPreferences.getInstance()).getBool(_key) ?? true;
+
+  static Future<void> setEnabled(bool value) async {
+    await (await SharedPreferences.getInstance()).setBool(_key, value);
+  }
+
+  static Future<bool> isWifi() async =>
+      await _channel.invokeMethod<bool>('isWifi') == true;
+}
+
 /// 「稍后再说」记录版本+时间，同一版本 24 小时内不再弹。
 /// 无新版或检查失败完全静默。手动检查不受 24 小时限制。
 
@@ -74,7 +86,9 @@ class AutoUpdateChecker {
     AutoUpdateDismissalStore? store,
     DateTime Function()? clock,
     bool Function()? isAndroid,
-  })  : _service = service ?? AppUpdateService(),
+    Future<bool> Function()? isWifi,
+  })  : _isWifi = isWifi ?? BackgroundUpdateSettings.isWifi,
+        _service = service ?? AppUpdateService(),
         _checkLatest = checkLatest,
         _store = store ?? SharedPreferencesAutoUpdateDismissalStore(),
         _clock = clock ?? DateTime.now,
@@ -85,6 +99,34 @@ class AutoUpdateChecker {
   final AutoUpdateDismissalStore _store;
   final DateTime Function() _clock;
   final bool Function() _isAndroid;
+  final Future<bool> Function() _isWifi;
+
+  Future<bool> _canDownload() async {
+    try {
+      return await BackgroundUpdateSettings.enabled() && await _isWifi();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> prepareApk(UpdateRelease release) async {
+    final url = release.assetUrl;
+    if (!_isAndroid() || url == null || Uri.tryParse(url)?.scheme != 'https') {
+      return null;
+    }
+    try {
+      final cached = await _service.cachedApk(url, release.version);
+      if (cached != null) return cached;
+      if (!await _canDownload()) return null;
+      return await _service.downloadUpdate(url,
+          target: UpdateTarget.android,
+          version: release.version,
+          canDownload: _canDownload);
+    } catch (_) {
+      // Fall back to the explicit manual download prompt.
+      return null;
+    }
+  }
 
   /// 下载/安装复用同一个服务实例（取消下载要作用于同一实例）。
   AppUpdateService get service => _service;
@@ -142,17 +184,23 @@ Future<void> maybeShowAutoUpdatePrompt(
   final release = await resolvedChecker.releaseToPrompt();
   if (release == null || !context.mounted) return;
 
+  final apk = await resolvedChecker.prepareApk(release);
+  if (!context.mounted) return;
   final confirmed = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (dialogContext) => AlertDialog(
-      title: Text('发现新版本 ${release.version}'),
+      title: Text(apk == null
+          ? '发现新版本 ${release.version}'
+          : '新版本 ${release.version} 已下载'),
       content: SingleChildScrollView(
         child: Text(
           release.notes ??
               (release.assetUrl == null
                   ? '当前平台将打开官方发布页面继续更新。'
-                  : '安装包已准备好，是否立即下载更新？'),
+                  : apk == null
+                      ? '是否立即下载更新？可能使用移动数据。'
+                      : '安装包已准备好，是否立即安装？'),
         ),
       ),
       actions: [
@@ -162,7 +210,7 @@ Future<void> maybeShowAutoUpdatePrompt(
         ),
         FilledButton(
           onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('立即更新'),
+          child: Text(apk == null ? '立即更新' : '立即安装'),
         ),
       ],
     ),
@@ -171,6 +219,14 @@ Future<void> maybeShowAutoUpdatePrompt(
   if (confirmed != true) {
     // 点「稍后再说」或按返回键关闭：同一版本 24 小时内不再弹。
     await resolvedChecker.dismiss(release.version);
+    return;
+  }
+  if (apk != null) {
+    final service = resolvedChecker.service;
+    if (!await service.installUpdate(apk) && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(service.installError ?? '无法打开系统安装器')));
+    }
     return;
   }
   await _downloadAndInstall(context, resolvedChecker.service, release);
@@ -234,6 +290,7 @@ Future<void> _downloadAndInstall(
 
   final path = await service.downloadUpdate(
     release.assetUrl!,
+    version: release.version,
     onProgress: (value) => progress.value = value,
     onPhase: (value) => phase.value = value,
   );

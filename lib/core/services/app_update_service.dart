@@ -97,12 +97,15 @@ class UpdateCheckResult {
 class AppUpdateService {
   AppUpdateService(
       {http.Client? client,
+      Future<Directory> Function()? temporaryDirectory,
       Future<AppInstallIdentity?> Function()? androidIdentityLoader})
-      : _client = client ?? http.Client(),
+      : _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
+        _client = client ?? http.Client(),
         _androidIdentityLoader = androidIdentityLoader ?? androidIdentity;
 
   static const _androidUpdateChannel = MethodChannel('duckmusic/update');
   final http.Client _client;
+  final Future<Directory> Function() _temporaryDirectory;
   final Future<AppInstallIdentity?> Function() _androidIdentityLoader;
   String? installError;
 
@@ -294,8 +297,24 @@ class AppUpdateService {
     }
   }
 
-  /// 用户主动取消下载。[downloadUpdate] 在每个等待点检查此标志。
+  // Manual and automatic checks can see the same release concurrently.
+  static final _downloads = <String, Future<String?>>{};
   bool _cancelDownload = false;
+
+  Future<File> _package(String url, String version, UpdateTarget target) async {
+    final directory = await _temporaryDirectory();
+    final extension = _extensionForUrl(url, target);
+    final id = sha256
+        .convert(utf8.encode('$version|$url'))
+        .toString()
+        .substring(0, 20);
+    return File('${directory.path}/duck_music_update_$id$extension');
+  }
+
+  Future<String?> cachedApk(String url, String version) async {
+    final file = await _package(url, version, UpdateTarget.android);
+    return await file.exists() && await file.length() > 0 ? file.path : null;
+  }
 
   void cancelDownload() => _cancelDownload = true;
 
@@ -315,6 +334,8 @@ class AppUpdateService {
     ValueChanged<double>? onProgress,
     ValueChanged<UpdateDownloadPhase>? onPhase,
     UpdateTarget? target,
+    String version = '',
+    Future<bool> Function()? canDownload,
   }) async {
     final resolvedTarget = target ?? currentTarget;
     if (resolvedTarget == UpdateTarget.ios ||
@@ -323,23 +344,39 @@ class AppUpdateService {
     }
 
     _cancelDownload = false;
-    final directory = await getTemporaryDirectory();
-    final extension = _extensionForUrl(url, resolvedTarget);
-    final fingerprint =
-        sha1.convert(utf8.encode(url)).toString().substring(0, 10);
-    final partFile = File(
-      '${directory.path}/duck_music_update_$fingerprint$extension.part',
-    );
-    final targetFile = File('${directory.path}/duck_music_update$extension');
+    final targetFile = await _package(url, version, resolvedTarget);
+    final key = targetFile.path;
+    final active = _downloads[key];
+    if (active != null) return active;
+    final task = _download(url, targetFile, onProgress, onPhase, canDownload);
+    _downloads[key] = task;
+    try {
+      return await task;
+    } finally {
+      _downloads.remove(key);
+    }
+  }
 
+  Future<String?> _download(
+      String url,
+      File targetFile,
+      ValueChanged<double>? onProgress,
+      ValueChanged<UpdateDownloadPhase>? onPhase,
+      Future<bool> Function()? canDownload) async {
+    if (await targetFile.exists() && await targetFile.length() > 0) {
+      return targetFile.path;
+    }
+    final partFile = File('${targetFile.path}.part');
     const maxAttempts = 5;
     var attempt = 0;
     while (!_cancelDownload) {
+      if (canDownload != null && !await canDownload()) return null;
       onPhase?.call(UpdateDownloadPhase.connecting);
       final completed = await _downloadOnce(
         url: url,
         partFile: partFile,
         targetFile: targetFile,
+        canDownload: canDownload,
         onProgress: onProgress,
       );
       if (_cancelDownload) return null;
@@ -373,6 +410,7 @@ class AppUpdateService {
     required String url,
     required File partFile,
     required File targetFile,
+    Future<bool> Function()? canDownload,
     ValueChanged<double>? onProgress,
   }) async {
     var existing = 0;
@@ -406,15 +444,12 @@ class AppUpdateService {
         total = response.contentLength;
         if (await partFile.exists()) await partFile.delete();
       } else if (response.statusCode == 206) {
-        final declaredStart =
-            _rangeStart(response.headers['content-range']);
-        if (declaredStart != null && declaredStart != existing) {
-          // 偏移对不上，本地片段不可用
-          start = 0;
-          total = response.contentLength == null
-              ? null
-              : response.contentLength! + declaredStart;
+        final declaredStart = _rangeStart(response.headers['content-range']);
+        if (declaredStart != existing) {
+          // Never publish a suffix as a complete installer.
+          await response.stream.listen(null).cancel();
           if (await partFile.exists()) await partFile.delete();
+          return null;
         }
       } else if (response.statusCode == 416) {
         // 本地残留超出远端长度，丢弃后由上层重试
@@ -441,7 +476,16 @@ class AppUpdateService {
         // 未捕获异常直接崩溃 App；addError 才会作为流错误被 await for 的 catch 接住。
         onTimeout: (sink) => sink.addError(const _StreamIdleException()),
       );
+      final lastCheck = Stopwatch()..start();
       await for (final chunk in timedStream) {
+        if (_cancelDownload) return null;
+        if (canDownload != null && lastCheck.elapsedMilliseconds >= 500) {
+          if (!await canDownload()) {
+            cancelDownload();
+            return null;
+          }
+          lastCheck.reset();
+        }
         sink.add(chunk);
         received += chunk.length;
         if (total != null && total > 0) {
@@ -460,6 +504,7 @@ class AppUpdateService {
         return null;
       }
 
+      if (received == 0 || _cancelDownload) return null;
       if (await targetFile.exists()) await targetFile.delete();
       await partFile.rename(targetFile.path);
       onProgress?.call(1);
@@ -503,6 +548,18 @@ class AppUpdateService {
         mode: launcher.LaunchMode.externalApplication,
       );
     } on PlatformException catch (error) {
+      if (const {'INVALID_APK', 'WRONG_SIGNATURE', 'WRONG_PACKAGE', 'NOT_NEWER'}
+          .contains(error.code)) {
+        try {
+          final file = File(filePath);
+          if (file.parent.path == (await _temporaryDirectory()).path &&
+              file.uri.pathSegments.last.startsWith('duck_music_update_')) {
+            await file.delete();
+          }
+        } catch (_) {
+          // Keep the original installer error.
+        }
+      }
       installError = error.message ?? '安装包校验失败';
       return false;
     } catch (_) {
