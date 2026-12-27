@@ -11,11 +11,30 @@ class ApiException implements Exception {
   ApiException(
     this.message, {
     this.unauthorized = false,
+    this.refreshRejected = false,
+    this.transportFailure = false,
     this.statusCode,
   });
 
   final String message;
   final bool unauthorized;
+  final bool refreshRejected;
+  final bool transportFailure;
+
+  static bool rejectsRefresh(int? status, String? message, [Object? code]) {
+    if (status != 200 && status != 400 && status != 401 && status != 403) {
+      return false;
+    }
+    return const {
+          'INVALID_REFRESH_TOKEN',
+          'REFRESH_TOKEN_EXPIRED',
+          'REFRESH_TOKEN_REVOKED',
+        }.contains(code?.toString().toUpperCase()) ||
+        RegExp(r'^(invalid refresh token|refresh token (is )?(forbidden|expired|revoked|invalid)|刷新(令牌|凭据)(已)?(过期|失效|无效|被拒绝)|刷新被拒绝)[.!。！]?$',
+                caseSensitive: false)
+            .hasMatch(message?.trim() ?? '');
+  }
+
   final int? statusCode;
 
   @override
@@ -345,7 +364,10 @@ class ApiClient {
         } catch (_) {}
       }
       if (res == null) {
-        throw ApiException(_friendlyError(e));
+        throw ApiException(_friendlyError(e),
+            transportFailure: e is TimeoutException ||
+                e is SocketException ||
+                e is http.ClientException);
       }
     }
     try {
@@ -395,6 +417,8 @@ class ApiClient {
       throw ApiException(
         '登录已失效，请重新登录',
         unauthorized: true,
+        refreshRejected:
+            ApiException.rejectsRefresh(res.statusCode, message, code),
         statusCode: res.statusCode,
       );
     }

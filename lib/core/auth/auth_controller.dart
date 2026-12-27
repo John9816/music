@@ -353,7 +353,20 @@ class AuthController extends ChangeNotifier {
   Future<bool> _performRefresh(String refresh) async {
     final session = _epoch;
     try {
-      final data = await _api.refreshToken(refresh);
+      final started = _now();
+      Map<String, dynamic> data;
+      try {
+        data = await _api.refreshToken(refresh);
+      } on ApiException catch (error) {
+        // The server may have committed rotation before the connection broke.
+        // Recover once inside grace, never after a long background suspension.
+        if (!error.transportFailure ||
+            session != _epoch ||
+            _now().difference(started).abs() >= const Duration(minutes: 1)) {
+          rethrow;
+        }
+        data = await _api.refreshToken(refresh);
+      }
       if (session != _epoch) return false;
       final nextToken = _pickAny(
         data,
@@ -372,12 +385,11 @@ class AuthController extends ChangeNotifier {
       return true;
     } on ApiException catch (error) {
       if (session != _epoch) return false;
-      final rejected = error.unauthorized ||
-          error.statusCode == 401 ||
-          ((error.statusCode == 400 || error.statusCode == 403) &&
-              RegExp(r'invalid refresh token|refresh token (is )?(forbidden|expired|revoked|invalid)|刷新(令牌|凭据)(已)?(过期|失效|无效|被拒绝)|刷新被拒绝',
-                      caseSensitive: false)
-                  .hasMatch(error.message));
+      // A proxy 401 or an access-token error says nothing about the refresh token.
+      final rejected = error.refreshRejected ||
+          ApiException.rejectsRefresh(
+              error.statusCode ?? (error.unauthorized ? 401 : null),
+              error.message);
       if (rejected) await _clearSession(error: '登录已失效，请重新登录');
       return false;
     } catch (_) {
@@ -429,13 +441,25 @@ class AuthController extends ChangeNotifier {
 
   Future<void> _persist() async {
     final prefs = await SharedPreferences.getInstance();
-    // Queue the rotated refresh credential first, without waiting for a
-    // separate access-token write before handing it to the platform.
-    await Future.wait([
-      _writeOrRemove(prefs, _refreshKey, _refresh),
-      _writeOrRemove(prefs, _tokenKey, _token),
-      _writeIntOrRemove(prefs, _expiresAtMsKey, _expiresAtMs),
-    ]);
+    // Do not advance the saved access token/expiry if the replacement
+    // refresh token failed to write. The preferences cache is optimistic.
+    final session = _epoch;
+    final refresh = _refresh;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final saved = refresh == null
+            ? await prefs.remove(_refreshKey)
+            : await prefs.setString(_refreshKey, refresh);
+        if (saved) break;
+        if (attempt == 1) throw StateError('登录凭据保存失败');
+      } catch (_) {
+        if (attempt == 1) rethrow;
+      }
+      if (session != _epoch || refresh != _refresh) return;
+    }
+    if (session != _epoch || refresh != _refresh) return;
+    await _writeOrRemove(prefs, _tokenKey, _token);
+    await _writeIntOrRemove(prefs, _expiresAtMsKey, _expiresAtMs);
     await _writeOrRemove(prefs, _usernameKey, _username);
     await _writeOrRemove(prefs, _emailKey, _email);
     await _writeOrRemove(prefs, _avatarUrlKey, _avatarUrl);

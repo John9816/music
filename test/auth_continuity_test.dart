@@ -72,7 +72,66 @@ void main() {
     expect(renewals, 0);
   });
 
-  for (final status in [400, 403, 503]) {
+  test('a lost rotation response is recovered immediately and persisted',
+      () async {
+    var calls = 0;
+    final client = ApiClient.forTesting(MockClient((req) async {
+      if (req.url.path != '/api/auth/refresh') return denied();
+      if (++calls == 1) throw http.ClientException('connection lost');
+      return ok({'token': 'recovered', 'refreshToken': 'replacement'});
+    }));
+    final auth = AuthController(api: AuthApi(client: client));
+    await auth.load();
+    expect(calls, 2);
+    expect(auth.token, 'recovered');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    expect(prefs.getString('auth_refresh_token'), 'replacement');
+  });
+  for (final code in ['TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN', '401']) {
+    test('refresh rejection requires refresh-specific evidence ($code)',
+        () async {
+      final client = ApiClient.forTesting(MockClient((req) async {
+        if (req.url.path != '/api/auth/refresh') return denied();
+        return http.Response(
+            jsonEncode({
+              'code': code,
+              'message':
+                  code == '401' ? 'Invalid refresh token' : 'unauthorized',
+            }),
+            401);
+      }));
+      final auth = AuthController(api: AuthApi(client: client));
+      await auth.load();
+      final prefs = await SharedPreferences.getInstance();
+      expect(auth.isLoggedIn, code == 'TOKEN_EXPIRED');
+      expect(prefs.containsKey('auth_refresh_token'), auth.isLoggedIn);
+    });
+  }
+
+  test('concurrent 401s share renewal and a restart uses the replacement',
+      () async {
+    final tokens = <String>[];
+    final client = ApiClient.forTesting(MockClient((req) async {
+      if (req.url.path == '/api/user/me') return ok();
+      if (req.url.path != '/api/auth/refresh') {
+        return req.headers['authorization'] == 'Bearer old' ? denied() : ok();
+      }
+      tokens.add(jsonDecode(req.body)['refresh_token'] as String);
+      await Future<void>.delayed(Duration.zero);
+      return ok({'token': 'next', 'refreshToken': 'r2', 'expiresInMinutes': 1});
+    }));
+    final auth = AuthController(api: AuthApi(client: client));
+    await auth.load();
+    await Future.wait([client.getJson('a'), client.getJson('b')]);
+    expect(tokens, ['refresh']);
+    auth.dispose();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    await AuthController(api: AuthApi(client: client)).load();
+    expect(tokens, ['refresh', 'r2']);
+  });
+  for (final status in [400, 401, 403, 503]) {
     test('generic refresh failure $status preserves saved credentials',
         () async {
       final client = ApiClient.forTesting(MockClient((req) async {
