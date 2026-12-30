@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/services/app_icon_service.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
@@ -37,6 +38,7 @@ class AppearanceSettingsView extends StatelessWidget {
           toggleValue: settings.reduceMotion,
         ),
       ]),
+      ..._appIconSection(context),
       const SettingsSection('资料库'),
       const SettingsGroup(children: [
         SettingsRow(
@@ -133,6 +135,44 @@ class AppearanceSettingsView extends StatelessWidget {
                 children: children)));
   }
 
+  /// 节日图标：自动模式按日期切换（春节/中秋/圣诞/元旦），
+  /// 手动点选任意图标即关闭自动，不再被覆盖。
+  List<Widget> _appIconSection(BuildContext context) {
+    final controller = context.watch<AppIconController?>();
+    if (controller == null) return const [];
+    return [
+      const SettingsSection('应用图标'),
+      SettingsGroup(children: [
+        SettingsRow(
+          icon: Icons.celebration_outlined,
+          iconColor: const Color(0xFFFF9500),
+          title: '节日自动切换',
+          subtitle: controller.auto
+              ? '当前：${controller.applied.label}图标 · 手动选择后自动关闭'
+              : '手动选择后不再自动切换',
+          trailing: SettingsSwitch(
+            value: controller.auto,
+            onChanged: controller.setAuto,
+          ),
+          onToggle: controller.setAuto,
+          toggleValue: controller.auto,
+        ),
+        _AppIconPicker(controller: controller),
+      ]),
+      if (!controller.supported)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          child: Text(
+            '当前平台不支持更换桌面图标，选择会保存并在手机上生效。',
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+    ];
+  }
+
   Future<void> _pickThemeMode(
       BuildContext context, SettingsController settings) async {
     final value = await showSettingsPicker<String>(
@@ -146,5 +186,98 @@ class AppearanceSettingsView extends StatelessWidget {
       ],
     );
     if (value != null) await settings.setThemeMode(value);
+  }
+}
+
+/// 六款图标预览网格：点选即手动切换（同时关闭自动模式）。
+class _AppIconPicker extends StatelessWidget {
+  const _AppIconPicker({required this.controller});
+
+  final AppIconController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final choice in AppIconChoice.values)
+            _AppIconOption(
+              choice: choice,
+              selected: controller.highlighted == choice,
+              accent: scheme.primary,
+              labelColor: scheme.onSurfaceVariant,
+              onTap: () => controller.selectManually(choice),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppIconOption extends StatelessWidget {
+  const _AppIconOption({
+    required this.choice,
+    required this.selected,
+    required this.accent,
+    required this.labelColor,
+    required this.onTap,
+  });
+
+  final AppIconChoice choice;
+  final bool selected;
+  final Color accent;
+  final Color labelColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${choice.label}图标',
+      child: GPressScale(
+        scale: .94,
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: PlatformMotion.duration(context, Motion.fast),
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(17),
+                border: Border.all(
+                  color: selected ? accent : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: Image.asset(
+                  choice.previewAsset,
+                  width: 54,
+                  height: 54,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              choice.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                color: selected ? accent : labelColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

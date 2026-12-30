@@ -11,6 +11,7 @@ import 'core/config/app_config.dart';
 import 'core/player/player_controller.dart';
 import 'core/player/app_playback_runtime.dart';
 import 'core/player/system_media_controller.dart';
+import 'core/services/app_icon_service.dart';
 import 'core/services/cache_service.dart';
 import 'core/services/content_insets.dart';
 import 'core/services/desktop_integration_service.dart';
@@ -41,6 +42,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
   late final AuthController _auth;
   late final DesktopIntegrationService _desktopIntegration;
   late final IosSideloadService _iosSideload;
+  late final AppIconController _appIcon;
 
   @override
   void initState() {
@@ -50,6 +52,9 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     _player = widget.runtime.player;
     _auth = widget.runtime.auth;
     _iosSideload = IosSideloadService(stateStore: FileIosSideloadStateStore());
+    _appIcon = AppIconController();
+    // 节日图标：启动时按自动/手动模式把应生效的图标应用到桌面。
+    unawaited(_appIcon.applyOnLaunch());
     unawaited(SongDownloadService.instance.initialize());
     _desktopIntegration = DesktopIntegrationService(
       settings: _settings,
@@ -73,6 +78,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     WidgetsBinding.instance.removeObserver(this);
     _desktopIntegration.dispose();
     _iosSideload.dispose();
+    _appIcon.dispose();
     widget.runtime.dispose();
     super.dispose();
   }
@@ -99,6 +105,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
         ChangeNotifierProvider.value(value: widget.runtime.roaming),
         ChangeNotifierProvider(create: (_) => SleepTimer()),
         ChangeNotifierProvider.value(value: _iosSideload),
+        ChangeNotifierProvider.value(value: _appIcon),
       ],
       child: const _ThemeBridge(),
     );

@@ -10,6 +10,7 @@ import UIKit
 {
   private var castChannel: FlutterMethodChannel?
   private var systemMediaChannel: FlutterMethodChannel?
+  private var appIconChannel: FlutterMethodChannel?
   private var routePickerView: AVRoutePickerView?
   private var routeObserver: NSObjectProtocol?
   private var remoteCommandTargets: [Any] = []
@@ -44,6 +45,18 @@ import UIKit
       self?.handleSystemMediaCall(call, result: result)
     }
 
+    // 节日图标切换：alternate icons 见 Assets.xcassets 的
+    // AppIcon{Spring,MidAutumn,Christmas,NewYear,Birthday}.appiconset
+    // 与 Info.plist 的 CFBundleAlternateIcons。
+    let appIconChannel = FlutterMethodChannel(
+      name: "duckmusic/app_icon",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    self.appIconChannel = appIconChannel
+    appIconChannel.setMethodCallHandler { [weak self] call, result in
+      self?.handleAppIconCall(call, result: result)
+    }
+
     if let observer = routeObserver {
       NotificationCenter.default.removeObserver(observer)
     }
@@ -61,6 +74,50 @@ import UIKit
       NotificationCenter.default.removeObserver(observer)
     }
     removeRemoteCommandTargets()
+  }
+
+  /// Dart 侧 AppIconChoice.id -> iOS alternate icon 名（nil = 主图标）。
+  private static let alternateIconNames: [String: String?] = [
+    "default": nil,
+    "spring": "AppIconSpring",
+    "midautumn": "AppIconMidAutumn",
+    "christmas": "AppIconChristmas",
+    "newyear": "AppIconNewYear",
+    "birthday": "AppIconBirthday",
+  ]
+
+  private func handleAppIconCall(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    switch call.method {
+    case "getIcon":
+      let current = UIApplication.shared.alternateIconName
+      let id = Self.alternateIconNames.first { $0.value == current }?.key
+      result(id ?? "default")
+    case "setIcon":
+      guard let id = call.arguments as? String,
+        let name = Self.alternateIconNames[id]
+      else {
+        result(false)
+        return
+      }
+      guard UIApplication.shared.supportsAlternateIcons else {
+        result(false)
+        return
+      }
+      if UIApplication.shared.alternateIconName == name {
+        result(true)
+        return
+      }
+      // 系统会弹一次「已更改图标」提示，这是 iOS 的固定行为，无法关闭；
+      // 因此 Dart 侧只在目标图标变化时才调用。
+      UIApplication.shared.setAlternateIconName(name) { error in
+        result(error == nil)
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 
   private func handleSystemMediaCall(

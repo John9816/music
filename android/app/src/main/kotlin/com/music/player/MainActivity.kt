@@ -61,6 +61,8 @@ class MainActivity : AudioServiceActivity() {
         OriginIslandBridge.register(flutterEngine, this)
         // 一加三段式拨杆：只监听标准铃音模式广播。
         AlertSliderBridge.register(flutterEngine, this)
+        // 节日图标切换（activity-alias 启停）。
+        AppIconBridge.register(flutterEngine, this)
         val legacyAuthStore = LegacyAuthSessionStore.fromContext(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, LEGACY_AUTH_CHANNEL)
             .setMethodCallHandler { call, result ->

@@ -50,6 +50,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/app_icon.png
+    - assets/icons/festival/
     - assets/browse/
     - assets/player/folia/
     - assets/player/tfn/folia/
