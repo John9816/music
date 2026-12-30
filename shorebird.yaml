@@ -1,0 +1,10 @@
+# Shorebird Code Push 配置。app_id 不是密钥，可入库。
+#
+# ⚠️ 下面的 app_id 是占位符：账号注册后在项目根目录跑 `shorebird init`
+# 会生成真实 app_id 并覆盖本文件。在那之前，普通 flutter build 构建
+# 不带 Shorebird 更新器，应用内热更新逻辑优雅降级为「未启用」，不崩。
+#
+# auto_update: false 表示不在启动时自动下载，改由
+# lib/core/services/shorebird_service.dart 驱动检查/下载/提示重启。
+app_id: 00000000-0000-0000-0000-000000000000
+auto_update: false

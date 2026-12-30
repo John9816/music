@@ -17,6 +17,7 @@ import 'core/services/content_insets.dart';
 import 'core/services/desktop_integration_service.dart';
 import 'core/services/device_insets.dart';
 import 'core/services/ios_sideload_service.dart';
+import 'core/services/shorebird_service.dart';
 import 'core/services/sleep_timer.dart';
 import 'core/services/song_download_service.dart';
 import 'core/settings/settings_controller.dart';
@@ -45,6 +46,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
   late final IosSideloadService _iosSideload;
   late final AppIconController _appIcon;
   late final GlassPerformanceMonitor _glassMonitor;
+  late final ShorebirdService _shorebird;
 
   @override
   void initState() {
@@ -59,6 +61,10 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     unawaited(_appIcon.applyOnLaunch());
     // 液态玻璃性能分档：帧率持续不稳时自动降级模糊。
     _glassMonitor = GlassPerformanceMonitor()..start();
+    _shorebird = ShorebirdService();
+    // Shorebird 热更新：启动后检查补丁，下载完提示重启（下次启动生效）。
+    // 无 app_id / 非 Shorebird 构建时静默降级，不打扰。
+    unawaited(_checkShorebirdPatch());
     unawaited(SongDownloadService.instance.initialize());
     _desktopIntegration = DesktopIntegrationService(
       settings: _settings,
@@ -77,6 +83,26 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     }));
   }
 
+  Future<void> _checkShorebirdPatch() async {
+    final outcome = await _shorebird.checkAndDownload();
+    if (!mounted) return;
+    if (outcome != ShorebirdCheckOutcome.downloadedRestartRequired &&
+        outcome != ShorebirdCheckOutcome.restartRequired) {
+      return;
+    }
+    // 等首帧和首页就绪后再提示，避免和启动流程抢 UI。
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (!mounted) return;
+    final context = appNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text('新版本补丁已下载，重启应用后生效'),
+        duration: Duration(seconds: 6),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -84,6 +110,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     _iosSideload.dispose();
     _appIcon.dispose();
     _glassMonitor.dispose();
+    _shorebird.dispose();
     widget.runtime.dispose();
     super.dispose();
   }
@@ -112,6 +139,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
         ChangeNotifierProvider.value(value: _iosSideload),
         ChangeNotifierProvider.value(value: _appIcon),
         ChangeNotifierProvider.value(value: _glassMonitor),
+        ChangeNotifierProvider.value(value: _shorebird),
       ],
       child: const _ThemeBridge(),
     );

@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:http/http.dart' as http;
 
 import '../../core/config/app_config.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/services/auto_update_prompt.dart';
+import '../../core/services/shorebird_service.dart';
 import '../../widgets/glass.dart';
 import '../profile/legal_document_view.dart';
 import 'settings_components.dart';
@@ -261,6 +263,13 @@ class _AboutViewState extends State<AboutView> {
                 value: _serviceStatus,
                 onTap: _checkService,
               ),
+              SettingsRow(
+                icon: Icons.bolt_rounded,
+                title: '热更新补丁',
+                value: context.watch<ShorebirdService?>()?.patchLabel ?? '未启用',
+                onTap: () =>
+                    context.read<ShorebirdService?>()?.checkAndDownload(),
+              ),
             ],
           ),
           const SettingsSection('开源软件'),
@@ -494,6 +503,13 @@ class _AboutViewState extends State<AboutView> {
                       () => _open('$repo/releases')),
                   row(Icons.sensors_rounded, '服务状态', _checkService,
                       value: _serviceStatus),
+                  row(
+                      Icons.bolt_rounded,
+                      '热更新补丁',
+                      () =>
+                          context.read<ShorebirdService?>()?.checkAndDownload(),
+                      value: context.watch<ShorebirdService?>()?.patchLabel ??
+                          '未启用'),
                 ]),
                 heading('支持与诊断'),
                 card([
