@@ -2,10 +2,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
 
-import '../core/settings/settings_controller.dart';
 import '../core/theme/design_tokens.dart';
+import 'music_glass_surface.dart' show glassTierOf, GlassTier;
 
 /// 顶部/底部系统栏图标的深浅，跟随当前页面底色。
 ///
@@ -103,24 +102,37 @@ class GSystemBarGlass extends StatelessWidget {
     final g = 0.7152 * inv;
     final b = 0.0722 * inv;
     return <double>[
-      r + saturation, g, b, 0, 0,
-      r, g + saturation, b, 0, 0,
-      r, g, b + saturation, 0, 0,
-      0, 0, 0, 1, 0,
+      r + saturation,
+      g,
+      b,
+      0,
+      0,
+      r,
+      g + saturation,
+      b,
+      0,
+      0,
+      r,
+      g,
+      b + saturation,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final highContrast = MediaQuery.highContrastOf(context) ||
-        MediaQuery.of(context).accessibleNavigation;
-    final settings = context.watch<SettingsController?>();
-    final liquid = settings?.liquidNavigation ?? true;
+    final tier = glassTierOf(context);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final androidDark = theme.platform == TargetPlatform.android &&
         scheme.brightness == Brightness.dark;
-    final opaque = highContrast || !liquid || artwork <= 0;
+    final opaque = tier == GlassTier.opaque || artwork <= 0;
     final base = androidDark && background == DarkPalette.navigation
         ? (opaque ? DarkPalette.navigation : const Color(0xFF141417))
         : androidDark &&
@@ -131,7 +143,9 @@ class GSystemBarGlass extends StatelessWidget {
             : background;
     final dark = ThemeData.estimateBrightnessForColor(base) == Brightness.dark;
     final useBlur = blur && !opaque;
-    final strength = opaque ? 0.0 : artwork.clamp(0.0, 1.0);
+    final strength = opaque
+        ? 0.0
+        : artwork.clamp(0.0, 1.0) * (tier == GlassTier.reduced ? .55 : 1.0);
 
     final List<double> stops;
     final List<Color> colors;
@@ -158,8 +172,7 @@ class GSystemBarGlass extends StatelessWidget {
           opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .46 : .62, strength)!;
       final lowerAlpha =
           opaque ? 1.0 : ui.lerpDouble(1.0, dark ? .24 : .34, strength)!;
-      final farAlpha =
-          opaque ? 1.0 : ui.lerpDouble(1.0, edgeAlpha, strength)!;
+      final farAlpha = opaque ? 1.0 : ui.lerpDouble(1.0, edgeAlpha, strength)!;
       final clampedFade = fadeStart.clamp(0.55, 0.92);
       stops = [0.0, 0.44, clampedFade, 1.0];
       colors = [
@@ -213,7 +226,8 @@ class GSystemBarGlass extends StatelessWidget {
                               Colors.transparent,
                             ])
                       : [
-                          Colors.white.withValues(alpha: (dark ? .05 : .30) * strength),
+                          Colors.white
+                              .withValues(alpha: (dark ? .05 : .30) * strength),
                           Colors.transparent,
                           Colors.transparent,
                         ],
@@ -224,7 +238,9 @@ class GSystemBarGlass extends StatelessWidget {
           : child,
     );
 
-    final blurSigma = (bottom ? 28.0 : 24.0) * strength;
+    final blurSigma = (bottom ? 28.0 : 24.0) *
+        strength *
+        (tier == GlassTier.reduced ? .5 : 1.0);
     return GStatusBarRegion(
       background: base,
       child: useBlur

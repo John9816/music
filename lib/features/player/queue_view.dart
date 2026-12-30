@@ -475,95 +475,90 @@ class _QueueSheet extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final headerHeight = 37.0 +
         math.max(48.0, scaler.scale(18) * 1.2 + 4 + scaler.scale(13) * 1.3);
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: ColoredBox(
-        color: scheme.surface,
-        child: SafeArea(
-          top: false,
-          child: CustomScrollView(
-            controller: scrollController,
-            physics: const AlwaysScrollableScrollPhysics(
-              parent: ClampingScrollPhysics(),
-            ),
-            slivers: [
-              SliverPersistentHeader(
-                pinned: true,
-                delegate:
-                    _QueueHeader(count: queue.length, height: headerHeight),
-              ),
-              if (queue.isEmpty)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.queue_music_rounded, size: 40),
-                      SizedBox(height: 12),
-                      Text('播放队列为空'),
-                      SizedBox(height: 6),
-                      Text('播放一首歌曲，音乐就会出现在这里'),
-                    ],
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                  sliver: SliverList.builder(
-                    itemCount: queue.length,
-                    itemBuilder: (context, i) {
-                      final song = queue[i];
-                      final isCurrent = i == queueIndex;
-                      return GListTile(
-                        key: ValueKey((song.source, song.id, i)),
-                        selected: isCurrent,
-                        leading: AsyncCover(
-                          url: song.album.picUrl,
-                          size: 42,
-                          radius: 8,
-                        ),
-                        title: Text(
-                          song.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurface,
-                            fontSize: 15,
-                            fontWeight:
-                                isCurrent ? FontWeight.w600 : FontWeight.w500,
-                          ),
-                        ),
-                        subtitle: ArtistNamesLink(
-                          artists: song.artists,
-                          source: song.source,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurface.withValues(alpha: 0.72),
-                          ),
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (isCurrent) ...[
-                              const _NowPlayingEQ(),
-                              const SizedBox(width: 6),
-                            ],
-                            SongActionButton(
-                              song: song,
-                              queueIndex: i,
-                              onPlay: () => player.playAt(i),
-                            ),
-                          ],
-                        ),
-                        onTap: () => player.playAt(i),
-                      );
-                    },
-                  ),
-                ),
-            ],
+    return GlassSheetSurface(
+      child: SafeArea(
+        top: false,
+        child: CustomScrollView(
+          controller: scrollController,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: ClampingScrollPhysics(),
           ),
+          slivers: [
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _QueueHeader(count: queue.length, height: headerHeight),
+            ),
+            if (queue.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.queue_music_rounded, size: 40),
+                    SizedBox(height: 12),
+                    Text('播放队列为空'),
+                    SizedBox(height: 6),
+                    Text('播放一首歌曲，音乐就会出现在这里'),
+                  ],
+                ),
+              )
+            else
+              SliverPadding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                sliver: SliverList.builder(
+                  itemCount: queue.length,
+                  itemBuilder: (context, i) {
+                    final song = queue[i];
+                    final isCurrent = i == queueIndex;
+                    return GListTile(
+                      key: ValueKey((song.source, song.id, i)),
+                      selected: isCurrent,
+                      leading: AsyncCover(
+                        url: song.album.picUrl,
+                        size: 42,
+                        radius: 8,
+                      ),
+                      title: Text(
+                        song.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 15,
+                          fontWeight:
+                              isCurrent ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                      subtitle: ArtistNamesLink(
+                        artists: song.artists,
+                        source: song.source,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurface.withValues(alpha: 0.72),
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isCurrent) ...[
+                            const _NowPlayingEQ(),
+                            const SizedBox(width: 6),
+                          ],
+                          SongActionButton(
+                            song: song,
+                            queueIndex: i,
+                            onPlay: () => player.playAt(i),
+                          ),
+                        ],
+                      ),
+                      onTap: () => player.playAt(i),
+                    );
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -587,7 +582,7 @@ class _QueueHeader extends SliverPersistentHeaderDelegate {
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     final scheme = Theme.of(context).colorScheme;
     return ColoredBox(
-      color: scheme.surface,
+      color: Colors.transparent,
       child: Column(
         children: [
           Container(

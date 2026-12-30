@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/services/sleep_timer.dart';
+import '../../widgets/glass.dart' show GlassSheetSurface;
 
 Future<void> showReferenceSleepTimer(BuildContext context) async {
   final timer = context.read<SleepTimer>();
@@ -55,9 +56,10 @@ class _TimerSheetState extends State<_TimerSheet> {
     return SafeArea(
         top: false,
         minimum: const EdgeInsets.all(14),
-        child: Material(
-          color: const Color(0xff27272b),
-          borderRadius: BorderRadius.circular(28),
+        child: GlassSheetSurface(
+          radius: BorderRadius.circular(28),
+          tint: const Color(0xff27272b),
+          brightness: Brightness.dark,
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
             child: Column(

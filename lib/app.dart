@@ -20,6 +20,7 @@ import 'core/services/ios_sideload_service.dart';
 import 'core/services/sleep_timer.dart';
 import 'core/services/song_download_service.dart';
 import 'core/settings/settings_controller.dart';
+import 'core/theme/glass_tier.dart';
 import 'features/home/home_shell.dart';
 import 'features/profile/login_view.dart';
 import 'features/search/search_view.dart';
@@ -43,6 +44,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
   late final DesktopIntegrationService _desktopIntegration;
   late final IosSideloadService _iosSideload;
   late final AppIconController _appIcon;
+  late final GlassPerformanceMonitor _glassMonitor;
 
   @override
   void initState() {
@@ -55,6 +57,8 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     _appIcon = AppIconController();
     // 节日图标：启动时按自动/手动模式把应生效的图标应用到桌面。
     unawaited(_appIcon.applyOnLaunch());
+    // 液态玻璃性能分档：帧率持续不稳时自动降级模糊。
+    _glassMonitor = GlassPerformanceMonitor()..start();
     unawaited(SongDownloadService.instance.initialize());
     _desktopIntegration = DesktopIntegrationService(
       settings: _settings,
@@ -79,6 +83,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
     _desktopIntegration.dispose();
     _iosSideload.dispose();
     _appIcon.dispose();
+    _glassMonitor.dispose();
     widget.runtime.dispose();
     super.dispose();
   }
@@ -106,6 +111,7 @@ class _DuckMusicAppState extends State<DuckMusicApp>
         ChangeNotifierProvider(create: (_) => SleepTimer()),
         ChangeNotifierProvider.value(value: _iosSideload),
         ChangeNotifierProvider.value(value: _appIcon),
+        ChangeNotifierProvider.value(value: _glassMonitor),
       ],
       child: const _ThemeBridge(),
     );

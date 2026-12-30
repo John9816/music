@@ -417,24 +417,47 @@ Future<T?> showSettingsPicker<T>(
   if (isDesktop) {
     return showDialog<T>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final option in options)
-                GListTile(
-                  selected: option.value == current,
-                  title: Text(option.label),
-                  subtitle: option.detail != null ? Text(option.detail!) : null,
-                  trailing: option.value == current
-                      ? const Icon(Icons.check_rounded, size: 19)
-                      : null,
-                  onTap: () => Navigator.of(dialogContext).pop(option.value),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: GlassSheetSurface(
+          radius: BorderRadius.circular(28),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: TypeScale.semibold)),
                 ),
-            ],
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final option in options)
+                          GListTile(
+                            selected: option.value == current,
+                            title: Text(option.label),
+                            subtitle: option.detail != null
+                                ? Text(option.detail!)
+                                : null,
+                            trailing: option.value == current
+                                ? const Icon(Icons.check_rounded, size: 19)
+                                : null,
+                            onTap: () =>
+                                Navigator.of(dialogContext).pop(option.value),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -445,31 +468,35 @@ Future<T?> showSettingsPicker<T>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    builder: (sheetContext) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                title,
-                style: const TextStyle(
-                    fontSize: 18, fontWeight: TypeScale.semibold),
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    builder: (sheetContext) => GlassSheetSurface(
+      child: SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: TypeScale.semibold),
+                ),
               ),
-            ),
-            for (final option in options)
-              GListTile(
-                selected: option.value == current,
-                title: Text(option.label),
-                subtitle: option.detail != null ? Text(option.detail!) : null,
-                trailing: option.value == current
-                    ? const Icon(Icons.check_rounded, size: 19)
-                    : null,
-                onTap: () => Navigator.of(sheetContext).pop(option.value),
-              ),
-            const SizedBox(height: 8),
-          ],
+              for (final option in options)
+                GListTile(
+                  selected: option.value == current,
+                  title: Text(option.label),
+                  subtitle: option.detail != null ? Text(option.detail!) : null,
+                  trailing: option.value == current
+                      ? const Icon(Icons.check_rounded, size: 19)
+                      : null,
+                  onTap: () => Navigator.of(sheetContext).pop(option.value),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     ),

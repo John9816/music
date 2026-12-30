@@ -89,6 +89,18 @@ class AppearanceSettingsView extends StatelessWidget {
           onToggle: settings.setLiquidNavigation,
           toggleValue: settings.liquidNavigation,
         ),
+        SettingsRow(
+          icon: Icons.blur_on_rounded,
+          iconColor: const Color(0xFF5AC8FA),
+          title: '玻璃质量',
+          subtitle: '自动会按帧率降级模糊，低端机更流畅省电',
+          value: const {
+            'auto': '自动',
+            'detailed': '全效',
+            'smooth': '流畅',
+          }[settings.glassQuality],
+          onTap: () => _pickGlassQuality(context, settings),
+        ),
       ]),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -171,6 +183,21 @@ class AppearanceSettingsView extends StatelessWidget {
           ),
         ),
     ];
+  }
+
+  Future<void> _pickGlassQuality(
+      BuildContext context, SettingsController settings) async {
+    final value = await showSettingsPicker<String>(
+      context,
+      title: '玻璃质量',
+      current: settings.glassQuality,
+      options: const [
+        (value: 'auto', label: '自动', detail: '按帧率自动降级模糊'),
+        (value: 'detailed', label: '全效', detail: '始终全模糊 + 光泽'),
+        (value: 'smooth', label: '流畅', detail: '小半径模糊，更省电'),
+      ],
+    );
+    if (value != null) await settings.setGlassQuality(value);
   }
 
   Future<void> _pickThemeMode(

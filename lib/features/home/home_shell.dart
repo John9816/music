@@ -1859,10 +1859,8 @@ class _BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glass =
-        context.select<SettingsController, bool>((s) => s.liquidNavigation) &&
-            !MediaQuery.highContrastOf(context) &&
-            !MediaQuery.accessibleNavigationOf(context);
+    final tier = glassTierOf(context);
+    final glass = tier != GlassTier.opaque;
     final scheme = Theme.of(context).colorScheme;
     final library = selected == 3 || selected == 4 || selected == 6;
     final tab = selected == 5
@@ -1918,15 +1916,26 @@ class _BottomNav extends StatelessWidget {
         horizontalPadding: 0,
         verticalPadding: 0,
         barHeight: 62,
-        quality: glass && !reduced
+        quality: tier == GlassTier.full && !reduced
             ? liquid.GlassQuality.premium
-            : liquid.GlassQuality.minimal,
+            : tier == GlassTier.reduced
+                ? liquid.GlassQuality.standard
+                : liquid.GlassQuality.minimal,
         backgroundQuality:
             glass ? liquid.GlassQuality.standard : liquid.GlassQuality.minimal,
         settings: liquid.LiquidGlassSettings(
-          blur: glass ? 24 : 0,
+          blur: switch (tier) {
+            GlassTier.full => 24,
+            GlassTier.reduced => 12,
+            GlassTier.opaque => 0,
+          },
           thickness: 18,
-          glassColor: scheme.surface.withValues(alpha: glass ? .68 : 1),
+          glassColor: scheme.surface.withValues(
+              alpha: switch (tier) {
+            GlassTier.full => .68,
+            GlassTier.reduced => .86,
+            GlassTier.opaque => 1,
+          }),
           saturation: 1.05,
           chromaticAberration: .005,
         ),
@@ -1939,7 +1948,7 @@ class _BottomNav extends StatelessWidget {
         interactionBehavior: reduced
             ? liquid.GlassInteractionBehavior.none
             : liquid.GlassInteractionBehavior.full,
-        enableBlend: glass && !reduced,
+        enableBlend: tier == GlassTier.full && !reduced,
         iconSize: 23,
         labelFontSize: 11,
       ),

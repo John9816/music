@@ -456,6 +456,7 @@ class _SongActionSheetState extends State<_SongActionSheet> {
     if (widget.anchored && _playlistChoices == null) {
       final dark = Theme.of(context).brightness == Brightness.dark;
       final scheme = Theme.of(context).colorScheme;
+      final tier = glassTierOf(context);
       return Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
@@ -468,11 +469,17 @@ class _SongActionSheetState extends State<_SongActionSheet> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            enabled: tier != GlassTier.opaque,
+            filter: ImageFilter.blur(
+              sigmaX: tier == GlassTier.reduced ? 12 : 24,
+              sigmaY: tier == GlassTier.reduced ? 12 : 24,
+            ),
             child: Material(
-              color: dark
-                  ? const Color(0xda303030)
-                  : scheme.surface.withValues(alpha: .9),
+              color: tier == GlassTier.opaque
+                  ? (dark ? const Color(0xff303030) : scheme.surface)
+                  : dark
+                      ? const Color(0xda303030)
+                      : scheme.surface.withValues(alpha: .9),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),
                 side: BorderSide(color: glassHairline(context)),

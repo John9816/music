@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/glass.dart' show GlassSheetSurface;
+
 const playerCardColor = Color(0xff3a3a40);
 const playerAccent = Color(0xffff375f);
 
@@ -38,10 +40,10 @@ Future<T?> showPlayerSheet<T>(
                       surface: const Color(0xff27272b),
                       surfaceContainerHigh: playerCardColor,
                       onSurface: Colors.white)),
-              child: Material(
-                color: const Color(0xff27272b),
-                borderRadius: BorderRadius.circular(28),
-                clipBehavior: Clip.antiAlias,
+              child: GlassSheetSurface(
+                radius: BorderRadius.circular(28),
+                tint: const Color(0xff27272b),
+                brightness: Brightness.dark,
                 child: SizedBox(
                     height: size.height * (size.height < 460 ? .94 : fraction),
                     width: double.infinity,

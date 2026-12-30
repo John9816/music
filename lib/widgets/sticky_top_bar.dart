@@ -1,11 +1,9 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
-import '../core/settings/settings_controller.dart';
 import '../core/theme/design_tokens.dart';
-import 'glass.dart' show glassHairline, topSystemInset;
+import 'glass.dart' show GlassTier, glassHairline, glassTierOf, topSystemInset;
 import 'system_chrome.dart';
 
 /// 悬浮顶栏里标题的 [Opacity]，测试据此校验淡入时机。
@@ -96,9 +94,8 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
     final titleOpacity = ((eased - 0.55) / 0.45).clamp(0.0, 1.0);
     final actions = widget.actions ?? const <Widget>[];
     final hasActions = actions.isNotEmpty;
-    final liquid = (context.watch<SettingsController?>()?.liquidNavigation ?? true) &&
-        !MediaQuery.highContrastOf(context) &&
-        !MediaQuery.accessibleNavigationOf(context);
+    final tier = glassTierOf(context);
+    final liquid = tier != GlassTier.opaque;
     final fillAlpha = android ? 0.0 : eased * (liquid ? (dark ? .88 : .86) : 1);
     final scrimColor = dark ? Colors.black : scheme.surfaceContainerLowest;
 
@@ -213,8 +210,8 @@ class _GStickyTopBarState extends State<GStickyTopBar> {
       bar = ClipRect(
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(
-            sigmaX: 18 * eased,
-            sigmaY: 18 * eased,
+            sigmaX: (tier == GlassTier.reduced ? 9 : 18) * eased,
+            sigmaY: (tier == GlassTier.reduced ? 9 : 18) * eased,
           ),
           child: bar,
         ),

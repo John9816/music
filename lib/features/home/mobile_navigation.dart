@@ -39,6 +39,8 @@ class MobileNavigation extends StatelessWidget {
     final cutoutColor = scheme.brightness == Brightness.dark
         ? const Color(0xFF1C1C1E)
         : scheme.surface;
+    final tier = glassTierOf(context);
+    final dark = scheme.brightness == Brightness.dark;
     return SizedBox(
       key: const ValueKey('mobile-bottom-nav-surface'),
       height: heightOf(context),
@@ -62,76 +64,123 @@ class MobileNavigation extends StatelessWidget {
                   borderRadius: BorderRadius.circular(18),
                   onTap: () => onSelect(index),
                   child: SizedBox.expand(
-                    child: Column(
+                    child: Stack(
+                      alignment: Alignment.center,
                       children: [
-                        const SizedBox(height: 5),
-                        Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            AnimatedScale(
+                        // 选中态透镜：缩放 + 渐变光泽胶囊模拟液态玻璃凸镜，
+                        // 无真折射；降级档只留平色，opaque 档不画。
+                        if (tier != GlassTier.opaque)
+                          AnimatedScale(
+                            duration: motion,
+                            curve: Motion.responsive,
+                            scale: index == selected ? 1 : .82,
+                            child: AnimatedOpacity(
                               duration: motion,
-                              curve: Motion.responsive,
-                              scale: index == selected ? 1 : .93,
-                              child: CustomPaint(
-                                size: const Size.square(22),
-                                painter: _NavigationGlyph(
-                                  index,
-                                  index == selected
-                                      ? selectedColor
-                                      : inactiveInk,
-                                  selected: index == selected,
-                                  cutoutColor: cutoutColor,
+                              opacity: index == selected ? 1 : 0,
+                              child: Container(
+                                width: 68,
+                                height: heightOf(context) - 7,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: tier == GlassTier.full
+                                      ? LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.white.withValues(
+                                                alpha: dark ? .20 : .55),
+                                            scheme.primary.withValues(
+                                                alpha: dark ? .22 : .14),
+                                            scheme.primary.withValues(
+                                                alpha: dark ? .10 : .07),
+                                          ],
+                                        )
+                                      : null,
+                                  color: tier == GlassTier.reduced
+                                      ? scheme.primary
+                                          .withValues(alpha: dark ? .18 : .12)
+                                      : null,
+                                  border: Border.all(
+                                    color: Colors.white
+                                        .withValues(alpha: dark ? .18 : .65),
+                                    width: .6,
+                                  ),
                                 ),
                               ),
                             ),
-                            if (index == 2 && unreadNotifications > 0)
-                              Positioned(
-                                right: -10,
-                                top: -5,
-                                child: Container(
-                                  key: const ValueKey(
-                                      'mobile-nav-notifications-badge'),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 16,
-                                    minHeight: 16,
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFF3B30),
-                                    borderRadius: BorderRadius.circular(9),
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      unreadNotifications > 99
-                                          ? '99+'
-                                          : '$unreadNotifications',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9.5,
-                                        height: 1.05,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                          ),
+                        Column(
+                          children: [
+                            const SizedBox(height: 5),
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                AnimatedScale(
+                                  duration: motion,
+                                  curve: Motion.responsive,
+                                  scale: index == selected ? 1 : .93,
+                                  child: CustomPaint(
+                                    size: const Size.square(22),
+                                    painter: _NavigationGlyph(
+                                      index,
+                                      index == selected
+                                          ? selectedColor
+                                          : inactiveInk,
+                                      selected: index == selected,
+                                      cutoutColor: cutoutColor,
                                     ),
                                   ),
                                 ),
-                              ),
+                                if (index == 2 && unreadNotifications > 0)
+                                  Positioned(
+                                    right: -10,
+                                    top: -5,
+                                    child: Container(
+                                      key: const ValueKey(
+                                          'mobile-nav-notifications-badge'),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 16,
+                                        minHeight: 16,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 4, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFF3B30),
+                                        borderRadius: BorderRadius.circular(9),
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          unreadNotifications > 99
+                                              ? '99+'
+                                              : '$unreadNotifications',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 9.5,
+                                            height: 1.05,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Flexible(
+                              child: Text(_labels[index],
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      height: 1.1,
+                                      fontWeight: index == selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                      color: index == selected
+                                          ? selectedColor
+                                          : inactiveInk)),
+                            ),
                           ],
-                        ),
-                        const SizedBox(height: 3),
-                        Flexible(
-                          child: Text(_labels[index],
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  height: 1.1,
-                                  fontWeight: index == selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w400,
-                                  color: index == selected
-                                      ? selectedColor
-                                      : inactiveInk)),
                         ),
                       ],
                     ),
