@@ -34,9 +34,10 @@ class _FakeGateway implements ShorebirdGateway {
   @override
   Future<void> update() async {
     updateCalls++;
-    if (throwOnUpdate)
+    if (throwOnUpdate) {
       throw const UpdateException(
           message: 'boom', reason: UpdateFailureReason.unknown);
+    }
     next = const Patch(number: 3);
   }
 
