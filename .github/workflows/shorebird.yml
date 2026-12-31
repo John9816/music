@@ -73,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ inputs.platform }}" == "android" ]]; then
-            shorebird release android --artifact apk --flutter-version=3.44.8
+            shorebird release android --artifact apk --target-platform android-arm64 --flutter-version=3.44.8
           else
             shorebird release ios --no-codesign --flutter-version=3.44.8
           fi
