@@ -1,0 +1,102 @@
+name: Shorebird code push
+
+# 手动触发：release = 构建带热更新的正式包（产物照常走现有分发渠道），
+# patch = 对已发布 release 推 Dart 补丁。详见 docs/shorebird.md。
+# 前置条件：shorebird.yaml 已填真实 app_id，仓库 secret 已配 SHOREBIRD_TOKEN。
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: release（正式包）或 patch（热补丁）
+        required: true
+        type: choice
+        options: [release, patch]
+      platform:
+        description: 平台
+        required: true
+        type: choice
+        options: [android, ios]
+      release_version:
+        description: patch 时对应的 release 版本（如 1.1.78+89；留空用 pubspec 版本）
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shorebird:
+    runs-on: ${{ inputs.platform == 'ios' && 'macos-15' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Shorebird
+        uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: Setup Java (Android)
+        if: inputs.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Configure Android release signing
+        if: inputs.platform == 'android' && inputs.action == 'release'
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_BASE64}" || -z "${KEYSTORE_PASSWORD}" || -z "${KEY_ALIAS}" || -z "${KEY_PASSWORD}" ]]; then
+            echo "Android release signing secrets are required." >&2
+            exit 1
+          fi
+          printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > android/upload-keystore.jks
+          printf '%s\n' \
+            'storeFile=../upload-keystore.jks' \
+            "storePassword=${KEYSTORE_PASSWORD}" \
+            "keyAlias=${KEY_ALIAS}" \
+            "keyPassword=${KEY_PASSWORD}" \
+            > android/key.properties
+
+      - name: Shorebird release
+        if: inputs.action == 'release'
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.platform }}" == "android" ]]; then
+            shorebird release android --artifact apk
+          else
+            shorebird release ios --no-codesign
+          fi
+
+      - name: Shorebird patch
+        if: inputs.action == 'patch'
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "${{ inputs.release_version }}" ]]; then
+            args+=(--release-version "${{ inputs.release_version }}")
+          fi
+          shorebird patch "${{ inputs.platform }}" "${args[@]}"
+
+      - name: Upload release artifact
+        if: inputs.action == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorebird-${{ inputs.platform }}-release
+          path: |
+            build/app/outputs/flutter-apk/*.apk
+            build/ios/iphoneos/*.app
+          if-no-files-found: warn
