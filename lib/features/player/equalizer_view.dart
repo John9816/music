@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/player/equalizer_controller.dart';
 import '../../core/player/player_controller.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/replica_chrome.dart';
 
 import 'player_sheet.dart';
 
@@ -106,6 +107,26 @@ class _EqualizerViewState extends State<EqualizerView> {
                               onPressed: () => _eq.selectPreset(p.key),
                               child: Text(p.value)),
                       ]),
+                  const SizedBox(height: 24),
+                  Material(
+                      color: playerCardColor,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                    '响应曲线 · ${EqualizerController.presets[_eq.preset] ?? '自定义'}',
+                                    style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 8),
+                                EqResponseCurve(
+                                    gains: _eq.gains,
+                                    minDb: _eq.minDb,
+                                    maxDb: _eq.maxDb),
+                              ]))),
                   const SizedBox(height: 24),
                   const Text('频段',
                       style:

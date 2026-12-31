@@ -49,6 +49,8 @@ import 'player_sheet.dart';
 import 'player_skin_stage.dart';
 import 'poster_lyric_stage.dart';
 import 'equalizer_view.dart';
+import 'lyrics_share_card.dart';
+import '../../widgets/replica_chrome.dart';
 import '../roaming/roaming_view.dart';
 import '../../core/player/roaming_controller.dart';
 import '../../core/settings/player_appearance.dart';
@@ -1001,6 +1003,8 @@ class _MobilePlayerState extends State<_MobilePlayer>
                                         subtitle: settings.playerSkin.label),
                                     item('spectrum', Icons.graphic_eq_rounded,
                                         '频谱视图'),
+                                    item('lyriccard', Icons.image_outlined,
+                                        '歌词分享卡'),
                                     if (hasRoaming)
                                       item('roaming', Icons.auto_awesome,
                                           '音乐漫游'),
@@ -1063,6 +1067,9 @@ class _MobilePlayerState extends State<_MobilePlayer>
                     .getAlbumDetail(album.detailId, source: song.source))));
       case 'share':
         await _shareFromPlayer(context, widget.song);
+      case 'lyriccard':
+        await showLyricsShareCard(context,
+            song: widget.song, lrc: player.lyric, position: player.position);
       case 'rotate':
         await _display.rotate(MediaQuery.orientationOf(context));
       case 'speed':
@@ -1432,6 +1439,7 @@ class _MobileControls extends StatelessWidget {
           _MobileProgressRow(
               key: ValueKey((song.source, song.id)),
               qualityLabel: _mobileQualityLabel(state.$3 ?? requested),
+              qualityId: state.$3 ?? requested,
               compact: compact,
               onQualityTap: () => _showPlaybackQualitySheet(context)),
           Padding(
@@ -2040,9 +2048,11 @@ class _MobileProgressRow extends StatefulWidget {
     required this.qualityLabel,
     required this.compact,
     required this.onQualityTap,
+    this.qualityId = 'exhigh',
   });
 
   final String qualityLabel;
+  final String qualityId;
   final bool compact;
   final VoidCallback onQualityTap;
 
@@ -2122,36 +2132,11 @@ class _MobileProgressRowState extends State<_MobileProgressRow> {
                           height: android ? 24 : 48,
                           child: Center(
                             child: android
-                                ? Container(
+                                ? QualityWaveBadge(
                                     key: const ValueKey('mobile-quality-pill'),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: scheme.onSurface
-                                          .withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        QualityWaveGlyph(
-                                            size: 11,
-                                            color: scheme.onSurfaceVariant),
-                                        const SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            widget.qualityLabel,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: timeStyle.copyWith(
-                                              fontSize: 10.5,
-                                              color: scheme.onSurfaceVariant,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                    quality: widget.qualityId,
+                                    label: widget.qualityLabel,
+                                    playing: playing,
                                   )
                                 : Text(
                                     widget.qualityLabel,

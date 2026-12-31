@@ -19,6 +19,7 @@ import '../../core/services/user_playlist_library.dart';
 import '../../core/settings/settings_controller.dart';
 import '../../core/utils/toast_helper.dart';
 import '../../widgets/glass.dart';
+import '../../widgets/replica_chrome.dart';
 import '../../widgets/system_chrome.dart';
 import '../../widgets/user_avatar.dart';
 import '../discover/discover_view.dart';
@@ -536,7 +537,9 @@ class _HomeShellState extends State<HomeShell> {
           child: Scaffold(
             key: const ValueKey('home-shell-scaffold'),
             backgroundColor: scheme.surfaceContainerLowest,
-            body: liquid.LiquidGlassScope(
+            body: NotificationListener<ScrollNotification>(
+                onNotification: DockMinimize.handleScroll,
+                child: liquid.LiquidGlassScope(
                 child: ColoredBox(
               color: scheme.surfaceContainerLowest,
               child: Stack(
@@ -793,7 +796,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                 ],
               ),
-            )),
+            ))),
           ),
         ),
       ),
@@ -1870,10 +1873,15 @@ class _BottomNav extends StatelessWidget {
             : 0;
     final reduced = MediaQuery.disableAnimationsOf(context);
     if (Theme.of(context).platform == TargetPlatform.android) {
-      final navigation = MobileNavigation(
-        selected: tab,
-        onSelect: (index) => onSelect(_HomeShellState._tabToPageIndex[index]),
-        unreadNotifications: unreadNotifications,
+      final navigation = ValueListenableBuilder<bool>(
+        valueListenable: DockMinimize.minimized,
+        builder: (_, minimized, __) => MobileNavigation(
+          selected: tab,
+          onSelect: (index) =>
+              onSelect(_HomeShellState._tabToPageIndex[index]),
+          unreadNotifications: unreadNotifications,
+          minimized: minimized,
+        ),
       );
       return KeyedSubtree(
         key: const ValueKey('android-music-dock'),

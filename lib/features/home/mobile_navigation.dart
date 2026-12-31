@@ -13,11 +13,13 @@ class MobileNavigation extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.unreadNotifications = 0,
+    this.minimized = false,
   });
 
   final int selected;
   final ValueChanged<int> onSelect;
   final int unreadNotifications;
+  final bool minimized;
   static double heightOf(BuildContext context) => math.max(
         MediaQuery.highContrastOf(context) ||
                 MediaQuery.accessibleNavigationOf(context)
@@ -43,9 +45,13 @@ class MobileNavigation extends StatelessWidget {
         : scheme.surface;
     final tier = glassTierOf(context);
     final dark = scheme.brightness == Brightness.dark;
-    return SizedBox(
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedContainer(
       key: const ValueKey('mobile-bottom-nav-surface'),
-      height: heightOf(context),
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      height: minimized ? heightOf(context) * .72 : heightOf(context),
       child: Row(children: [
         for (var index = 0; index < _labels.length; index++)
           Expanded(
@@ -157,20 +163,24 @@ class MobileNavigation extends StatelessWidget {
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 3),
+                            SizedBox(height: minimized ? 0 : 3),
                             Flexible(
-                              child: Text(_labels[index],
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      height: 1.1,
-                                      fontWeight: index == selected
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                      color: index == selected
-                                          ? selectedColor
-                                          : inactiveInk)),
+                              child: AnimatedOpacity(
+                                duration: const Duration(milliseconds: 200),
+                                opacity: minimized ? 0 : 1,
+                                child: Text(_labels[index],
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        height: 1.1,
+                                        fontWeight: index == selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w400,
+                                        color: index == selected
+                                            ? selectedColor
+                                            : inactiveInk)),
+                              ),
                             ),
                           ],
                         ),

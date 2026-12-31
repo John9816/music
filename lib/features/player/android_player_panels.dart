@@ -273,6 +273,7 @@ class _MorePanelState extends State<_MorePanel> {
                 trailing: const PlaybackModeButton(),
               ),
               entry(Icons.graphic_eq_rounded, '频谱视图', 'spectrum'),
+              entry(Icons.image_outlined, '歌词分享卡', 'lyriccard'),
               entry(Icons.speaker_group_outlined, '蓝牙与投屏', 'device'),
               entry(Icons.info_outline_rounded, '歌曲百科', 'info'),
             ]),

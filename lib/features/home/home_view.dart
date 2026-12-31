@@ -10,6 +10,7 @@ import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/playlist_card.dart';
+import '../../widgets/replica_chrome.dart';
 import '../playlists/playlist_detail_view.dart';
 import '../profile/login_view.dart';
 import '../search/artist_names_link.dart';
@@ -311,7 +312,7 @@ class _GreetingHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
-    return GPageHeader(
+    return GlassLargeTitle(
       title: auth.isLoggedIn ? auth.username ?? '欢迎回来' : '今天想听点什么？',
       subtitle: _greeting(),
       trailing: auth.isLoggedIn

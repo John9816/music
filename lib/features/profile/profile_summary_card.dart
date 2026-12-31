@@ -22,7 +22,19 @@ class ProfileSummaryCard extends StatefulWidget {
   State<ProfileSummaryCard> createState() => _ProfileSummaryCardState();
 }
 
-class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
+class _ProfileSummaryCardState extends State<ProfileSummaryCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flow = AnimationController(
+      vsync: this, duration: const Duration(seconds: 3))
+    ..forward();
+  Offset _tilt = Offset.zero;
+
+  @override
+  void dispose() {
+    _flow.dispose();
+    super.dispose();
+  }
+
   late final _userApi = widget.userApi ?? UserApi();
   late final _socialApi = widget.socialApi ?? MusicSocialApi();
   AuthController? _auth;
@@ -102,10 +114,47 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
               widget.onTap();
             }
           };
-    return MusicGlassSurface(
+    final dark = scheme.brightness == Brightness.dark;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedBuilder(
+      animation: _flow,
+      builder: (context, child) {
+        final t = reduceMotion ? .5 : _flow.value;
+        final begin = Alignment(-1 + 2 * t + _tilt.dx, -1 + _tilt.dy);
+        final end = Alignment(1 - 2 * t - _tilt.dx, 1 - _tilt.dy);
+        return Listener(
+          onPointerMove: (d) => setState(() {
+            _tilt = Offset(
+              (_tilt.dx + d.delta.dx / 160).clamp(-.6, .6),
+              (_tilt.dy + d.delta.dy / 160).clamp(-.6, .6),
+            );
+          }),
+          onPointerUp: (_) => setState(() => _tilt = Offset.zero),
+          onPointerCancel: (_) => setState(() => _tilt = Offset.zero),
+          child: Container(
+            key: const ValueKey('profile-flow-card'),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(begin: begin, end: end, colors: [
+                dark ? const Color(0xFF22332A) : const Color(0xFFDCE9DE),
+                dark ? const Color(0xFF2E4A3C) : const Color(0xFFF3EAD2),
+                dark ? const Color(0xFF1C2A33) : const Color(0xFFD9E6E4),
+              ]),
+              border: Border.all(
+                  color: (dark
+                          ? const Color(0xFF9DB8A4)
+                          : const Color(0xFF5F7A68))
+                      .withValues(alpha: .45),
+                  width: .7),
+            ),
+            child: child,
+          ),
+        );
+      },
+      child: MusicGlassSurface(
       key: const ValueKey('profile-summary-card'),
       radius: BorderRadius.circular(16),
-      tint: scheme.surfaceContainer,
+      tint: scheme.surfaceContainer.withValues(alpha: .55),
       child: Semantics(
         button: true,
         label: _failed ? '听歌数据获取失败，点击重试' : '查看听歌数据报告',
@@ -149,6 +198,7 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
