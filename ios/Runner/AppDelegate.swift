@@ -84,6 +84,15 @@ import UIKit
     "christmas": "AppIconChristmas",
     "newyear": "AppIconNewYear",
     "birthday": "AppIconBirthday",
+    "valentine": "AppIconValentine",
+    "lantern": "AppIconLantern",
+    "april": "AppIconApril",
+    "dragon": "AppIconDragon",
+    "children": "AppIconChildren",
+    "qixi": "AppIconQixi",
+    "national": "AppIconNational",
+    "halloween": "AppIconHalloween",
+    "year2027": "AppIconYear2027",
   ]
 
   private func handleAppIconCall(

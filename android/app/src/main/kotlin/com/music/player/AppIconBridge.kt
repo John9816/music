@@ -25,6 +25,15 @@ object AppIconBridge {
         "christmas" to "MainActivityChristmas",
         "newyear" to "MainActivityNewYear",
         "birthday" to "MainActivityBirthday",
+        "valentine" to "MainActivityValentine",
+        "lantern" to "MainActivityLantern",
+        "april" to "MainActivityApril",
+        "dragon" to "MainActivityDragon",
+        "children" to "MainActivityChildren",
+        "qixi" to "MainActivityQixi",
+        "national" to "MainActivityNational",
+        "halloween" to "MainActivityHalloween",
+        "year2027" to "MainActivityYear2027",
     )
 
     fun register(flutterEngine: FlutterEngine, context: Context) {

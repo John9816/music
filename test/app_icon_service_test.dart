@@ -46,10 +46,38 @@ void main() {
       expect(FestivalCalendar.festivalForDate(DateTime(2026, 12, 19)), isNull);
       expect(FestivalCalendar.festivalForDate(DateTime(2026, 12, 27)), isNull);
       expect(FestivalCalendar.festivalForDate(DateTime(2026, 12, 31)),
-          AppIconChoice.newyear);
+          AppIconChoice.year2027);
       expect(FestivalCalendar.festivalForDate(DateTime(2027, 1, 3)),
+          AppIconChoice.year2027);
+      expect(FestivalCalendar.festivalForDate(DateTime(2027, 12, 31)),
           AppIconChoice.newyear);
       expect(FestivalCalendar.festivalForDate(DateTime(2027, 1, 4)), isNull);
+    });
+
+    test('新增 8 个节日窗口（元宵/端午/七夕农历 + 公历节日）', () {
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 3, 3)),
+          AppIconChoice.lantern);
+      expect(FestivalCalendar.festivalForDate(DateTime(2027, 2, 20)),
+          AppIconChoice.lantern);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 6, 19)),
+          AppIconChoice.dragon);
+      expect(FestivalCalendar.festivalForDate(DateTime(2028, 5, 28)),
+          AppIconChoice.dragon);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 8, 19)),
+          AppIconChoice.qixi);
+      expect(FestivalCalendar.festivalForDate(DateTime(2027, 8, 8)),
+          AppIconChoice.qixi);
+      expect(FestivalCalendar.festivalForDate(DateTime(2027, 2, 14)),
+          AppIconChoice.valentine);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 4, 1)),
+          AppIconChoice.april);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 6, 1)),
+          AppIconChoice.children);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 10, 1)),
+          AppIconChoice.national);
+      expect(FestivalCalendar.festivalForDate(DateTime(2026, 10, 31)),
+          AppIconChoice.halloween);
+      expect(AppIconChoice.values.length, 15);
     });
 
     test('平日无节日，生日永不自动', () {
