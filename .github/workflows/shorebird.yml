@@ -73,9 +73,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ inputs.platform }}" == "android" ]]; then
-            shorebird release android --artifact apk
+            shorebird release android --artifact apk --flutter-version=3.44.8
           else
-            shorebird release ios --no-codesign
+            shorebird release ios --no-codesign --flutter-version=3.44.8
           fi
 
       - name: Shorebird patch
@@ -89,7 +89,7 @@ jobs:
           if [[ -n "${{ inputs.release_version }}" ]]; then
             args+=(--release-version "${{ inputs.release_version }}")
           fi
-          shorebird patch "${{ inputs.platform }}" "${args[@]}"
+          shorebird patch "${{ inputs.platform }}" --flutter-version=3.44.8 "${args[@]}"
 
       - name: Upload release artifact
         if: inputs.action == 'release'
