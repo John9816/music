@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/theme/design_tokens.dart';
-import 'music_glass_surface.dart' show glassTierOf, GlassTier;
+import 'music_glass_surface.dart'
+    show GlassBackdrop, GlassRefractionProfile, glassTierOf, GlassTier;
 
 /// 顶部/底部系统栏图标的深浅，跟随当前页面底色。
 ///
@@ -245,8 +246,16 @@ class GSystemBarGlass extends StatelessWidget {
       background: base,
       child: useBlur
           ? ClipRect(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.compose(
+              // full 档真折射（边缘掰弯 + shader 内饱和/磨砂），
+              // reduced 或 shader 不可用时回退原毛玻璃+饱和矩阵。
+              child: GlassBackdrop(
+                tier: tier,
+                profile: GlassRefractionProfile.bar,
+                tint: base,
+                dark: dark,
+                strengthScale: strength,
+                saturation: dark ? 1.42 : 1.18,
+                fallbackFilter: ui.ImageFilter.compose(
                   outer: ui.ImageFilter.blur(
                     sigmaX: blurSigma,
                     sigmaY: blurSigma,

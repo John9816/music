@@ -83,8 +83,10 @@ void main() {
     expect(tester.getRect(viewport).bottom, tester.view.physicalSize.height,
         reason: 'Artwork can scroll behind the dock and system gesture area.');
     expect(tester.getRect(rail).bottom, tester.getRect(viewport).bottom);
+    // 整条系统栏玻璃 + 选中胶囊真折射，共两层 backdrop；未选中
+    // 胶囊不挂 backdrop，避免多份折射开销。
     expect(find.descendant(of: rail, matching: find.byType(BackdropFilter)),
-        findsOneWidget);
+        findsNWidgets(2));
     expect(find.byKey(const ValueKey('mobile-player-disc-shortcut')),
         findsNothing);
     for (final label in ['探索', '资料库', '我的']) {

@@ -3,9 +3,10 @@ import 'package:flutter/scheduler.dart';
 
 /// 液态玻璃的渲染档位。
 ///
-/// - [full]：BackdropFilter 毛玻璃 + 半透明 + 高光描边 + 透镜选中态。
-///   注意这是模糊+渐变光泽模拟，没有真折射（Flutter 无现成折射管线，
-///   liquid_glass_widgets 的 premium 档在 iOS 底栏上最接近）。
+/// - [full]：fragment shader 真折射（边缘掰弯背景，见
+///   widgets/glass_refraction.dart）+ 半透明 + 高光描边 + 透镜选中态；
+///   非 Impeller 平台或 shader 加载失败时自动回退毛玻璃。
+///   iOS 底栏仍走 liquid_glass_widgets 的 premium 档。
 /// - [reduced]：小半径模糊 + 更高不透明度，低端机/省电/帧率不稳时降级。
 /// - [opaque]：半透明纯色、无模糊（关液态玻璃、高对比度、无障碍导航）。
 enum GlassTier { full, reduced, opaque }

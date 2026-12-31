@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../../widgets/glass.dart';
@@ -67,8 +69,9 @@ class MobileNavigation extends StatelessWidget {
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        // 选中态透镜：缩放 + 渐变光泽胶囊模拟液态玻璃凸镜，
-                        // 无真折射；降级档只留平色，opaque 档不画。
+                        // 选中态透镜：full 档胶囊真折射（边缘掰弯底栏
+                        // 背景）+ 渐变光泽；降级档只留平色，opaque 不画。
+                        // 只有选中胶囊挂 backdrop，避免三份折射开销。
                         if (tier != GlassTier.opaque)
                           AnimatedScale(
                             duration: motion,
@@ -77,35 +80,24 @@ class MobileNavigation extends StatelessWidget {
                             child: AnimatedOpacity(
                               duration: motion,
                               opacity: index == selected ? 1 : 0,
-                              child: Container(
-                                width: 68,
-                                height: heightOf(context) - 7,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(999),
-                                  gradient: tier == GlassTier.full
-                                      ? LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Colors.white.withValues(
-                                                alpha: dark ? .20 : .55),
-                                            scheme.primary.withValues(
-                                                alpha: dark ? .22 : .14),
-                                            scheme.primary.withValues(
-                                                alpha: dark ? .10 : .07),
-                                          ],
-                                        )
-                                      : null,
-                                  color: tier == GlassTier.reduced
-                                      ? scheme.primary
-                                          .withValues(alpha: dark ? .18 : .12)
-                                      : null,
-                                  border: Border.all(
-                                    color: Colors.white
-                                        .withValues(alpha: dark ? .18 : .65),
-                                    width: .6,
-                                  ),
-                                ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: index != selected
+                                    ? _capsule(context, scheme, tier, dark)
+                                    : GlassBackdrop(
+                                        tier: tier,
+                                        profile: GlassRefractionProfile.capsule,
+                                        radius: 999,
+                                        tint: scheme.primary,
+                                        dark: dark,
+                                        fallbackFilter: ui.ImageFilter.blur(
+                                          sigmaX: 8,
+                                          sigmaY: 8,
+                                          tileMode: ui.TileMode.clamp,
+                                        ),
+                                        child: _capsule(
+                                            context, scheme, tier, dark),
+                                      ),
                               ),
                             ),
                           ),
@@ -190,6 +182,35 @@ class MobileNavigation extends StatelessWidget {
             ),
           ),
       ]),
+    );
+  }
+
+  Widget _capsule(
+      BuildContext context, ColorScheme scheme, GlassTier tier, bool dark) {
+    return Container(
+      width: 68,
+      height: heightOf(context) - 7,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        gradient: tier == GlassTier.full
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: dark ? .16 : .38),
+                  scheme.primary.withValues(alpha: dark ? .22 : .14),
+                  scheme.primary.withValues(alpha: dark ? .10 : .07),
+                ],
+              )
+            : null,
+        color: tier == GlassTier.reduced
+            ? scheme.primary.withValues(alpha: dark ? .18 : .12)
+            : null,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: dark ? .18 : .65),
+          width: .6,
+        ),
+      ),
     );
   }
 }
