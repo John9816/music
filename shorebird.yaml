@@ -1,10 +1,14 @@
-# Shorebird Code Push 配置。app_id 不是密钥，可入库。
-#
-# ⚠️ 下面的 app_id 是占位符：账号注册后在项目根目录跑 `shorebird init`
-# 会生成真实 app_id 并覆盖本文件。在那之前，普通 flutter build 构建
-# 不带 Shorebird 更新器，应用内热更新逻辑优雅降级为「未启用」，不崩。
-#
-# auto_update: false 表示不在启动时自动下载，改由
-# lib/core/services/shorebird_service.dart 驱动检查/下载/提示重启。
-app_id: 00000000-0000-0000-0000-000000000000
+# This file is used to configure the Shorebird updater used by your app.
+# Learn more at https://docs.shorebird.dev
+# This file does not contain any sensitive information and should be checked into version control.
+
+# Your app_id is the unique identifier assigned to your app.
+# It is used to identify your app when requesting patches from Shorebird's servers.
+# It is not a secret and can be shared publicly.
+app_id: 1cc3d19e-8eae-40d8-a89d-e6584b1ffa87
+
+# auto_update controls if Shorebird should automatically update in the background on launch.
+# If auto_update: false, you will need to use package:shorebird_code_push to trigger updates.
+# https://pub.dev/packages/shorebird_code_push
+# Uncomment the following line to disable automatic updates.
 auto_update: false
