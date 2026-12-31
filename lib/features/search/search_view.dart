@@ -1817,12 +1817,14 @@ class _BrowseCategorySpec {
     required this.colors,
     required this.asset,
     required this.icon,
+    this.subtitle = '',
   });
 
   final String name;
   final List<Color> colors;
   final String asset;
   final IconData icon;
+  final String subtitle;
 }
 
 const _browseCategories = <_BrowseCategorySpec>[
@@ -1910,6 +1912,62 @@ const _browseCategories = <_BrowseCategorySpec>[
     asset: 'assets/browse/romance.webp',
     icon: Icons.favorite_rounded,
   ),
+  _BrowseCategorySpec(
+    '古琴',
+    colors: [Color(0xFF2E3B33), Color(0xFF7FA08C), Color(0xFF1C2620)],
+    asset: 'assets/browse/guqin.webp',
+    icon: Icons.spa_rounded,
+    subtitle: '宋式清音',
+  ),
+  _BrowseCategorySpec(
+    '黑胶',
+    colors: [Color(0xFF2A1A0C), Color(0xFFB56713), Color(0xFF170D05)],
+    asset: 'assets/browse/vinyl.webp',
+    icon: Icons.album_rounded,
+    subtitle: '暖灯慢转',
+  ),
+  _BrowseCategorySpec(
+    '雨声',
+    colors: [Color(0xFF16232E), Color(0xFF3E6178), Color(0xFF0B141C)],
+    asset: 'assets/browse/rain.webp',
+    icon: Icons.umbrella_rounded,
+    subtitle: '江南夜雨',
+  ),
+  _BrowseCategorySpec(
+    '月夜',
+    colors: [Color(0xFF0A1B2E), Color(0xFF2C5A7A), Color(0xFF050F1A)],
+    asset: 'assets/browse/moon.webp',
+    icon: Icons.dark_mode_rounded,
+    subtitle: '湖月清辉',
+  ),
+  _BrowseCategorySpec(
+    '钢琴',
+    colors: [Color(0xFF4A3A28), Color(0xFFD9B380), Color(0xFF2C2115)],
+    asset: 'assets/browse/piano.webp',
+    icon: Icons.piano_rounded,
+    subtitle: '晨光琴键',
+  ),
+  _BrowseCategorySpec(
+    '吉他',
+    colors: [Color(0xFF2E4020), Color(0xFF7AA653), Color(0xFF1A2612)],
+    asset: 'assets/browse/guitar.webp',
+    icon: Icons.music_note_rounded,
+    subtitle: '窗边木香',
+  ),
+  _BrowseCategorySpec(
+    '爵士',
+    colors: [Color(0xFF331A08), Color(0xFFB5721E), Color(0xFF1D0E04)],
+    asset: 'assets/browse/jazz.webp',
+    icon: Icons.nightlife_rounded,
+    subtitle: '琥珀酒吧',
+  ),
+  _BrowseCategorySpec(
+    '电音',
+    colors: [Color(0xFF0B2A33), Color(0xFF7D3EB8), Color(0xFF120826)],
+    asset: 'assets/browse/electronic.webp',
+    icon: Icons.graphic_eq_rounded,
+    subtitle: '霓虹合成',
+  ),
 ];
 
 class _BrowseCategoryCard extends StatelessWidget {
@@ -1965,23 +2023,41 @@ class _BrowseCategoryCard extends StatelessWidget {
                   left: 12,
                   right: 12,
                   bottom: 10,
-                  child: Text(
-                    category.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      height: 1.2,
-                      fontWeight: FontWeight.w700,
-                      shadows: [
-                        Shadow(
-                          color: Color(0x66000000),
-                          blurRadius: 6,
-                          offset: Offset(0, 1),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        category.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          height: 1.2,
+                          fontWeight: FontWeight.w700,
+                          shadows: [
+                            Shadow(
+                              color: Color(0x66000000),
+                              blurRadius: 6,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                      if (category.subtitle.isNotEmpty)
+                        Text(
+                          category.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xD9FFFFFF),
+                            fontSize: 11.5,
+                            height: 1.25,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],

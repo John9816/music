@@ -51,6 +51,7 @@ flutter:
   uses-material-design: true
   shaders:
     - shaders/liquid_glass.frag
+    - shaders/artwork_stage.frag
   assets:
     - shorebird.yaml
     - assets/branding/app_icon.png

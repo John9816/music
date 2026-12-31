@@ -1,6 +1,8 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../widgets/async_cover.dart';
+import '../../widgets/artwork_stage.dart';
+import '../../widgets/music_glass_surface.dart' show glassTierOf;
 import 'package:provider/provider.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/settings/settings_controller.dart';
@@ -31,6 +33,7 @@ class ReferenceArtworkBackground extends StatelessWidget {
             radius: 0,
             memCacheWidth: 1536,
             memCacheHeight: 1536),
+        ArtworkStageBlur(tier: glassTierOf(context)),
         const DecoratedBox(
             decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -68,6 +71,7 @@ class ReferenceArtworkBackground extends StatelessWidget {
             radius: 0,
             memCacheWidth: 768,
             memCacheHeight: 1200),
+        ArtworkStageBlur(tier: glassTierOf(context)),
         const ColoredBox(color: Color(0x79000000)),
         const DecoratedBox(
             decoration: BoxDecoration(
