@@ -18,8 +18,9 @@ class RoamingWaveGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final resolved =
-        color ?? IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface;
+    final resolved = color ??
+        IconTheme.of(context).color ??
+        Theme.of(context).colorScheme.onSurface;
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(painter: _RoamingWavePainter(resolved)),
@@ -90,8 +91,9 @@ class LyricQuoteBubbleGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final resolved =
-        color ?? IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface;
+    final resolved = color ??
+        IconTheme.of(context).color ??
+        Theme.of(context).colorScheme.onSurface;
     return SizedBox.square(
       dimension: size,
       child: CustomPaint(painter: _LyricQuoteBubblePainter(resolved)),
@@ -176,25 +178,29 @@ class AudioOutputGlyph extends StatelessWidget {
   const AudioOutputGlyph({
     super.key,
     this.size = 24,
+    this.desktop = false,
     this.color,
   });
 
   final double size;
+  final bool desktop;
   final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    final resolved =
-        color ?? IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurface;
+    final resolved = color ??
+        IconTheme.of(context).color ??
+        Theme.of(context).colorScheme.onSurface;
     return SizedBox.square(
       dimension: size,
-      child: CustomPaint(painter: _AudioOutputPainter(resolved)),
+      child: CustomPaint(painter: _AudioOutputPainter(resolved, desktop)),
     );
   }
 }
 
 class _AudioOutputPainter extends CustomPainter {
-  const _AudioOutputPainter(this.color);
+  const _AudioOutputPainter(this.color, this.desktop);
+  final bool desktop;
   final Color color;
 
   @override
@@ -205,13 +211,14 @@ class _AudioOutputPainter extends CustomPainter {
     final stroke = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = (w * 0.075).clamp(1.5, 2.1)
+      ..strokeWidth = desktop ? w * .055 : (w * 0.075).clamp(1.5, 2.1)
       ..strokeCap = StrokeCap.round;
 
     // Three concentric arcs open at the bottom.
     const startAngle = math.pi * 0.74;
     const sweepAngle = math.pi * 1.52;
-    for (final factor in const [0.40, 0.27, 0.14]) {
+    for (final factor
+        in desktop ? const [.466, .348, .217] : const [0.40, 0.27, 0.14]) {
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: w * factor),
         startAngle,
@@ -223,9 +230,9 @@ class _AudioOutputPainter extends CustomPainter {
 
     // Solid upward-pointing triangle centered beneath the arcs.
     final tri = Path()
-      ..moveTo(w * 0.50, h * 0.61)
-      ..lineTo(w * 0.67, h * 0.86)
-      ..lineTo(w * 0.33, h * 0.86)
+      ..moveTo(w * 0.50, h * (desktop ? .52 : .61))
+      ..lineTo(w * (desktop ? .76 : .67), h * (desktop ? .98 : .86))
+      ..lineTo(w * (desktop ? .24 : .33), h * (desktop ? .98 : .86))
       ..close();
     canvas.drawPath(
       tri,
@@ -238,7 +245,7 @@ class _AudioOutputPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AudioOutputPainter oldDelegate) =>
-      oldDelegate.color != color;
+      oldDelegate.color != color || oldDelegate.desktop != desktop;
 }
 
 /// Miniature lossless waveform icon displayed inside the player quality pill.
@@ -254,8 +261,9 @@ class QualityWaveGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final resolved =
-        color ?? IconTheme.of(context).color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    final resolved = color ??
+        IconTheme.of(context).color ??
+        Theme.of(context).colorScheme.onSurfaceVariant;
     return SizedBox(
       width: size * 1.15,
       height: size,
@@ -273,16 +281,20 @@ class _QualityWavePainter extends CustomPainter {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.35
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final path = Path()
-      ..moveTo(size.width * 0.08, size.height * 0.56)
-      ..lineTo(size.width * 0.28, size.height * 0.24)
-      ..lineTo(size.width * 0.52, size.height * 0.78)
-      ..lineTo(size.width * 0.76, size.height * 0.22)
-      ..lineTo(size.width * 0.92, size.height * 0.56);
-    canvas.drawPath(path, paint);
+      ..strokeWidth = size.height * .075
+      ..strokeCap = StrokeCap.round;
+    final w = size.width, h = size.height;
+    // Three offset crests inside the compact desktop quality badge.
+    for (var i = 0; i < 3; i++) {
+      final x = w * (.04 + .14 * i);
+      final wave = Path()
+        ..moveTo(x, .5 * h)
+        ..cubicTo(
+            x + .14 * w, -.23 * h, x + .19 * w, .29 * h, x + .32 * w, .5 * h)
+        ..cubicTo(
+            x + .45 * w, .88 * h, x + .51 * w, 1.06 * h, x + .64 * w, .5 * h);
+      canvas.drawPath(wave, paint);
+    }
   }
 
   @override

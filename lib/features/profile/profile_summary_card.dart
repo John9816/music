@@ -11,10 +11,12 @@ class ProfileSummaryCard extends StatefulWidget {
   const ProfileSummaryCard(
       {super.key,
       required this.onTap,
+      this.compact = false,
       this.userApi,
       this.socialApi,
       this.onReport});
   final VoidCallback onTap;
+  final bool compact;
   final ValueChanged<Future<ListeningReport>>? onReport;
   final UserApi? userApi;
   final MusicSocialApi? socialApi;
@@ -24,14 +26,12 @@ class ProfileSummaryCard extends StatefulWidget {
 
 class _ProfileSummaryCardState extends State<ProfileSummaryCard>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _flow = AnimationController(
-      vsync: this, duration: const Duration(seconds: 3))
-    ..forward();
+  AnimationController? _animation;
   Offset _tilt = Offset.zero;
 
   @override
   void dispose() {
-    _flow.dispose();
+    _animation?.dispose();
     super.dispose();
   }
 
@@ -68,6 +68,7 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard>
     _songCount = null;
     _seconds = null;
     _failed = false;
+    _report = null;
     if (token == null) return;
     bool current() =>
         mounted &&
@@ -114,12 +115,43 @@ class _ProfileSummaryCardState extends State<ProfileSummaryCard>
               widget.onTap();
             }
           };
+    if (widget.compact) {
+      final hours = _seconds == null ? '—' : (_seconds! ~/ 3600).toString();
+      final tracks = _songCount?.toString() ?? '—';
+      return TextButton(
+        style: TextButton.styleFrom(
+          backgroundColor: scheme.onSurface.withValues(alpha: .05),
+          foregroundColor: scheme.onSurface,
+          visualDensity: VisualDensity.standard,
+          minimumSize: const Size(0,30),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        ),
+        onPressed: onTap,
+        child: Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(_failed ? '获取失败，点击重试' : '累计收听 $hours 小时 · $tracks 首',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            if (!_failed) ...[
+              SizedBox(height: 11, child: VerticalDivider(width: 1, thickness: .5, color: scheme.outlineVariant)),
+              const Text('听歌报告',style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              const Icon(Icons.chevron_right, size: 13),
+            ],
+          ],
+        ),
+      );
+    }
     final dark = scheme.brightness == Brightness.dark;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final flow = _animation ??= AnimationController(
+        vsync: this, duration: const Duration(seconds: 3))
+      ..forward();
     return AnimatedBuilder(
-      animation: _flow,
+      animation: flow,
       builder: (context, child) {
-        final t = reduceMotion ? .5 : _flow.value;
+        final t = reduceMotion ? .5 : flow.value;
         final begin = Alignment(-1 + 2 * t + _tilt.dx, -1 + _tilt.dy);
         final end = Alignment(1 - 2 * t - _tilt.dx, 1 - _tilt.dy);
         return Listener(

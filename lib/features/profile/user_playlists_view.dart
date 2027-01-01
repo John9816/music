@@ -2,7 +2,12 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../core/api/user_api.dart';
+import '../home/desktop_action_menu.dart';
+import '../home/desktop_navigation.dart';
+import '../playlists/desktop_collection.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../core/services/user_playlist_library.dart';
 import '../../widgets/async_cover.dart';
@@ -11,6 +16,8 @@ import '../../widgets/playlist_directory_app_bar.dart';
 import '../playlists/create_playlist_dialog.dart';
 import '../playlists/playlist_import_view.dart';
 import 'user_library_view.dart';
+
+part 'desktop_playlist_directory.dart';
 
 enum UserPlaylistFilter { all, owned, favorites }
 
@@ -38,6 +45,7 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
   bool _selectionMode = false;
   bool _mutating = false;
   bool _creating = false;
+  bool _startingPlayback = false;
 
   UserApi get _api => widget.api ?? UserApi();
 
@@ -93,7 +101,35 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     if (future != null) await future;
   }
 
+  Future<void> _playAll(_Playlist item) async {
+    final id = userPlaylistId(item);
+    final auth = context.read<AuthController>();
+    final token = auth.token;
+    final session = auth.sessionGeneration;
+    if (id == null || token == null || _startingPlayback) return;
+    _startingPlayback = true;
+    try {
+      final items = await _api.getUserPlaylistSongs(id, token);
+      if (!mounted || session != auth.sessionGeneration) return;
+      if (items.isEmpty) {
+        _message('歌单为空');
+        return;
+      }
+      await playDesktopCollection(context, items.map(itemToSong).toList());
+    } catch (_) {
+      if (mounted && session == auth.sessionGeneration) {
+        _message('歌单播放失败，请稍后重试');
+      }
+    } finally {
+      _startingPlayback = false;
+    }
+  }
+
   Future<void> _openImport() async {
+    if (usesDesktopNavigation(context)) {
+      await showDesktopPlaylistImport(context, api: _api);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const PlaylistImportView()),
     );
@@ -107,10 +143,7 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     final session = auth.sessionGeneration;
     setState(() => _creating = true);
     try {
-      final name = await showDialog<String>(
-        context: context,
-        builder: (_) => const CreatePlaylistDialog(),
-      );
+      final name = await showCreatePlaylistDialog(context);
       if (!mounted || name == null || session != auth.sessionGeneration) return;
       await _api.createPlaylist(name, null, token);
       if (!mounted || session != auth.sessionGeneration) return;
@@ -131,46 +164,28 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     final token = context.read<AuthController>().token;
     final id = userPlaylistId(playlist);
     if (token == null || id == null) return;
-    final source = playlist['source']?.toString().trim();
-    final sourceId = playlist['sourceId']?.toString().trim();
-    final canSync = source != null &&
-        source.isNotEmpty &&
-        source != 'local' &&
-        sourceId != null &&
-        sourceId.isNotEmpty;
-    final canDeleteItems = !UserApi.isFavoritePlaylist(playlist);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => UserLibraryView(
-          title: userPlaylistName(playlist),
-          coverUrl: userPlaylistCoverUrl(playlist),
-          kind: UserLibraryKind.playlist,
-          loader: () async {
-            final items = await _api.getUserPlaylistSongs(id, token);
-            return items.map(itemToSong).toList();
-          },
-          onRemove: canDeleteItems
-              ? (song) async {
-                  final itemId = song.libraryId;
-                  if (itemId == null || itemId.isEmpty) {
-                    throw StateError('歌单歌曲缺少记录 ID');
-                  }
-                  await _api.deleteUserPlaylistSong(id, itemId, token);
-                }
-              : null,
-          onSync: canSync
-              ? () async {
-                  await _api.syncPlaylist(id, token);
-                }
-              : null,
-        ),
-      ),
-    );
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => UserLibraryView.fromPlaylist(
+          api: _api, playlist: playlist, id: id, token: token),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     final future = _future;
+    if (usesDesktopNavigation(context) &&
+        widget.filter != UserPlaylistFilter.all) {
+      return _DesktopPlaylistDirectory(
+        filter: widget.filter,
+        future: future,
+        onRetry: _reload,
+        onOpen: _openPlaylist,
+        onPlay: _playAll,
+        onDelete: _deleteSingle,
+        onCreate: _creating ? null : _openCreatePlaylist,
+        onImport: _openImport,
+      );
+    }
     final mobile = MediaQuery.sizeOf(context).width < GBreakpoints.sidebar;
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
@@ -236,23 +251,28 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
                     if (mobile && widget.filter == UserPlaylistFilter.owned) {
                       return SingleChildScrollView(
                           padding: const EdgeInsets.fromLTRB(20, 79, 20, 24),
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                            Icon(CupertinoIcons.music_albums,
-                                size: 30,
-                                color: Theme.of(context).colorScheme.outline),
-                            const SizedBox(height: 14),
-                            const Text('还没有创建歌单',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 14, fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 10),
-                            Text('使用右上角的加号创建你的第一个歌单。',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    fontSize: 12,
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Icon(CupertinoIcons.music_albums,
+                                    size: 30,
                                     color:
-                                        Theme.of(context).colorScheme.outline)),
-                          ]));
+                                        Theme.of(context).colorScheme.outline),
+                                const SizedBox(height: 14),
+                                const Text('还没有创建歌单',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 10),
+                                Text('使用右上角的加号创建你的第一个歌单。',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .outline)),
+                              ]));
                     }
                     return GEmptyState(
                       icon: widget.filter == UserPlaylistFilter.favorites
@@ -558,6 +578,10 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     if (_mutating) return;
     final confirmed = await _confirmDelete(
       title: UserApi.isFavoritePlaylist(playlist) ? '取消收藏歌单？' : '删除歌单？',
+      confirmLabel:
+          UserApi.isFavoritePlaylist(playlist) && usesDesktopNavigation(context)
+              ? '取消收藏'
+              : '删除',
       content: UserApi.isFavoritePlaylist(playlist)
           ? '歌单会从收藏列表移除。'
           : '歌单及其中的歌曲会被永久删除。',
@@ -569,7 +593,9 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
     try {
       await _deleteOne(playlist, token);
       await _refresh();
-      if (mounted) _message('歌单已删除');
+      if (mounted) {
+        _message(UserApi.isFavoritePlaylist(playlist) ? '已取消收藏' : '歌单已删除');
+      }
     } catch (error) {
       if (mounted) _message('删除失败：$error');
     } finally {
@@ -580,25 +606,10 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
   Future<bool> _confirmDelete({
     required String title,
     required String content,
+    String confirmLabel = '删除',
   }) async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (dialogContext) => AlertDialog(
-            title: Text(title),
-            content: Text(content),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+    return confirmPlaylistAction(context,
+        title: title, content: content, confirmLabel: confirmLabel);
   }
 
   void _message(String text) {
@@ -630,7 +641,9 @@ class _UserPlaylistsViewState extends State<UserPlaylistsView> {
           : const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       leading: AsyncCover(
         url: userPlaylistCoverUrl(playlist),
-        size: compact ? 54 : (widget.filter == UserPlaylistFilter.favorites ? 60 : 48),
+        size: compact
+            ? 54
+            : (widget.filter == UserPlaylistFilter.favorites ? 60 : 48),
         radius: 8,
       ),
       title: Text(

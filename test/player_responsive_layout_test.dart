@@ -7,11 +7,17 @@ import 'package:duck_music/core/services/sleep_timer.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/player/mini_player.dart';
+import 'package:duck_music/features/player/karaoke_lyric_text.dart';
 import 'package:duck_music/features/player/player_view.dart';
+import 'package:duck_music/features/settings/lyric_settings_view.dart';
+import 'package:duck_music/widgets/glass.dart' show GProgressBar;
+import 'package:flutter/cupertino.dart'
+    show CupertinoActivityIndicator, CupertinoSlider;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -289,6 +295,355 @@ void main() {
 
   for (final platform in [
     TargetPlatform.macOS,
+    TargetPlatform.windows,
+  ]) {
+    testWidgets('${platform.name} full player opens beside the lyrics',
+        (tester) async {
+      await _pumpPlayer(tester, const Size(1280, 800), platform: platform);
+
+      final cover = find.byKey(const ValueKey('desktop-player-artwork'));
+      final lyrics = find.byKey(const ValueKey('desktop-immersive-lyrics'));
+      final queue = find.byKey(const ValueKey('desktop-full-queue'));
+      expect(tester.getSize(cover), const Size.square(314));
+      expect(tester.getTopLeft(cover), const Offset(163, 93));
+      expect(tester.getTopLeft(lyrics).dx, 640);
+      expect(find.text('正在播放的歌词'), findsOneWidget);
+      expect(find.byTooltip('歌词设置').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('分享歌词卡片').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      expect(lyrics, findsNothing);
+      expect(queue, findsOneWidget);
+      expect(tester.getTopLeft(queue).dx, 640);
+      expect(find.text('第二首测试歌曲').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('第二首测试歌曲').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('暂停'), findsOneWidget);
+      await tester.tap(find.byTooltip('歌词'));
+      await tester.pumpAndSettle();
+      expect(queue, findsNothing);
+      expect(lyrics, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'desktop timeline, centered artwork and returning queue follow the reference',
+      (tester) async {
+    final player = await _pumpPlayer(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS);
+    final cover = find.byKey(const ValueKey('desktop-player-artwork'));
+    final lyrics = find.byKey(const ValueKey('desktop-immersive-lyrics'));
+    final progress = find.byKey(const ValueKey('desktop-track-progress'));
+    final badge = find.byKey(const ValueKey('desktop-quality-badge'));
+    final end = find.byKey(const ValueKey('desktop-time-remaining'));
+    expect(tester.getSize(progress).width, 424);
+    expect(tester.getCenter(progress), const Offset(320, 559));
+    expect(tester.getCenter(badge).dx, 320);
+    expect(tester.getTopRight(end).dx, 532);
+    expect(find.text('-3:00'), findsOneWidget);
+    expect(tester.getCenter(find.byTooltip('播放')).dy, closeTo(645, 2));
+    expect(
+        tester
+            .getCenter(find.byKey(const ValueKey('desktop-player-volume')))
+            .dy,
+        closeTo(708, 2));
+    expect(tester.getCenter(find.byTooltip('播放队列')), const Offset(400, 754));
+    expect(tester.getTopLeft(find.text('正在播放的歌词')).dx, 690);
+    expect(tester.getCenter(find.text('正在播放的歌词')).dy, closeTo(294, 2));
+    await tester.tap(find.byTooltip('歌词'));
+    await tester.pumpAndSettle();
+    expect(lyrics, findsNothing);
+    expect(tester.getCenter(cover), const Offset(640, 250));
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(cover), const Offset(320, 250));
+    expect(find.text('播放队列'), findsOneWidget);
+    expect(find.byTooltip('拖动调整顺序'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(cover), const Offset(640, 250));
+    await tester.tap(find.byTooltip('歌词'));
+    await tester.pumpAndSettle();
+    expect(lyrics, findsOneWidget);
+    await player.playAt(1);
+    await player.setDesktopLoop(LoopMode.off);
+    await tester.pumpAndSettle();
+    final next = find.ancestor(
+        of: find.byTooltip('下一首'), matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(next.first).onPressed, isNull);
+  });
+
+  testWidgets('desktop mini and full player share ticks and keyboard seeks',
+      (tester) async {
+    final player = await _pumpPlayer(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS, miniWidth: 920, floating: true);
+    await player.seek(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('0:10'), findsOneWidget);
+    expect(tester.widget<GProgressBar>(find.byType(GProgressBar)).position,
+        const Duration(seconds: 10));
+    await tester.tap(find.text('第一首测试歌曲'));
+    await tester.pumpAndSettle();
+    final cover = find.byKey(const ValueKey('desktop-player-artwork'));
+    final bar = find.byKey(const ValueKey('desktop-track-progress'));
+    expect(tester.getSize(cover), const Size.square(314));
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(player.playing, isTrue);
+    expect(tester.getSize(cover), const Size.square(424));
+    expect(tester.getCenter(bar), const Offset(320, 559));
+    await player.seek(const Duration(seconds: 62));
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<GProgressBar>(bar).position, const Duration(seconds: 62));
+    expect(find.text('-2:58'), findsOneWidget);
+    expect(tester.getCenter(find.text('正在播放的歌词')).dy, closeTo(294, 2));
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(player.playing, isFalse);
+    expect(tester.getCenter(find.text('一行用于检查布局的歌词')).dy, closeTo(294, 2));
+    expect(tester.getCenter(bar), const Offset(320, 559));
+    expect(tester.getSize(cover), const Size.square(314));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cover, findsNothing);
+    expect(find.text('0:57'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'desktop word highlight survives pause and obeys live preferences',
+      (tester) async {
+    final player = await _pumpPlayer(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS);
+    player.updateLyrics(
+        '[59700,1800](59700,700,0)南(60400,1100,0)风\n[64000,500](64000,500,0)云',
+        waiting: false);
+    await tester.pumpAndSettle();
+    final karaoke = find.byType(KaraokeLyricText);
+    expect(karaoke, findsOneWidget);
+    final settings = tester.element(karaoke).read<SettingsController>();
+    await settings.setPreferWordLyrics(false);
+    await tester.pumpAndSettle();
+    expect(karaoke, findsNothing);
+    expect(find.text('南风'), findsOneWidget);
+    await settings.setPreferWordLyrics(true);
+    await tester.pumpAndSettle();
+    expect(karaoke, findsOneWidget);
+    player.updateLyrics('静态第一行\n静态第二行', waiting: false);
+    await tester.pumpAndSettle();
+    expect(find.text('静态第二行'), findsOneWidget);
+    expect(karaoke, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop lyric loading and timing changes work while paused',
+      (tester) async {
+    final player = await _pumpPlayer(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS);
+    player.updateLyrics('', waiting: true);
+    await tester.pump();
+    expect(tester.getCenter(find.byType(CupertinoActivityIndicator)),
+        const Offset(928, 400));
+    final tools = find.byKey(const ValueKey('desktop-lyric-tools'));
+    expect(tools, findsNothing);
+    expect(find.text('暂无歌词'), findsNothing);
+    player.updateLyrics('', waiting: false);
+    await tester.pumpAndSettle();
+    expect(find.text('暂无歌词'), findsOneWidget);
+    expect(tester.getRect(tools), const Rect.fromLTWH(1109, 670, 75, 34));
+    player.updateLyrics('[00:00.00]第一行\n[01:00.50]第二行\n[01:15.00]第三行',
+        waiting: false);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('第一行')).dy, closeTo(294, 2));
+    final edits = PlayerLyrics.forSong(player.current!);
+    edits.change(() => edits.steps = 1);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('第二行')).dy, closeTo(294, 2));
+    await tester.tap(find.text('第三行'));
+    await tester.pumpAndSettle();
+    expect(player.position, const Duration(milliseconds: 74500));
+    expect(tester.getCenter(find.text('第三行')).dy, closeTo(294, 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'desktop player panels expose audio details and reversible lyric edits',
+      (tester) async {
+    await _pumpPlayer(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS, dark: false);
+    final settings =
+        tester.element(find.byType(PlayerView)).read<SettingsController>();
+    await tester.tap(find.byTooltip('音频详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('音频流详情'), findsOneWidget);
+    expect(find.text('红源'), findsOneWidget);
+    await tester.tap(find.text('智能衔接（AutoMix）'));
+    await tester.pumpAndSettle();
+    expect(settings.autoMix, isTrue);
+    await tester.tap(find.byTooltip('关闭音频详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放与声音'), findsOneWidget);
+    await tester.tap(find.text('歌词设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('歌词预览'), findsOneWidget);
+    final scale = find.byType(CupertinoSlider);
+    expect(tester.widget<CupertinoSlider>(scale).value, .5);
+    for (final (value, size) in [
+      (0.0, 20),
+      (.25, 24),
+      (.5, 28),
+      (.75, 34),
+      (1.0, 40)
+    ]) {
+      tester.widget<CupertinoSlider>(scale).onChanged!(value);
+      await tester.pumpAndSettle();
+      expect(settings.lyricFontSize, size);
+      expect(tester.widget<CupertinoSlider>(scale).value, value);
+    }
+    await tester.tap(find.text('大'));
+    await tester.pumpAndSettle();
+    expect(settings.lyricFontSize, 34);
+    await tester.tap(find.text('+ 提前 0.5s'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.5 秒'), findsOneWidget);
+    await tester.tap(find.text('0.5 秒'));
+    await tester.pumpAndSettle();
+    expect(find.text('0.0 秒'), findsOneWidget);
+    await tester.tap(find.text('恢复默认显示'));
+    await tester.pumpAndSettle();
+    expect(settings.lyricFontSize, 28);
+    await tester.tap(find.byTooltip('关闭歌词设置'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop panels fit large text and retire on track change',
+      (tester) async {
+    final player = await _pumpPlayer(tester, const Size(840, 600),
+        platform: TargetPlatform.macOS, textScale: 2);
+    for (final title in ['音频详情', '歌词设置', '更多']) {
+      await tester.ensureVisible(find.byTooltip(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(title));
+      await tester.pumpAndSettle();
+      final key = ValueKey(
+          'desktop-sheet-${title == '更多' ? player.current!.name : title}');
+      expect(find.byKey(key), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await player.playAt(1 - player.queueIndex);
+      await tester.pumpAndSettle();
+      expect(find.byKey(key), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('desktop queue locates the track and keeps independent modes',
+      (tester) async {
+    final player = await _pumpPlayer(
+      tester,
+      const Size(840, 600),
+      platform: TargetPlatform.macOS,
+      textScale: 2,
+      queueLength: 40,
+      initialIndex: 30,
+      dark: false,
+    );
+    await tester.ensureVisible(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('播放队列'));
+    await tester.pumpAndSettle();
+
+    final queue = find.byKey(const ValueKey('desktop-full-queue'));
+    final currentTrack =
+        find.descendant(of: queue, matching: find.text('测试歌曲 30'));
+    expect(currentTrack.hitTestable(), findsNothing);
+    await tester.tap(find.byTooltip('定位当前播放歌曲'));
+    await tester.pumpAndSettle();
+    expect(currentTrack.hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('顺序播放'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<bool>, '随机播放'));
+    await tester.pumpAndSettle();
+    expect(player.shuffle, isTrue);
+    expect(player.loopMode, LoopMode.all);
+    await tester.tap(find.byTooltip('列表循环'));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.widgetWithText(CheckedPopupMenuItem<LoopMode>, '不循环'));
+    await tester.pumpAndSettle();
+    expect(player.shuffle, isTrue);
+    expect(player.loopMode, LoopMode.off);
+
+    await tester.tap(find.byTooltip('清空播放队列'));
+    await tester.pumpAndSettle();
+    expect(find.text('当前播放也会停止。'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(player.queue.length, 40);
+    expect(currentTrack.hitTestable(), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清空播放队列'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空'));
+    await tester.pumpAndSettle();
+    expect(player.queue, isEmpty);
+    expect(player.clearedSavedPlayback, isTrue);
+    expect(find.text('暂无播放'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing the desktop player restores its fullscreen window',
+      (tester) async {
+    const window = MethodChannel('duckmusic/window');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var fullscreen = false;
+    final transitions = <bool>[];
+    messenger.setMockMethodCallHandler(window, (call) async {
+      switch (call.method) {
+        case 'isFullScreen':
+          return fullscreen;
+        case 'setFullScreen':
+          fullscreen = call.arguments as bool;
+          transitions.add(fullscreen);
+          return true;
+        default:
+          throw MissingPluginException();
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+
+    await _pumpPlayer(
+      tester,
+      const Size(1280, 800),
+      platform: TargetPlatform.windows,
+      openPlayerFromRoute: true,
+    );
+    await tester.tap(find.byTooltip('全屏'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('退出全屏'), findsOneWidget);
+    await tester.tap(find.byTooltip('退出全屏'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('全屏'), findsOneWidget);
+    await tester.tap(find.byTooltip('全屏'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('关闭播放器'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('desktop-full-player')), findsNothing);
+    expect(find.text('打开播放器'), findsOneWidget);
+    expect(transitions, [true, false, true, false]);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final platform in [
+    TargetPlatform.macOS,
     TargetPlatform.android,
     TargetPlatform.iOS,
   ]) {
@@ -343,19 +698,25 @@ void _expectVisibleTargets(
   }
 }
 
-Future<void> _pumpPlayer(
+Future<_ResponsivePlayer> _pumpPlayer(
   WidgetTester tester,
   Size size, {
   double textScale = 1,
   double? miniWidth,
+  bool floating = false,
   TargetPlatform platform = TargetPlatform.android,
+  int queueLength = 2,
+  int initialIndex = 0,
+  bool dark = true,
+  bool openPlayerFromRoute = false,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(tester.view.resetPhysicalSize);
   final settings = SettingsController();
-  final player = _ResponsivePlayer(settings);
+  final player = _ResponsivePlayer(settings,
+      queueLength: queueLength, initialIndex: initialIndex);
   final auth = AuthController();
   final timer = SleepTimer();
   addTearDown(settings.dispose);
@@ -372,7 +733,9 @@ Future<void> _pumpPlayer(
         ChangeNotifierProvider<SleepTimer>.value(value: timer),
       ],
       child: MaterialApp(
-        theme: AppTheme.byId('dark').data.copyWith(platform: platform),
+        theme: AppTheme.byId(dark ? 'dark' : 'light')
+            .data
+            .copyWith(platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             padding: const EdgeInsets.only(top: 24, bottom: 24),
@@ -381,37 +744,98 @@ Future<void> _pumpPlayer(
           ),
           child: child!,
         ),
-        home: miniWidth == null
-            ? const PlayerView()
-            : Scaffold(
-                body: Center(
-                  child: SizedBox(
-                    width: miniWidth,
-                    child: const MiniPlayer(sidebarWidth: 264),
+        home: openPlayerFromRoute
+            ? Scaffold(
+                body: Builder(builder: (context) {
+                  return TextButton(
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(builder: (_) => const PlayerView()),
+                    ),
+                    child: const Text('打开播放器'),
+                  );
+                }),
+              )
+            : miniWidth == null
+                ? const PlayerView()
+                : Scaffold(
+                    body: Center(
+                      child: SizedBox(
+                        width: miniWidth,
+                        child: MiniPlayer(
+                            sidebarWidth: 264, floatingDesktop: floating),
+                      ),
+                    ),
                   ),
-                ),
-              ),
       ),
     ),
   );
   await tester.pumpAndSettle();
+  if (openPlayerFromRoute) {
+    await tester.tap(find.text('打开播放器'));
+    await tester.pumpAndSettle();
+  }
+  return player;
 }
 
 // Native audio is outside a widget test; the UI still uses its real controls,
 // subscriptions, routes, and queue while these deterministic tracks are played.
 class _ResponsivePlayer extends PlayerController {
-  _ResponsivePlayer(SettingsController settings) : super(settings: settings);
+  _ResponsivePlayer(
+    SettingsController settings, {
+    required int queueLength,
+    required int initialIndex,
+  })  : _songs = [
+          _song('first', '第一首测试歌曲'),
+          _song('second', '第二首测试歌曲'),
+          for (var i = 2; i < queueLength; i++) _song('$i', '测试歌曲 $i'),
+        ],
+        _index = initialIndex,
+        super(settings: settings);
 
-  static final _songs = [
-    _song('first', '第一首测试歌曲'),
-    _song('second', '第二首测试歌曲'),
-  ];
-  int _index = 0;
+  List<Song> _songs;
+  int _index;
   bool _playing = false;
   Duration _position = const Duration(minutes: 1);
   final _positions = StreamController<Duration>.broadcast();
   double _volume = 1;
   Completer<void>? volumeGate;
+  bool _shuffle = false;
+  LoopMode _loop = LoopMode.all;
+  bool clearedSavedPlayback = false;
+
+  @override
+  bool get shuffle => _shuffle;
+
+  @override
+  LoopMode get loopMode => _loop;
+
+  @override
+  Future<void> setDesktopShuffle(bool enabled) async {
+    _shuffle = enabled;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setDesktopLoop(LoopMode mode) async {
+    _loop = mode;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> stopAndClear({bool clearSavedPlayback = false}) async {
+    clearedSavedPlayback = clearSavedPlayback;
+    _songs = const [];
+    _index = -1;
+    _playing = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> playAt(int index) async {
+    _index = index;
+    _playing = true;
+    notifyListeners();
+  }
 
   @override
   double get volume => _volume;
@@ -424,7 +848,7 @@ class _ResponsivePlayer extends PlayerController {
   }
 
   @override
-  Song get current => _songs[_index];
+  Song? get current => _index < 0 ? null : _songs[_index];
 
   @override
   List<Song> get queue => _songs;
@@ -444,8 +868,17 @@ class _ResponsivePlayer extends PlayerController {
   @override
   Duration get duration => const Duration(minutes: 4);
 
+  String _text = '[00:00.00]一行用于检查布局的歌词\n[01:00.00]正在播放的歌词';
+  bool _waiting = false;
   @override
-  String get lyric => '[00:00.00]一行用于检查布局的歌词\n[01:00.00]正在播放的歌词';
+  bool get lyricLoading => _waiting;
+  @override
+  String get lyric => _text;
+  void updateLyrics(String text, {required bool waiting}) {
+    _waiting = waiting;
+    _text = text;
+    notifyListeners();
+  }
 
   @override
   Future<void> togglePlay() async {

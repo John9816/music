@@ -1,3 +1,6 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../settings/settings_controller.dart';
 import '../models/song.dart';
 import '../services/user_playlist_library.dart';
 import 'api_client.dart';
@@ -191,13 +194,51 @@ class UserApi {
     Song song,
     String token,
   ) async {
+    await addSongsToPlaylist(playlistId, [song], token, isCurrent: () => true);
+  }
+
+  /// The server accepts one track per request. Refresh the library once, even
+  /// if the user switches accounts or a request fails partway through.
+  Future<void> addSongsToPlaylist(
+    String playlistId,
+    List<Song> songs,
+    String token, {
+    required bool Function() isCurrent,
+    void Function(int count)? onProgress,
+  }) async {
     final id = Uri.encodeComponent(playlistId);
-    await _client.postJson(
-      'api/user/music/playlists/$id/items',
-      body: _songBody(song),
-      headers: {'Authorization': 'Bearer $token'},
-    );
-    UserPlaylistLibrary.instance.markChanged();
+    var saved = 0;
+    final order = await _PlaylistOrder.read(id);
+    final newIds = <String>[];
+    // The server returns the existing row for a duplicate. Snapshot its IDs
+    // only for top insertion so a repeated add never moves an old track.
+    Set<String>? before;
+    if (order?.insertAtTop == true && isCurrent()) {
+      try {
+        before = (await getUserPlaylistSongs(playlistId, token))
+            .map((row) => row['id'].toString())
+            .toSet();
+      } on Exception {/* A failed lookup still allows normal appends. */}
+    }
+    try {
+      for (final song in songs) {
+        if (!isCurrent()) return;
+        final item = await _client.postJson(
+          'api/user/music/playlists/$id/items',
+          body: _songBody(song),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        final itemId = item['id']?.toString();
+        if (before != null && itemId != null && before.add(itemId)) {
+          newIds.add(itemId);
+        }
+        saved++;
+        onProgress?.call(saved);
+      }
+    } finally {
+      if (newIds.isNotEmpty) await order?.prepend(newIds);
+      if (saved > 0) UserPlaylistLibrary.instance.markChanged();
+    }
   }
 
   /// 获取用户歌单中的歌曲。
@@ -207,6 +248,7 @@ class UserApi {
     const pageSize = 100;
     const maxPages = 50;
     final result = <Map<String, dynamic>>[];
+    final order = await _PlaylistOrder.read(Uri.encodeComponent(playlistId));
     final path = 'api/user/music/playlists/'
         '${Uri.encodeComponent(playlistId)}';
 
@@ -226,7 +268,7 @@ class UserApi {
       if (items.isEmpty || items.length < pageSize) break;
       if (total != null && result.length >= total) break;
     }
-    return result;
+    return order?.apply(result) ?? result;
   }
 
   Map<String, dynamic> _songBody(Song s) => {
@@ -270,5 +312,51 @@ class UserApi {
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
+  }
+}
+
+// The playlist endpoint can append but cannot reorder. Store only server
+// row IDs, scoped to the account. Removed or resynced rows no longer match.
+class _PlaylistOrder {
+  _PlaylistOrder(this.prefs, this.key);
+  final SharedPreferences prefs;
+  final String key;
+  bool get insertAtTop =>
+      prefs.get(SettingsController.addNewSongsAtTopKey) == true;
+
+  static Future<_PlaylistOrder?> read(String id) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final user = prefs.getString('auth_user_id');
+      if (user == null || user.isEmpty) return null;
+      return _PlaylistOrder(
+          prefs, 'playlist.front.${Uri.encodeComponent(user)}.$id');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<String> get ids {
+    final raw = prefs.get(key);
+    return raw is List ? raw.whereType<String>().toList() : const [];
+  }
+
+  Future<void> prepend(List<String> added) async {
+    try {
+      await prefs.setStringList(key, {...added, ...ids}.take(5000).toList());
+    } on Exception {/* The remote add has already succeeded. */}
+  }
+
+  List<Map<String, dynamic>> apply(List<Map<String, dynamic>> rows) {
+    final front = ids;
+    if (front.isEmpty) return rows;
+    final byId = {for (final row in rows) row['id'].toString(): row};
+    final pinned = front.toSet();
+    return [
+      for (final id in pinned)
+        if (byId[id] case final row?) row,
+      for (final row in rows)
+        if (!pinned.contains(row['id'].toString())) row,
+    ];
   }
 }

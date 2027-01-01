@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/api/music_social_api.dart';
@@ -8,6 +9,11 @@ import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/async_cover.dart';
 import '../../core/api/api_client.dart';
 import '../settings/listening_ranking_view.dart';
+
+import '../../core/player/player_controller.dart';
+import '../home/desktop_navigation.dart';
+
+part 'desktop_listening_report.dart';
 
 class ListeningReport {
   ListeningReport(List<Map<String, dynamic>> rows, this.time) {
@@ -89,7 +95,9 @@ class ListeningReportView extends StatefulWidget {
       {super.key,
       required this.initial,
       required this.owner,
-      required this.session});
+      required this.session,
+      this.embedded = false});
+  final bool embedded;
   final Future<ListeningReport> initial;
   final AuthController owner;
   final int session;
@@ -142,28 +150,31 @@ class _ListeningReportViewState extends State<ListeningReportView> {
   @override
   Widget build(BuildContext context) {
     final ok = current(context.watch<AuthController>());
+    final body = !ok
+        ? const Center(child: Text('登录状态已变化，请重新打开报告'))
+        : FutureBuilder<ListeningReport>(
+            future: data,
+            builder: (_, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (!snap.hasData) {
+                return Center(
+                    child: TextButton(
+                        onPressed: reload, child: const Text('报告加载失败，点击重试')));
+              }
+              if (widget.embedded) {
+                return _DesktopReport(report: snap.requireData);
+              }
+              return RefreshIndicator(
+                  onRefresh: reload,
+                  child: _content(context, snap.requireData));
+            });
+    if (widget.embedded) return body;
     return Scaffold(
         body: SizedBox.expand(
             child: Stack(children: [
-      Positioned.fill(
-          child: !ok
-              ? const Center(child: Text('登录状态已变化，请重新打开报告'))
-              : FutureBuilder<ListeningReport>(
-                  future: data,
-                  builder: (_, snap) {
-                    if (snap.connectionState != ConnectionState.done) {
-                      return const Center(child: CircularProgressIndicator());
-                    }
-                    if (!snap.hasData) {
-                      return Center(
-                          child: TextButton(
-                              onPressed: reload,
-                              child: const Text('报告加载失败，点击重试')));
-                    }
-                    return RefreshIndicator(
-                        onRefresh: reload,
-                        child: _content(context, snap.requireData));
-                  })),
+      Positioned.fill(child: body),
       MobilePageToolbar(
           title: '听歌数据报告',
           scrollController: _scroll,

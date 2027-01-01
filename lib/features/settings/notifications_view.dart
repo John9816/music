@@ -10,7 +10,8 @@ import '../../core/auth/auth_controller.dart';
 import '../../widgets/glass.dart';
 
 class NotificationsView extends StatefulWidget {
-  const NotificationsView({super.key, this.api});
+  const NotificationsView({super.key, this.embedded = false, this.api});
+  final bool embedded;
   final NotificationApi? api;
 
   @override
@@ -256,7 +257,10 @@ class _NotificationsViewState extends State<NotificationsView> {
     ];
     if (phone) return PhoneSettingsPage(title: '通知', children: children);
     return Scaffold(
-        appBar: GAppBar(title: '通知', onBack: () => Navigator.maybePop(context)),
+        backgroundColor: widget.embedded ? Colors.transparent : null,
+        appBar: widget.embedded
+            ? null
+            : GAppBar(title: '通知', onBack: () => Navigator.maybePop(context)),
         body: ListView(padding: const EdgeInsets.all(18), children: children));
   }
 

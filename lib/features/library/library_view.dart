@@ -10,12 +10,15 @@ import '../../core/services/song_download_service.dart';
 import '../../core/services/user_playlist_library.dart';
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
+import '../../core/settings/settings_controller.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
+import '../discover/desktop_browse_widgets.dart';
+import '../home/desktop_navigation.dart';
 import '../playlists/create_playlist_dialog.dart';
 import '../playlists/playlist_import_view.dart';
 import '../profile/user_playlists_view.dart';
@@ -40,10 +43,10 @@ class LibraryView extends StatefulWidget {
   final SongDownloadService? downloadService;
 
   @override
-  State<LibraryView> createState() => _LibraryViewState();
+  LibraryViewState createState() => LibraryViewState();
 }
 
-class _LibraryViewState extends State<LibraryView> {
+class LibraryViewState extends State<LibraryView> {
   late final UserApi _api = widget.api ?? UserApi();
   late final SongDownloadService _downloads =
       widget.downloadService ?? SongDownloadService.instance;
@@ -55,6 +58,9 @@ class _LibraryViewState extends State<LibraryView> {
   int _requestVersion = 0;
   bool _downloadsReady = false;
   bool _creating = false;
+  UserPlaylistFilter? _desktopFilter;
+
+  Future<void> createPlaylist() => _openCreatePlaylist();
 
   /// 页面主滚动容器；悬浮顶栏按它的偏移决定底色与标题的显隐。
   final ScrollController _pageScroll = ScrollController();
@@ -89,6 +95,7 @@ class _LibraryViewState extends State<LibraryView> {
     if (!mounted || _lastSessionGeneration == _auth.sessionGeneration) return;
     _lastSessionGeneration = _auth.sessionGeneration;
     _lastData = null;
+    _desktopFilter = null;
     _sessionVersion++;
     unawaited(_refresh());
   }
@@ -152,10 +159,7 @@ class _LibraryViewState extends State<LibraryView> {
     try {
       if (!await _ensureSignedIn() || !mounted) return;
       final session = _auth.sessionGeneration;
-      final name = await showDialog<String>(
-        context: context,
-        builder: (_) => const CreatePlaylistDialog(),
-      );
+      final name = await showCreatePlaylistDialog(context);
       final token = _auth.token;
       if (name == null ||
           name.isEmpty ||
@@ -199,32 +203,9 @@ class _LibraryViewState extends State<LibraryView> {
     final token = _auth.token;
     final id = userPlaylistId(playlist);
     if (token == null || id == null) return;
-    final source = playlist['source']?.toString().trim();
-    final sourceId = playlist['sourceId']?.toString().trim();
-    final canSync = source != null &&
-        source != 'local' &&
-        source.isNotEmpty &&
-        sourceId != null &&
-        sourceId.isNotEmpty;
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => UserLibraryView(
-        title: userPlaylistName(playlist),
-        coverUrl: userPlaylistCoverUrl(playlist),
-        loader: () async {
-          final items = await _api.getUserPlaylistSongs(id, token);
-          return items.map(itemToSong).toList();
-        },
-        onSync: canSync ? () => _api.syncPlaylist(id, token) : null,
-        onRemove: UserApi.isFavoritePlaylist(playlist)
-            ? null
-            : (song) async {
-                final recordId = song.libraryId;
-                if (recordId == null || recordId.isEmpty) {
-                  throw StateError('歌曲记录暂不可用，请刷新歌单');
-                }
-                await _api.deleteUserPlaylistSong(id, recordId, token);
-              },
-      ),
+      builder: (_) => UserLibraryView.fromPlaylist(
+          api: _api, playlist: playlist, id: id, token: token),
     ));
   }
 
@@ -235,8 +216,130 @@ class _LibraryViewState extends State<LibraryView> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Widget _buildDesktop(BuildContext context) {
+    return Material(
+      color: desktopPageColor(context),
+      child: FutureBuilder<_LibraryData>(
+        key: ValueKey(_sessionVersion),
+        future: _future,
+        builder: (context, snapshot) {
+          final data = _auth.isLoggedIn ? snapshot.data ?? _lastData : null;
+          final visible = (data?.playlists ?? [])
+              .where((playlist) =>
+                  userPlaylistId(playlist) != null &&
+                  switch (_desktopFilter) {
+                    UserPlaylistFilter.owned =>
+                      UserApi.isOwnedPlaylist(playlist),
+                    UserPlaylistFilter.favorites =>
+                      UserApi.isFavoritePlaylist(playlist),
+                    _ => true,
+                  })
+              .toList();
+          return CustomScrollView(
+            key: const PageStorageKey('desktop-library'),
+            controller: _pageScroll,
+            slivers: [
+              SliverToBoxAdapter(
+                  child: Padding(
+                padding: const EdgeInsets.fromLTRB(48, 14, 48, 12),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 12,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('最近添加',
+                        style: TextStyle(
+                            fontSize: 21,
+                            height: 1.2,
+                            fontWeight: FontWeight.w800)),
+                    _LibraryFilters(
+                        selected: _desktopFilter,
+                        onSelect: (value) =>
+                            setState(() => _desktopFilter = value)),
+                  ],
+                ),
+              )),
+              if (snapshot.hasError)
+                SliverToBoxAdapter(
+                    child: Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 0, 28, 16),
+                  child: _LibraryNotice(
+                    title: '资料库加载失败',
+                    detail: data == null ? '请检查网络连接后重试' : '已保留上次加载的内容，请重试更新',
+                    action: '重试',
+                    onTap: _refresh,
+                  ),
+                )),
+              if (!_auth.isLoggedIn)
+                SliverToBoxAdapter(
+                    child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: _LibraryNotice(
+                    title: '登录后同步你的音乐',
+                    detail: '在不同设备上查看收藏、歌单与播放历史',
+                    action: '去登录',
+                    onTap: _ensureSignedIn,
+                  ),
+                ))
+              else if (data == null &&
+                  snapshot.connectionState == ConnectionState.waiting)
+                const SliverToBoxAdapter(
+                    child:
+                        SizedBox(height: 120, child: Center(child: GLoading())))
+              else if (visible.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 48),
+                  sliver: SliverLayoutBuilder(builder: (context, constraints) {
+                    final columns = ((constraints.crossAxisExtent + 12) / 170)
+                        .floor()
+                        .clamp(1, 5);
+                    final width =
+                        (constraints.crossAxisExtent - (columns - 1) * 12) /
+                            columns;
+                    return SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 20,
+                        mainAxisExtent: width +
+                            12 +
+                            MediaQuery.textScalerOf(context).scale(14) * 3.8,
+                      ),
+                      itemCount: visible.length,
+                      itemBuilder: (_, index) {
+                        final playlist = visible[index];
+                        return DesktopBrowseCoverCard(
+                          title: userPlaylistName(playlist),
+                          coverUrl: userPlaylistCoverUrl(playlist),
+                          subtitle: UserApi.isFavoritePlaylist(playlist)
+                              ? '收藏的歌单'
+                              : '创建的歌单',
+                          onOpen: () => _openPlaylist(playlist),
+                        );
+                      },
+                    );
+                  }),
+                )
+              else if (!snapshot.hasError)
+                const SliverToBoxAdapter(
+                    child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                  child: Text('暂无歌单'),
+                )),
+              SliverToBoxAdapter(
+                  child: SizedBox(
+                      height: 32 + FloatingDockInsets.bottomOf(context))),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (usesDesktopNavigation(context)) return _buildDesktop(context);
     final current = context.select<PlayerController, Song?>((p) => p.current);
 
     return MusicPageBackground(
@@ -484,6 +587,58 @@ class _LibraryViewState extends State<LibraryView> {
   }
 }
 
+class _LibraryFilters extends StatelessWidget {
+  const _LibraryFilters({required this.selected, required this.onSelect});
+  final UserPlaylistFilter? selected;
+  final ValueChanged<UserPlaylistFilter?> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.onSurface.withValues(alpha: .065),
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Wrap(children: [
+          for (final (filter, label) in const [
+            (null, '全部'),
+            (UserPlaylistFilter.owned, '自建歌单'),
+            (UserPlaylistFilter.favorites, '收藏歌单'),
+          ])
+            Semantics(
+              selected: selected == filter,
+              button: true,
+              child: Material(
+                color: selected == filter
+                    ? desktopPageColor(context)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+                child: InkWell(
+                  key: ValueKey(('desktop-library-filter', filter)),
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => onSelect(filter),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 4.5),
+                    child: Text(label,
+                        style: TextStyle(
+                            fontSize: 12,
+                            height: 1.25,
+                            fontWeight: FontWeight.w600,
+                            color: selected == filter
+                                ? scheme.onSurface
+                                : scheme.onSurfaceVariant)),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
 class _LibraryData {
   const _LibraryData(this.playlists, {this.favoriteCount});
   final List<Map<String, dynamic>> playlists;
@@ -618,7 +773,9 @@ class _LibraryGrid extends StatelessWidget {
     ];
 
     if (flat) {
-      final rows = [
+      final order = context.select<SettingsController, List<LibraryCategory>>(
+          (s) => s.libraryOrder);
+      final destinations = [
         (CupertinoIcons.folder, '本地音乐', onLocal),
         (CupertinoIcons.bookmark_fill, '收藏的歌单', onFavoritePlaylists),
         (CupertinoIcons.music_albums_fill, '创建的歌单', onPlaylists),
@@ -626,6 +783,7 @@ class _LibraryGrid extends StatelessWidget {
         (CupertinoIcons.clock_fill, '播放历史', onHistory),
         (CupertinoIcons.arrow_down_circle_fill, '下载的音乐', onDownloads),
       ];
+      final rows = [for (final item in order) destinations[item.index]];
       final scheme = Theme.of(context).colorScheme;
       if (Theme.of(context).platform == TargetPlatform.android) {
         return Column(children: [
@@ -711,7 +869,7 @@ class _LibraryGrid extends StatelessWidget {
                               gradient: LinearGradient(
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
-                                  colors: i == 3
+                                  colors: order[i] == LibraryCategory.favorites
                                       ? [
                                           AppBrand.favoriteRed
                                               .withValues(alpha: .14),
@@ -725,7 +883,7 @@ class _LibraryGrid extends StatelessWidget {
                               borderRadius: BorderRadius.circular(11)),
                           child: Icon(rows[i].$1,
                               size: 19,
-                              color: i == 3
+                              color: order[i] == LibraryCategory.favorites
                                   ? AppBrand.favoriteRed
                                   : scheme.onPrimaryContainer)),
                       const SizedBox(width: 14),
@@ -737,7 +895,7 @@ class _LibraryGrid extends StatelessWidget {
                               style: const TextStyle(
                                   fontSize: 16, fontWeight: FontWeight.w500)),
                           const SizedBox(height: 3),
-                          Text(subtitles[i],
+                          Text(subtitles[order[i].index],
                               style: TextStyle(
                                   fontSize: 12,
                                   color: scheme.onSurfaceVariant)),

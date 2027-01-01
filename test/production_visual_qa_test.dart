@@ -51,7 +51,15 @@ const _exportDirectory = String.fromEnvironment('DUCKMUSIC_QA_DIRECTORY',
     defaultValue: 'build/qa/production-readiness');
 const _captureKey = ValueKey('production-qa-capture');
 
+// For exported previews render real shadows instead of the test binding's
+// solid silhouettes. Ordinary test runs keep Flutter's deterministic defaults.
+class _PreviewBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  bool get disableShadows => false;
+}
+
 void main() {
+  if (_exportImages) _PreviewBinding();
   setUpAll(() async {
     http.runWithClient(() => ApiClient.instance, () => MockClient(_respond));
     if (_exportImages && _fontPath.isNotEmpty) {
@@ -153,10 +161,10 @@ void main() {
           platform:
               fixture.macOS ? TargetPlatform.macOS : TargetPlatform.android,
           child: const HomeShell());
-      if (fixture.macOS) {
-        await tester.tap(fixture.size.width > 1000
-            ? find.text('音乐爱好者').last
-            : find.text('我的').last);
+      if (fixture.size.width > 1000) {
+        await tester.tap(find.text('创建的歌单').first);
+      } else if (fixture.macOS) {
+        await tester.tap(find.text('我的').last);
         await tester.pumpAndSettle();
         await tester.tap(find.text('我的歌单').last);
       } else {
@@ -172,12 +180,16 @@ void main() {
       }
       await _verifyAndCapture(tester, fixture.name);
       if (fixture.size.width > 1000) {
-        await tester.tap(find.text('下班后的慢时光').first);
+        await tester.tap(find
+            .descendant(
+                of: find.byType(UserPlaylistsView),
+                matching: find.text('下班后的慢时光'))
+            .first);
         await tester.pumpAndSettle();
         expect(find.byType(UserLibraryView), findsOneWidget);
         await tester.tap(find.byTooltip('返回'));
         await tester.pumpAndSettle();
-        expect(find.byType(ProfileView), findsOneWidget);
+        expect(find.byType(UserPlaylistsView), findsOneWidget);
       }
     });
   }
@@ -387,6 +399,476 @@ void main() {
       await _verifyAndCapture(tester, 'profile-${fixture.name}');
     });
   }
+
+  for (final dark in [false, true]) {
+    final mode = dark ? 'dark' : 'light';
+    testWidgets('visual QA TuneFreeNext desktop library controls $mode',
+        (tester) async {
+      await _pump(tester,
+          size: const Size(1280, 800),
+          platform: TargetPlatform.macOS,
+          dark: dark,
+          child: const HomeShell());
+      final toolbar = find.byKey(const ValueKey('desktop-navigation-bar'));
+      Finder action(String label) =>
+          find.descendant(of: toolbar, matching: find.byTooltip(label));
+      Future<void> open(String label) async {
+        await tester.tap(find.text(label).first);
+        await tester.pumpAndSettle();
+      }
+
+      final sidebar = find.byKey(const ValueKey('desktop-sidebar-panel'));
+      final add =
+          find.descendant(of: sidebar, matching: find.byTooltip('新建歌单'));
+      expect(tester.getCenter(add), const Offset(209, 475.25));
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text('给歌单起个名字'), findsOneWidget);
+      await open('取消');
+      await open('自建歌单');
+      expect(find.text('下班后的慢时光'), findsNothing);
+      await open('自建歌单');
+      expect(find.text('下班后的慢时光'), findsOneWidget);
+      await open('创建的歌单');
+      expect(tester.getCenter(action('新建歌单')), const Offset(1172, 26));
+      expect(find.byTooltip('返回'), findsNothing);
+      expect(find.byTooltip('歌单操作'), findsNothing);
+      expect(find.text('搜索歌单'), findsNothing);
+      await _verifyAndCapture(tester, 'desktop-owned-$mode');
+      await tester.tap(action('排序或调整歌单顺序'));
+      await tester.pumpAndSettle();
+      expect(find.text('调整顺序'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-sort-$mode');
+      await open('调整顺序');
+      expect(find.byType(ReorderableListView), findsOneWidget);
+      await open('取消');
+      expect(find.byType(ReorderableListView), findsNothing);
+      await tester.tap(action('排序或调整歌单顺序'));
+      await tester.pumpAndSettle();
+      await open('歌曲数');
+      final first = find.descendant(
+          of: find.byType(UserPlaylistsView),
+          matching: find.text('周末出发 · 沿途有音乐'));
+      expect(tester.getTopLeft(first).dx, 356);
+      await tester.tap(action('新建歌单'));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, '创建歌单'))
+              .onPressed,
+          isNull);
+      expect(tester.getSize(find.widgetWithText(TextButton, '取消')),
+          const Size(140, 50));
+      await _verifyAndCapture(tester, 'desktop-create-$mode');
+      await tester.enterText(find.byType(TextField), '傍晚散步');
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<TextButton>(find.widgetWithText(TextButton, '创建歌单'))
+              .onPressed,
+          isNotNull);
+      await open('取消');
+      await open('收藏的歌单');
+      expect(action('新建歌单'), findsNothing);
+      expect(tester.getSize(action('导入歌单链接')), const Size.square(48));
+      expect(
+          tester.getCenter(find.byTooltip('更多：日落收藏夹')), const Offset(716, 92));
+      await _verifyAndCapture(tester, 'desktop-saved-$mode');
+      await tester.tap(find.byTooltip('更多：日落收藏夹'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放全部'), findsOneWidget);
+      expect(find.text('取消收藏'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-saved-menu-$mode');
+      await open('取消收藏');
+      expect(find.text('取消收藏歌单？'), findsOneWidget);
+      await open('取消');
+      await tester.tap(find.descendant(
+          of: find.byType(UserPlaylistsView), matching: find.text('日落收藏夹')));
+      await tester.pumpAndSettle();
+      expect(action('下一步'), findsNothing);
+      expect(find.text('Hi-Res'), findsOneWidget);
+      expect(find.text('SQ'), findsOneWidget);
+      expect(tester.getCenter(action('返回')), const Offset(269, 26));
+      expect(tester.getCenter(find.byTooltip('取消收藏')), const Offset(734, 252));
+      expect(tester.getCenter(find.byTooltip('更多操作')), const Offset(782, 252));
+      await _verifyAndCapture(tester, 'desktop-saved-detail-$mode');
+      await tester.tap(action('排序'));
+      await tester.pumpAndSettle();
+      expect(find.text('歌单倒序'), findsOneWidget);
+      expect(find.text('最近喜欢'), findsNothing);
+      await _verifyAndCapture(tester, 'desktop-saved-sort-$mode');
+      await open('歌单顺序');
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部下载'), findsOneWidget);
+      expect(find.text('刷新列表'), findsNothing);
+      await _verifyAndCapture(tester, 'desktop-saved-actions-$mode');
+      await open('收藏全部到歌单');
+      expect(find.byTooltip('关闭歌单选择'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭歌单选择'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('取消收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('取消收藏歌单？'), findsOneWidget);
+      await open('取消');
+      expect(find.text('清晨的站台'), findsOneWidget);
+      await open('只看喜欢');
+      expect(find.text('清晨的站台'), findsNothing);
+      expect(find.text('微光'), findsOneWidget);
+      await open('只看喜欢');
+      expect(find.text('清晨的站台'), findsOneWidget);
+      await tester.tap(action('返回'));
+      await tester.pumpAndSettle();
+      await tester.tap(action('导入歌单链接'));
+      await tester.pumpAndSettle();
+      expect(find.text('粘贴'), findsOneWidget);
+      expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, '打开链接'))
+              .onPressed,
+          isNull);
+      await _verifyAndCapture(tester, 'desktop-import-$mode');
+      await tester.enterText(find.byType(TextField), '无效链接');
+      await tester.pumpAndSettle();
+      await open('打开链接');
+      expect(find.text('请输入有效的歌单链接'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      await open('播放历史');
+      expect(find.text('3 首歌曲 · 累计播放 6 次'), findsOneWidget);
+      expect(find.text('播放历史'), findsNWidgets(2));
+      expect(tester.getRect(find.widgetWithText(FilledButton, '播放全部')),
+          const Rect.fromLTWH(522, 232, 136, 40));
+      expect(tester.getCenter(action('搜索播放历史')), const Offset(1172, 26));
+      expect(tester.getCenter(action('设置历史排序')), const Offset(1128, 26));
+      await _verifyAndCapture(tester, 'desktop-history-$mode');
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await open('清空播放历史');
+      expect(find.text('清空播放历史？'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-history-confirm-$mode');
+      await open('取消');
+      await tester.tap(action('设置历史排序'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放次数从少到多'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-history-sort-$mode');
+      await open('播放次数从多到少');
+      await tester.tap(action('搜索播放历史'));
+      await tester.pumpAndSettle();
+      expect(action('设置历史排序'), findsNothing);
+      expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .focusNode
+              .hasFocus,
+          isTrue);
+      expect(tester.getRect(find.byKey(const ValueKey('desktop-track-search'))),
+          const Rect.fromLTWH(321, 4, 816, 44));
+      expect(tester.getCenter(find.byType(EditableText)).dy, closeTo(26, 1));
+      await _verifyAndCapture(tester, 'desktop-history-search-$mode');
+      await tester.enterText(find.byType(TextField), '微光');
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(find.byType(EditableText)).dy, closeTo(26, 1));
+      expect(find.text('留一点时间给自己'), findsNothing);
+      await tester.tap(action('关闭搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('留一点时间给自己'), findsOneWidget);
+      await open('喜欢的音乐');
+      expect(action('设置喜欢排序'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-favorites-$mode');
+      await tester.tap(action('设置喜欢排序'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放次数从少到多'), findsNothing);
+      await open('最近喜欢');
+      await open('创建的歌单');
+      expect(action('设置喜欢排序'), findsNothing);
+      expect(action('新建歌单'), findsOneWidget);
+      await tester
+          .tap(find.descendant(of: sidebar, matching: find.text('日落收藏夹')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('更多操作'), findsOneWidget);
+      expect(find.byTooltip('取消收藏'), findsOneWidget);
+      expect(action('返回'), findsOneWidget);
+    });
+
+    testWidgets('visual QA TuneFreeNext desktop shell $mode', (tester) async {
+      _populatedDesktopDiscovery = true;
+      SharedPreferences.setMockInitialValues({
+        'taste_releases_v1_音乐爱好者': jsonEncode({
+          'savedAt': DateTime.now().millisecondsSinceEpoch,
+          'hasProfile': true,
+          'releases': [
+            for (final (index, name)
+                in ['春日来信', '细雨', '落日航线', '公园小径', '慢慢走'].indexed)
+              {
+                'albumId': 'release-$index',
+                'artistName': index.isEven ? '城市漫游者' : '缓慢乐队',
+                'albumName': name,
+                'releaseType': '单曲',
+                'trackCount': index + 1,
+                'publishTimeMs':
+                    DateTime(2026, 12, 25 - index).millisecondsSinceEpoch,
+              },
+          ],
+        }),
+      });
+      addTearDown(() => _populatedDesktopDiscovery = false);
+      await _pump(tester,
+          size: const Size(1280, 800),
+          platform: TargetPlatform.macOS,
+          dark: dark,
+          child: const HomeShell());
+
+      expect(find.text('春日来信'), findsOneWidget);
+      expect(find.text('慢慢走'), findsNothing);
+      await _verifyAndCapture(tester, 'desktop-home-$mode');
+      await tester.tap(find.text('展开'));
+      await tester.pumpAndSettle();
+      expect(find.text('慢慢走'), findsOneWidget);
+      await tester.tap(find.text('收起'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('发现').first);
+      await tester.pumpAndSettle();
+      expect(find.text('周日的第一束光').hitTestable(), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-discover-$mode');
+
+      final discoverScroll = find.byKey(
+        const PageStorageKey('desktop-discover-scroll'),
+      );
+      final chart = find.text('城市新歌榜');
+      await tester.scrollUntilVisible(chart, 320,
+          scrollable: find
+              .descendant(of: discoverScroll, matching: find.byType(Scrollable))
+              .first);
+      await Scrollable.ensureVisible(tester.element(chart), alignment: .25);
+      await tester.pumpAndSettle();
+      expect(chart.hitTestable(), findsOneWidget);
+      expect(find.text('微光').hitTestable(), findsWidgets);
+      await _verifyAndCapture(tester, 'desktop-discover-charts-$mode');
+
+      tester.widget<CustomScrollView>(discoverScroll).controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      final bar = find.byKey(const ValueKey('desktop-mini-player-surface'));
+      final barBounds = tester.getRect(bar);
+      final pageBounds = tester.getRect(discoverScroll);
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('desktop-floating-panel'));
+      expect(tester.getRect(panel), const Rect.fromLTWH(900, 52, 368, 650));
+      expect(tester.getRect(bar), barBounds);
+      expect(tester.getRect(discoverScroll), pageBounds);
+      expect(find.text('播放队列'), findsOneWidget);
+      expect(find.byTooltip('拖动调整顺序'), findsNWidgets(3));
+      await _verifyAndCapture(tester, 'desktop-sidebar-queue-$mode');
+      await tester.tap(find.text('歌词'));
+      await tester.pumpAndSettle();
+      expect(find.text('让晚风把心事带走'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-sidebar-lyrics-$mode');
+      await tester.tap(find.text('队列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭播放队列'));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      await tester.tap(find.text('媒体库'));
+      await tester.pumpAndSettle();
+      expect(find.text('最近添加'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-library-$mode');
+    });
+
+    testWidgets('visual QA TuneFreeNext desktop player $mode', (tester) async {
+      await _pump(tester,
+          size: const Size(1280, 800),
+          platform: TargetPlatform.macOS,
+          dark: dark,
+          child: const PlayerView());
+
+      expect(find.text('让晚风把心事带走'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-player-lyrics-$mode');
+      await tester.tap(find.byTooltip('歌词'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-player-cover-$mode');
+      await tester.tap(find.byTooltip('歌词'));
+      await tester.pumpAndSettle();
+      for (final (tooltip, title, name) in const [
+        ('音频详情', '音频详情', 'audio'),
+        ('歌词设置', '歌词设置', 'lyric-settings'),
+        ('更多', '晚风轻轻', 'more'),
+      ]) {
+        await tester.tap(find.byTooltip(tooltip));
+        await tester.pumpAndSettle();
+        final sheet = find.byKey(ValueKey('desktop-sheet-$title'));
+        expect(sheet, findsOneWidget);
+        if (title == '歌词设置') {
+          final rect = tester.getRect(sheet);
+          expect(rect.width, 440);
+          expect(rect.top, closeTo(73, 3));
+          expect(rect.bottom, 792);
+          expect(
+              tester.getSize(find.widgetWithText(TextButton, '标准')).height, 32);
+          expect(
+              tester
+                  .getSize(find.widgetWithText(TextButton, '+ 提前 0.5s'))
+                  .height,
+              44);
+        }
+        await _verifyAndCapture(tester, 'desktop-player-$name-$mode');
+        await tester.tap(find.byTooltip('关闭$title'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('播放队列'));
+      await tester.pumpAndSettle();
+      expect(find.text('播放队列'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-player-queue-$mode');
+    });
+
+    testWidgets('visual QA TuneFreeNext desktop settings $mode',
+        (tester) async {
+      await _pump(tester,
+          size: const Size(1280, 800),
+          platform: TargetPlatform.macOS,
+          dark: dark,
+          child: const HomeShell());
+      await tester.tap(find.byTooltip('设置'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-settings-account-$mode');
+      Finder byId(String id) => find.byKey(ValueKey(id));
+      Future<void> tap(Finder item) async {
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> back() => tap(find.byTooltip('返回').hitTestable().last);
+      expect(tester.getTopLeft(byId('account-avatar')).dy, closeTo(68, 1));
+      expect(tester.getTopLeft(byId('account-summary')).dy, closeTo(230, 2));
+      expect(tester.getTopLeft(byId('account-membership')).dy, closeTo(287, 2));
+      expect(tester.getTopLeft(byId('account-activities')).dy, closeTo(374, 2));
+      expect(find.text('有效至  2031.08.20'), findsOneWidget);
+      await tap(byId('account-summary'));
+      expect(find.text('听歌数据报告'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-account-report-$mode');
+      await tap(byId('report-hours'));
+      expect(find.textContaining('12:00  ·  3 次'), findsOneWidget);
+      await tap(find.text('常听单曲'));
+      expect(find.text('25 次'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-account-tracks-$mode');
+      await back();
+      await tap(byId('account-edit'));
+      expect(find.text('登录邮箱'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-account-edit-$mode');
+      await back();
+      await tap(byId('account-membership'));
+      expect(find.text('刷新会员状态'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-account-membership-$mode');
+      await back();
+      await tap(byId('account-activities'));
+      await _verifyAndCapture(tester, 'desktop-account-tools-$mode');
+      await tap(find.byTooltip('关闭活动'));
+      await tap(find.text('退出登录'));
+      expect(find.text('退出登录？'), findsOneWidget);
+      await tap(find.text('取消'));
+      await tester.tap(find.widgetWithText(ListTile, '播放与音质'));
+      await tester.pumpAndSettle();
+      expect(find.text('无损'), findsOneWidget);
+      await _verifyAndCapture(tester, 'desktop-settings-playback-$mode');
+      await tester.tap(find.widgetWithText(ListTile, '桌面体验'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-settings-window-$mode');
+      await tester.tap(find.widgetWithText(ListTile, '外观与显示'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-settings-appearance-$mode');
+      await tester.tap(find.text('界面缩放'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-settings-scale-$mode');
+      await tester.tap(find.byTooltip('关闭界面缩放'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('资料库分类顺序'));
+      await tester.pumpAndSettle();
+      await _verifyAndCapture(tester, 'desktop-settings-order-$mode');
+    });
+  }
+
+  testWidgets(
+      'desktop account footer, confirmed identity changes and session guard',
+      (tester) async {
+    await _pump(tester,
+        size: const Size(1280, 800),
+        platform: TargetPlatform.macOS,
+        child: const HomeShell());
+    final mock = tester.element(find.byType(HomeShell)).read<AuthController>()
+        as _PreviewAuth;
+    Future<void> tap(Finder item) async {
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    _lifetimeMember = true;
+    addTearDown(() => _lifetimeMember = false);
+    await tap(find.text('音乐爱好者').hitTestable().first);
+    expect(find.byType(ProfileView), findsNothing);
+    final edit = find.byKey(const ValueKey('account-edit'));
+    expect(edit.hitTestable(), findsOneWidget);
+    expect(find.text('畅听会员'), findsOneWidget);
+    expect(find.text('永久有效'), findsOneWidget);
+    expect(find.text('永久'), findsNothing);
+    await tap(find.text('最近播放'));
+    expect(tester.widget<UserLibraryView>(find.byType(UserLibraryView)).kind,
+        UserLibraryKind.history);
+    await tap(find.text('音乐爱好者').hitTestable().first);
+    await tap(find.text('喜欢的音乐').hitTestable().last);
+    expect(tester.widget<UserLibraryView>(find.byType(UserLibraryView)).kind,
+        UserLibraryKind.favorites);
+    await tap(find.text('音乐爱好者').hitTestable().first);
+    await tap(find.widgetWithText(ListTile, '播放与音质'));
+    await tap(find.text('音乐爱好者').hitTestable().first);
+    await tap(edit);
+    await tester.enterText(find.byType(TextField).last, '新用户名');
+    await tap(find.text('换绑'));
+    await tester.enterText(find.byType(TextField).last, 'invalid');
+    await tester.pumpAndSettle();
+    await tap(find.text('保存资料'));
+    expect(find.textContaining('请输入有效'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'preview@751152.xyz');
+    await tester.pumpAndSettle();
+    await tap(find.text('保存资料'));
+    await tap(find.widgetWithText(TextButton, '取消').hitTestable().last);
+    expect(mock.updates, 0);
+    await tap(find.text('保存资料'));
+    await tap(find.text('确认更改'));
+    expect(mock.updates, 1);
+    expect(mock.username, '新用户名');
+    expect(mock.email, 'preview@751152.xyz');
+    expect(edit, findsOneWidget);
+    await tap(edit);
+    await tester.enterText(find.byType(TextField).last, '不应保存的资料');
+    await tester.pumpAndSettle();
+    await tap(find.text('保存资料'));
+    mock.newSession();
+    await tester.pumpAndSettle();
+    await tap(find.text('确认更改'));
+    expect(mock.updates, 1);
+    expect(edit, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop account narrow workspace with large text',
+      (tester) async {
+    await _pump(tester,
+        size: const Size(960, 650),
+        scale: 1.65,
+        platform: TargetPlatform.macOS,
+        child: const HomeShell());
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final summary = find.byKey(const ValueKey('account-summary'));
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+    expect(find.text('常听单曲'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(summary.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('visual QA desktop search results', (tester) async {
     await _pump(tester,
@@ -698,9 +1180,9 @@ Future<void> _pump(WidgetTester tester,
     tester.view.resetDevicePixelRatio();
     tester.view.resetPhysicalSize();
   });
-  var theme = AppTheme.forAccent('inkBlue', dark: dark)
-      .data
-      .copyWith(platform: platform);
+  var theme = AppTheme.forAccent('inkBlue', dark: dark).data.copyWith(
+      platform: platform,
+      visualDensity: VisualDensity.defaultDensityForPlatform(platform));
   if (_exportImages && _fontPath.isNotEmpty) {
     theme = theme.copyWith(
         textTheme: theme.textTheme.apply(fontFamily: 'DuckMusicQA'),
@@ -762,7 +1244,32 @@ class _PreviewAuth extends AuthController {
   @override
   String get token => 'offline-visual-fixture';
   @override
-  String get username => '音乐爱好者';
+  String get username => _name;
+  String _name = '音乐爱好者';
+  @override
+  String get email => _email;
+  String _email = 'listener@example.com';
+  int updates = 0;
+  int _generation = 1;
+  @override
+  int get sessionGeneration => _generation;
+  void newSession() {
+    _generation++;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> updateProfile(
+      {required String username, required String email}) async {
+    updates++;
+    _name = username;
+    _email = email;
+    notifyListeners();
+    return true;
+  }
+
+  @override
+  Future<void> logout() async => fail('must not log out during preview');
   @override
   bool get isLoggedIn => true;
 }
@@ -863,22 +1370,149 @@ const _playlistData = [
   },
 ];
 
+bool _lifetimeMember = false;
 bool _emptyPersonalLibrary = false;
+bool _populatedDesktopDiscovery = false;
+
+const _discoveryPlaylists = [
+  '周日的第一束光',
+  '云层之外',
+  '天黑之前',
+  '午后的小公园',
+  '去看海吧',
+];
+const _discoveryCharts = ['城市新歌榜', '周末热播榜', '流行趋势榜', '夜间收藏榜'];
+
 Future<http.Response> _respond(http.Request request) async {
   final path = request.url.path;
   final data = switch (path) {
+    '/api/user/membership' when _lifetimeMember => {
+        'active': true,
+        'lifetime': true,
+        'typeName': '永久'
+      },
+    '/api/user/membership' => {
+        'active': true,
+        'typeName': '畅听会员',
+        'expiresAt': '2031-08-20T12:00:00'
+      },
+    '/api/user/notifications' => {
+        'page': 0,
+        'size': 50,
+        'total': 1,
+        'items': [
+          {
+            'id': 52,
+            'type': 'activity',
+            'read': false,
+            'title': '年度听歌回顾',
+            'content': '打开听歌报告，看看你常听的歌手。'
+          }
+        ]
+      },
+    '/api/user/music/listening/me' => {'totalSec': 15240},
+    '/api/user/music/listening/report' => {
+        'hourly': [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          2,
+          3,
+          4,
+          2,
+          1,
+          0,
+          3,
+          4,
+          1,
+          2,
+          2,
+          4,
+          6,
+          5,
+          8,
+          4,
+          2,
+          1
+        ],
+        'playCount': 56,
+        'activeDays': 17,
+        'trackCount': 3,
+        'artistCount': 2,
+        'topArtists': [
+          {'name': '城市漫游者', 'count': 35},
+          {'name': '缓慢乐队', 'count': 21}
+        ],
+        'topTracks': [
+          for (final (i, t) in _songData.indexed)
+            {
+              ...t,
+              'songId': t['id'],
+              'count': [25, 21, 10][i],
+              'seconds': [3990, 2780, 1520][i]
+            }
+        ]
+      },
     '/api/user/music/playlists' => {
         'items': _emptyPersonalLibrary ? [_playlistData.last] : _playlistData
+      },
+    '/api/user/music/playlists/42' => {
+        'items': [
+          {
+            ..._songData.first,
+            'availableQualities': ['standard', 'hires']
+          },
+          {
+            ..._songData[1],
+            'availableQualities': ['lossless']
+          },
+          _songData.last,
+          {..._songData.first, 'name': '清晨的站台', 'id': 'other-id'}
+        ],
       },
     '/api/user/music/favorites' => {
         'items': _emptyPersonalLibrary ? [] : _songData
       },
     '/api/user/music/history' => {
         'items': [
-          for (final song in _songData) {...song, 'playCount': 2}
+          for (final song in _songData) {...song, 'playCount': 2},
+          if (_populatedDesktopDiscovery)
+            for (final (index, name) in ['晴天寄语', '月台', '夜色渐深'].indexed)
+              {
+                ..._songData[index],
+                'id': 'recent-$index',
+                'name': name,
+                'playCount': 1
+              }
         ]
       },
     '/api/v1/music/new' => {'list': _songData},
+    '/api/v1/music/playlist/recommend' when _populatedDesktopDiscovery => {
+        'list': [
+          for (final (index, name) in _discoveryPlaylists.indexed)
+            {
+              'id': 101 + index,
+              'name': name,
+              'source': 'netease',
+              'trackCount': 20 + index,
+              'creatorName': '周末电台',
+            },
+        ],
+      },
+    '/api/v1/music/toplist' when _populatedDesktopDiscovery => {
+        'list': [
+          for (final (index, name) in _discoveryCharts.indexed)
+            {'id': 201 + index, 'name': name, 'source': 'netease'},
+        ],
+      },
+    '/api/v1/music/toplist/detail' when _populatedDesktopDiscovery => {
+        'list': request.url.queryParameters['id'] == '201'
+            ? _songData
+            : _songData.reversed.toList(),
+      },
     '/api/v1/music/search' => switch (request.url.queryParameters['type']) {
         'ARTIST' => {
             'artists': [

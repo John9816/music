@@ -14,8 +14,13 @@ import '../../widgets/glass.dart';
 import '../profile/legal_document_view.dart';
 import 'settings_components.dart';
 
+enum AboutSection { all, about, service, update, feedback, changes }
+
 class AboutView extends StatefulWidget {
-  const AboutView({super.key});
+  const AboutView(
+      {super.key, this.embedded = false, this.section = AboutSection.all});
+  final bool embedded;
+  final AboutSection section;
 
   static Future<void> showLicenses(BuildContext context) async {
     final full = await showModalBottomSheet<bool>(
@@ -37,6 +42,7 @@ class AboutView extends StatefulWidget {
 }
 
 class _AboutViewState extends State<AboutView> {
+  Future<UpdateCheckResult>? _latestNotes;
   bool _checkingUpdate = false;
   bool? _backgroundUpdates;
   double? _downloadProgress;
@@ -67,7 +73,14 @@ class _AboutViewState extends State<AboutView> {
   @override
   void initState() {
     super.initState();
-    _checkService();
+    if (widget.section == AboutSection.changes) {
+      _latestNotes = AppUpdateService().checkLatest();
+    }
+    if (widget.section == AboutSection.feedback ||
+        widget.section == AboutSection.all ||
+        widget.section == AboutSection.service) {
+      _checkService();
+    }
     if (Platform.isAndroid) {
       BackgroundUpdateSettings.enabled().then((value) {
         if (mounted) setState(() => _backgroundUpdates = value);
@@ -192,109 +205,196 @@ class _AboutViewState extends State<AboutView> {
 
   @override
   Widget build(BuildContext context) {
-    if (Platform.isAndroid) return _androidPage(context);
+    if (Platform.isAndroid && !widget.embedded) return _androidPage(context);
     final scheme = Theme.of(context).colorScheme;
+    final section = widget.section;
+    final about = section == AboutSection.all || section == AboutSection.about;
+    final update =
+        section == AboutSection.all || section == AboutSection.update;
+    final service =
+        section == AboutSection.all || section == AboutSection.service;
     return Scaffold(
-      appBar: GAppBar(
-        title: '关于 ${AppConfig.appName}',
-        onBack: () => Navigator.of(context).maybePop(),
-      ),
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded
+          ? null
+          : GAppBar(
+              title: '关于 ${AppConfig.appName}',
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
         children: [
-          Center(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset(
-                'assets/branding/app_icon.png',
-                width: 100,
-                height: 100,
+          if (about) ...[
+            Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.asset(
+                  'assets/branding/app_icon.png',
+                  width: 100,
+                  height: 100,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            AppConfig.appName,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 24, fontWeight: TypeScale.heavy),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            '版本 ${_identity?.description ?? AppConfig.appVersion}',
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12.5),
-          ),
-          const SettingsSection('版本与服务'),
-          SettingsGroup(
-            children: [
+            const SizedBox(height: 14),
+            const Text(
+              AppConfig.appName,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 24, fontWeight: TypeScale.heavy),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              '版本 ${_identity?.description ?? AppConfig.appVersion}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+          ],
+          if (section == AboutSection.feedback) ...[
+            const SettingsSection('支持与诊断', first: true),
+            SettingsGroup(children: [
               SettingsRow(
-                icon: Icons.system_update_alt_rounded,
-                title: '检查更新',
-                subtitle: _downloadProgress == null
-                    ? _updateText
-                    : _downloadPhase == UpdateDownloadPhase.waitingForNetwork
-                        ? '网络已断开，等待联网后自动继续…'
-                        : '正在下载 ${(_downloadProgress! * 100).round()}%',
-                trailing: _checkingUpdate || _downloadProgress != null
-                    ? SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: _downloadPhase ==
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: '意见反馈',
+                  subtitle: '前往 GitHub Issues 描述问题，请勿提交账号或个人信息',
+                  onTap: () => _open(
+                      'https://github.com/${AppConfig.updateRepository}/issues/new')),
+              SettingsRow(
+                  icon: Icons.forum_outlined,
+                  title: '查看已有反馈',
+                  onTap: () => _open(
+                      'https://github.com/${AppConfig.updateRepository}/issues')),
+              SettingsRow(
+                  icon: Icons.cloud_outlined,
+                  title: '服务状态',
+                  value: _serviceStatus,
+                  onTap: _checkService),
+              SettingsRow(
+                  icon: Icons.ios_share_rounded,
+                  title: '导出诊断日志',
+                  subtitle: '预览并复制版本、系统和本次检查结果',
+                  onTap: _diagnostics),
+            ]),
+          ],
+          if (section == AboutSection.changes) ...[
+            const SettingsSection('最新版本', first: true),
+            FutureBuilder<UpdateCheckResult>(
+                future: _latestNotes,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const LinearProgressIndicator();
+                  }
+                  final release = snapshot.data?.release;
+                  final notes = release?.notes?.trim();
+                  return SettingsGroup(children: [
+                    SettingsRow(
+                        icon: Icons.history_rounded,
+                        title: release == null
+                            ? '无法读取更新日志'
+                            : 'DuckMusic ${release.version}',
+                        value: '刷新',
+                        onTap: () => setState(() =>
+                            _latestNotes = AppUpdateService().checkLatest())),
+                    if (release != null)
+                      Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: SelectableText(
+                                  notes == null || notes.isEmpty
+                                      ? '该版本没有附带更新说明。'
+                                      : notes,
+                                  style: const TextStyle(
+                                      fontSize: 14, height: 1.5)))),
+                    SettingsRow(
+                        icon: Icons.open_in_new,
+                        title: '查看全部发布记录',
+                        onTap: () => _open(
+                            'https://github.com/${AppConfig.updateRepository}/releases')),
+                  ]);
+                }),
+          ],
+          if (update || service) ...[
+            if (section == AboutSection.all) const SettingsSection('版本与服务'),
+            SettingsGroup(
+              children: [
+                if (update)
+                  SettingsRow(
+                    icon: Icons.system_update_alt_rounded,
+                    title: '检查更新',
+                    subtitle: _downloadProgress == null
+                        ? _updateText
+                        : _downloadPhase ==
                                 UpdateDownloadPhase.waitingForNetwork
-                            ? const Icon(Icons.cloud_off_outlined, size: 20)
-                            : CircularProgressIndicator(
-                                strokeWidth: 2,
-                                value: _downloadProgress,
-                              ),
-                      )
-                    : null,
-                onTap: _downloadProgress != null &&
-                        _downloadPhase == UpdateDownloadPhase.waitingForNetwork
-                    ? () {
-                        // 等待网络时允许用户主动取消，避免长期挂起。
-                        _activeUpdateService?.cancelDownload();
-                        if (mounted) setState(() => _downloadProgress = null);
-                      }
-                    : _checkUpdate,
-              ),
+                            ? '网络已断开，等待联网后自动继续…'
+                            : '正在下载 ${(_downloadProgress! * 100).round()}%',
+                    trailing: _checkingUpdate || _downloadProgress != null
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: _downloadPhase ==
+                                    UpdateDownloadPhase.waitingForNetwork
+                                ? const Icon(Icons.cloud_off_outlined, size: 20)
+                                : CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    value: _downloadProgress,
+                                  ),
+                          )
+                        : null,
+                    onTap: _downloadProgress != null &&
+                            _downloadPhase ==
+                                UpdateDownloadPhase.waitingForNetwork
+                        ? () {
+                            // 等待网络时允许用户主动取消，避免长期挂起。
+                            _activeUpdateService?.cancelDownload();
+                            if (mounted) {
+                              setState(() => _downloadProgress = null);
+                            }
+                          }
+                        : _checkUpdate,
+                  ),
+                if (service)
+                  SettingsRow(
+                    icon: Icons.cloud_rounded,
+                    title: '服务状态',
+                    value: _serviceStatus,
+                    onTap: _checkService,
+                  ),
+                if (update)
+                  SettingsRow(
+                    icon: Icons.bolt_rounded,
+                    title: '热更新补丁',
+                    value:
+                        context.watch<ShorebirdService?>()?.patchLabel ?? '未启用',
+                    onTap: () =>
+                        context.read<ShorebirdService?>()?.checkAndDownload(),
+                  ),
+              ],
+            ),
+          ],
+          if (about) ...[
+            const SettingsSection('开源软件'),
+            SettingsGroup(children: [
               SettingsRow(
-                icon: Icons.cloud_rounded,
-                title: '服务状态',
-                value: _serviceStatus,
-                onTap: _checkService,
-              ),
+                  icon: Icons.code_rounded,
+                  title: '对应版本源码',
+                  subtitle: 'DuckMusic 与 Folia · AGPL-3.0',
+                  onTap: () => launchUrl(
+                      Uri.parse(
+                          'https://api.751152.xyz/updates/DuckMusic-Flutter-v${AppConfig.appVersion}-source.tar.gz'),
+                      mode: LaunchMode.externalApplication)),
               SettingsRow(
-                icon: Icons.bolt_rounded,
-                title: '热更新补丁',
-                value: context.watch<ShorebirdService?>()?.patchLabel ?? '未启用',
-                onTap: () =>
-                    context.read<ShorebirdService?>()?.checkAndDownload(),
-              ),
-            ],
-          ),
-          const SettingsSection('开源软件'),
-          SettingsGroup(children: [
-            SettingsRow(
-                icon: Icons.code_rounded,
-                title: '对应版本源码',
-                subtitle: 'DuckMusic 与 Folia · AGPL-3.0',
-                onTap: () => launchUrl(
-                    Uri.parse(
-                        'https://api.751152.xyz/updates/DuckMusic-Flutter-v${AppConfig.appVersion}-source.tar.gz'),
-                    mode: LaunchMode.externalApplication)),
-            SettingsRow(
-                icon: Icons.description_outlined,
-                title: '开源许可证',
-                subtitle: 'Folia · AnimCJK · 第三方依赖',
-                onTap: () => showLicensePage(
-                    context: context, applicationName: AppConfig.appName)),
-          ]),
-          const SizedBox(height: 28),
-          Text(
-            '${AppConfig.appName} 是独立开发的跨平台音乐客户端。',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
-          ),
+                  icon: Icons.description_outlined,
+                  title: '开源许可证',
+                  subtitle: 'Folia · AnimCJK · 第三方依赖',
+                  onTap: () => showLicensePage(
+                      context: context, applicationName: AppConfig.appName)),
+            ]),
+            const SizedBox(height: 28),
+            Text(
+              '${AppConfig.appName} 是独立开发的跨平台音乐客户端。',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
     );
@@ -320,7 +420,7 @@ class _AboutViewState extends State<AboutView> {
 
   Future<void> _diagnostics() async {
     final report = [
-      'DuckMusic · ${_identity?.description ?? _version ?? '版本未知'}',
+      'DuckMusic · ${_identity?.description ?? _version ?? AppConfig.appVersion}',
       Platform.operatingSystem,
       '服务状态：$_serviceStatus',
       ..._events,

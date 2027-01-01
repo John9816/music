@@ -1,7 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/user_api.dart';
@@ -9,6 +12,9 @@ import '../../core/auth/auth_controller.dart';
 import '../../core/models/song.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/playback_time.dart';
+import '../../core/services/cast_service.dart';
+import '../home/desktop_navigation.dart';
+import '../../widgets/tunefree_glyphs.dart';
 import '../../widgets/async_cover.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/playback_mode_button.dart';
@@ -26,14 +32,23 @@ class MiniPlayer extends StatefulWidget {
     this.collapsed = false,
     this.panel,
     this.onPanelChanged,
+    this.onFavorite,
     this.integrated = false,
+    this.floatingDesktop = false,
   });
 
   final double? sidebarWidth;
   final bool collapsed;
   final MiniPlayerPanel? panel;
   final ValueChanged<MiniPlayerPanel?>? onPanelChanged;
+  final VoidCallback? onFavorite;
   final bool integrated;
+  final bool floatingDesktop;
+
+  static double floatingDesktopHeight(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return math.max(68.0, 46 + scaler.scale(10.5) * 1.4);
+  }
 
   static double mobileHeight(BuildContext context) {
     final textScaler = MediaQuery.textScalerOf(context);
@@ -97,18 +112,40 @@ class _MiniPlayerState extends State<MiniPlayer> {
     }
   }
 
+  Future<void> _openAudioOutput() async {
+    if (Theme.of(context).platform == TargetPlatform.windows) {
+      try {
+        if (await launchUrl(Uri.parse('ms-settings:sound'))) return;
+      } catch (_) {
+        // The system settings link is unavailable on some installations.
+      }
+      _message('请在系统声音设置中选择输出设备');
+      return;
+    }
+    final cast = CastService(observeNativeChanges: false);
+    try {
+      final opened = await cast.showDevicePicker();
+      if (!opened && cast.message.isNotEmpty) _message(cast.message);
+    } finally {
+      cast.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = context.select<PlayerController, Song?>((p) => p.current);
     final duration = PlatformMotion.duration(context, Motion.normal);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final desktop = constraints.maxWidth >= GBreakpoints.desktopPlayer &&
-            widget.sidebarWidth != null;
+        final desktop = widget.floatingDesktop ||
+            (constraints.maxWidth >= GBreakpoints.desktopPlayer &&
+                widget.sidebarWidth != null);
         final height = widget.collapsed
             ? 60.0
             : desktop
-                ? MiniPlayer.desktopHeight(context)
+                ? widget.floatingDesktop
+                    ? MiniPlayer.floatingDesktopHeight(context)
+                    : MiniPlayer.desktopHeight(context)
                 : widget.integrated
                     ? MiniPlayer.compactDockHeight(context)
                     : MiniPlayer.mobileHeight(context);
@@ -192,6 +229,40 @@ class _MiniPlayerState extends State<MiniPlayer> {
         ),
       );
     }
+    if (widget.floatingDesktop) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final radius = BorderRadius.circular(20);
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? .25 : .085),
+              blurRadius: 18,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: Material(
+                key: const ValueKey('desktop-mini-player-surface'),
+                color: dark ? const Color(0xAE27272A) : const Color(0xA8FFFFFF),
+                shape: RoundedRectangleBorder(
+                  borderRadius: radius,
+                  side:
+                      BorderSide(color: dark ? Colors.white24 : Colors.black12),
+                ),
+                child: SizedBox(
+                  height: height,
+                  child: _floatingDesktopBar(context, current),
+                )),
+          ),
+        ),
+      );
+    }
     return Container(
       key: const ValueKey('desktop-mini-player-surface'),
       height: height,
@@ -203,126 +274,184 @@ class _MiniPlayerState extends State<MiniPlayer> {
     );
   }
 
-  // ignore: unused_element
-  Widget _emptyDesktopBar(BuildContext context) {
+  Widget _floatingDesktopBar(BuildContext context, Song current) {
+    final player = context.read<PlayerController>();
+    final liked = context.select<PlayerController, bool>((p) => p.liked);
     final scheme = Theme.of(context).colorScheme;
-    final muted = scheme.onSurface.withValues(alpha: 0.32);
-    final trackAreaWidth = (widget.sidebarWidth ?? 264) + 64;
-    Widget icon(IconData value, double size) =>
-        Icon(value, size: size, color: muted);
-
-    return Row(
-      children: [
-        SizedBox(
-          width: trackAreaWidth,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: scheme.onSurface.withValues(alpha: 0.07),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: icon(CupertinoIcons.music_note_2, 21),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  '暂未播放',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: TypeScale.semibold,
-                    color: muted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 80,
-          child: icon(CupertinoIcons.heart, 21),
-        ),
-        SizedBox(
-          width: 400,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Column(
-              children: [
-                SizedBox(
-                  height: 36,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      icon(CupertinoIcons.shuffle, 16),
-                      const SizedBox(width: 18),
-                      icon(CupertinoIcons.backward_end_fill, 22),
-                      const SizedBox(width: 18),
-                      icon(CupertinoIcons.play_fill, 23),
-                      const SizedBox(width: 18),
-                      icon(CupertinoIcons.forward_end_fill, 22),
-                      const SizedBox(width: 18),
-                      icon(CupertinoIcons.repeat, 16),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Row(
+    final (shuffle, loop, canAdvance) =
+        context.select<PlayerController, (bool, LoopMode, bool)>(
+            (p) => (p.shuffle, p.loopMode, p.canAdvance));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final expanded = width >= 820;
+        final sideWidth = expanded ? width * .28 : width * .315;
+        final target = expanded ? 34.0 : 30.0;
+        Widget control(IconData icon, String name, VoidCallback? action,
+                {bool selected = false, Widget? glyph}) =>
+            _PlayerIconButton(
+              icon: icon,
+              iconWidget: glyph,
+              tooltip: name,
+              onTap: action,
+              size: 17,
+              padding: 5,
+              targetExtent: target,
+              selected: selected,
+              tint: selected ? desktopAccent : null,
+            );
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          child: Row(
+            children: [
+              SizedBox(
+                width: sideWidth,
+                child: Row(
                   children: [
-                    Text('0:00',
-                        style: TextStyle(fontSize: 10.5, color: muted)),
-                    const SizedBox(width: 10),
                     Expanded(
-                      child: Container(
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: muted.withValues(alpha: 0.48),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
+                      child: _TrackIdentity(
+                        song: current,
+                        coverSize: 44,
+                        onTap: _openPlayer,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Text('-0:00',
-                        style: TextStyle(fontSize: 10.5, color: muted)),
+                    if (width >= 540)
+                      _PlayerIconButton(
+                        icon: liked
+                            ? CupertinoIcons.heart_fill
+                            : CupertinoIcons.heart,
+                        tooltip: liked ? '取消收藏' : '收藏歌曲',
+                        onTap: widget.onFavorite ??
+                            (_favoriteBusy
+                                ? null
+                                : () => _toggleFavorite(current, player)),
+                        size: 17,
+                        padding: 5,
+                        targetExtent: expanded ? 44 : target,
+                        tint: liked ? AppBrand.favoriteRed : null,
+                        selected: liked,
+                      ),
                   ],
                 ),
-              ],
-            ),
-          ),
-        ),
-        const Spacer(),
-        SizedBox(
-          width: 260,
-          child: Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                icon(CupertinoIcons.volume_down, 18),
-                const SizedBox(width: 9),
-                Container(
-                  width: 76,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: muted.withValues(alpha: 0.48),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: expanded ? 2 : 0,
+                      children: [
+                        if (width >= 540)
+                          control(
+                            CupertinoIcons.shuffle,
+                            shuffle ? '随机播放' : '顺序播放',
+                            player.toggleDesktopShuffle,
+                            selected: shuffle,
+                          ),
+                        control(CupertinoIcons.backward_fill, '上一首',
+                            player.previous),
+                        _PlayButton(
+                            player: player,
+                            size: 20,
+                            targetExtent: 32,
+                            filled: true),
+                        control(CupertinoIcons.forward_fill, '下一首',
+                            canAdvance ? player.next : null),
+                        if (width >= 540)
+                          control(
+                            loop == LoopMode.one
+                                ? CupertinoIcons.repeat_1
+                                : CupertinoIcons.repeat,
+                            switch (loop) {
+                              LoopMode.off => '不循环',
+                              LoopMode.one => '单曲循环',
+                              LoopMode.all => '列表循环',
+                            },
+                            player.cycleDesktopLoop,
+                            selected: loop != LoopMode.off,
+                          ),
+                      ],
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 342),
+                      child: _PlaybackTimeline(
+                        key: ValueKey((current.source, current.id)),
+                        showTimes: width >= 540,
+                        showTotal: true,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 9),
-                icon(CupertinoIcons.volume_up, 18),
-                const SizedBox(width: 14),
-                icon(CupertinoIcons.speaker_2, 19),
-                const SizedBox(width: 13),
-                icon(CupertinoIcons.text_bubble, 19),
-                const SizedBox(width: 13),
-                icon(CupertinoIcons.list_bullet, 20),
-              ],
-            ),
+              ),
+              SizedBox(
+                width: sideWidth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Selector<PlayerController, double>(
+                      selector: (_, player) => player.volume,
+                      builder: (context, volume, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          control(
+                            volume <= 0
+                                ? CupertinoIcons.volume_off
+                                : CupertinoIcons.speaker_fill,
+                            volume <= 0 ? '取消静音' : '静音',
+                            () => player.setVolume(volume <= 0 ? .7 : 0),
+                          ),
+                          if (expanded) ...[
+                            SizedBox(
+                              width: math.min(103, sideWidth - 154),
+                              child: SliderTheme(
+                                data: SliderThemeData(
+                                  trackHeight: 4,
+                                  trackShape:
+                                      const RoundedRectSliderTrackShape(),
+                                  thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 5),
+                                  overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 8),
+                                  activeTrackColor: scheme.onSurface,
+                                  thumbColor: scheme.onSurface,
+                                  inactiveTrackColor:
+                                      scheme.onSurface.withValues(alpha: .17),
+                                ),
+                                child: Slider(
+                                  value: volume,
+                                  onChanged: player.setVolume,
+                                  semanticFormatterCallback: (value) =>
+                                      '播放器音量 ${(value * 100).round()}%',
+                                ),
+                              ),
+                            ),
+                            Icon(CupertinoIcons.volume_up,
+                                size: 16, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 2),
+                          ],
+                        ],
+                      ),
+                    ),
+                    control(
+                        CupertinoIcons.speaker_2, '选择音频输出', _openAudioOutput,
+                        glyph: AudioOutputGlyph(
+                            size: 18,
+                            desktop: true,
+                            color: scheme.onSurface.withValues(alpha: .78))),
+                    control(CupertinoIcons.quote_bubble, '歌词',
+                        () => _togglePanel(MiniPlayerPanel.lyrics, _openPlayer),
+                        selected: widget.panel == MiniPlayerPanel.lyrics),
+                    control(CupertinoIcons.list_bullet, '播放队列',
+                        () => _togglePanel(MiniPlayerPanel.queue, _openQueue),
+                        selected: widget.panel == MiniPlayerPanel.queue),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -675,6 +804,7 @@ class _PlayerDisc extends StatelessWidget {
 class _PlayerIconButton extends StatelessWidget {
   const _PlayerIconButton({
     required this.icon,
+    this.iconWidget,
     required this.onTap,
     required this.size,
     required this.padding,
@@ -685,6 +815,7 @@ class _PlayerIconButton extends StatelessWidget {
   });
 
   final IconData icon;
+  final Widget? iconWidget;
   final VoidCallback? onTap;
   final double size;
   final double padding;
@@ -715,15 +846,19 @@ class _PlayerIconButton extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: selected
-                  ? scheme.onSurface.withValues(alpha: 0.11)
+                  ? (tint ?? scheme.onSurface)
+                      .withValues(alpha: tint == null ? .11 : .14)
                   : Colors.transparent,
             ),
             child: Center(
-              child: Icon(
-                icon,
-                size: size,
-                color: tint ?? scheme.onSurface.withValues(alpha: 0.78),
-              ),
+              child: iconWidget ??
+                  Icon(
+                    icon,
+                    size: size,
+                    color: onTap == null
+                        ? scheme.onSurface.withValues(alpha: .25)
+                        : tint ?? scheme.onSurface.withValues(alpha: 0.78),
+                  ),
             ),
           ),
         ),
@@ -786,6 +921,8 @@ class _TrackIdentity extends StatelessWidget {
                     Flexible(
                       child: Text(
                         song.name,
+                        semanticsLabel:
+                            '打开播放器：${song.name}，${song.artistNames}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -914,9 +1051,10 @@ class _PlayButton extends StatelessWidget {
     required this.player,
     required this.size,
     this.targetExtent,
+    this.filled = false,
   });
 
-  final bool filled = false;
+  final bool filled;
   final PlayerController player;
   final double size;
   final double? targetExtent;
@@ -934,7 +1072,7 @@ class _PlayButton extends StatelessWidget {
     };
     final targetSize =
         targetExtent ?? (filled ? 48.0 : math.max(size, minimumTargetSize));
-    final foreground = filled ? const Color(0xFF182A38) : scheme.onSurface;
+    final foreground = filled ? scheme.surface : scheme.onSurface;
     final label = loading
         ? '取消加载'
         : hasError
@@ -960,9 +1098,7 @@ class _PlayButton extends StatelessWidget {
             decoration: filled
                 ? BoxDecoration(
                     shape: BoxShape.circle,
-                    color: const Color(0xFFCDDAE3),
-                    border:
-                        Border.all(color: Colors.white.withValues(alpha: .7)),
+                    color: scheme.onSurface,
                   )
                 : null,
             child: Center(
@@ -1025,9 +1161,11 @@ class _PlaybackTimeline extends StatefulWidget {
   const _PlaybackTimeline({
     super.key,
     required this.showTimes,
+    this.showTotal = false,
   });
 
   final bool showTimes;
+  final bool showTotal;
 
   @override
   State<_PlaybackTimeline> createState() => _PlaybackTimelineState();
@@ -1054,11 +1192,14 @@ class _PlaybackTimelineState extends State<_PlaybackTimeline> {
         final bar = GProgressBar(
           position: snapshot.data ?? player.position,
           duration: duration,
-          bufferedPosition: player.bufferedPosition,
+          bufferedPosition: widget.showTotal ? null : player.bufferedPosition,
           onSeek: player.seek,
           onPreviewChanged: (value) => setState(() => _previewPosition = value),
-          height: widget.showTimes ? 4 : 3,
+          height: widget.showTimes && !widget.showTotal ? 4 : 3,
           showThumb: false,
+          touchTargetHeight: widget.showTotal ? 18 : null,
+          trackColor:
+              widget.showTotal ? scheme.onSurface.withValues(alpha: .14) : null,
           activeColor: scheme.onSurface.withValues(alpha: 0.88),
         );
 
@@ -1066,7 +1207,9 @@ class _PlaybackTimelineState extends State<_PlaybackTimeline> {
         final timeStyle = TextStyle(
           fontSize: 10.5,
           fontFeatures: const [FontFeature.tabularFigures()],
-          color: scheme.onSurfaceVariant,
+          color: widget.showTotal
+              ? scheme.onSurface.withValues(alpha: .5)
+              : scheme.onSurfaceVariant,
         );
         return Row(
           children: [
@@ -1075,7 +1218,7 @@ class _PlaybackTimelineState extends State<_PlaybackTimeline> {
             Expanded(child: bar),
             const SizedBox(width: 10),
             Text(
-              time.remaining,
+              widget.showTotal ? time.total : time.remaining,
               maxLines: 1,
               textAlign: TextAlign.end,
               style: timeStyle,

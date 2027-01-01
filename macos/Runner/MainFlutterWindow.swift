@@ -3,11 +3,17 @@ import FlutterMacOS
 import AVKit
 import MediaPlayer
 
-class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
+class MainFlutterWindow: NSWindow, NSWindowDelegate, AVRoutePickerViewDelegate {
+  private var shortcutChannel: FlutterMethodChannel?
   private var lyricStatusItem: NSStatusItem?
+  private var hideOnClose = true
+  private var lastStatusOptions: [String: Any] = [:]
   private var castChannel: FlutterMethodChannel?
   private var castPlayer: AVPlayer?
   private var castRoutePicker: AVRoutePickerView?
+  private var audioRoutePicker: AVRoutePickerView?
+  private var fullscreenRequest: FlutterResult?
+  private var fullscreenTransition = false
   private var castRouteObservation: NSKeyValueObservation?
   private var systemMediaChannel: FlutterMethodChannel?
   private var remoteCommandTargets: [Any] = []
@@ -42,16 +48,42 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
     minSize = NSSize(width: 840, height: 600)
     setContentSize(NSSize(width: 1280, height: 800))
     center()
+    collectionBehavior.insert(.fullScreenPrimary)
+    delegate = self
 
     // 窗口拖动通道：Flutter 顶部预留区拖动时按增量移动窗口
     let registrar = flutterViewController.registrar(forPlugin: "DuckMusicWindow")
+    shortcutChannel = FlutterMethodChannel(
+      name: "duckmusic/desktop-shortcuts", binaryMessenger: registrar.messenger)
+    DispatchQueue.main.async { [weak self] in self?.configureSettingsMenu() }
     let channel = FlutterMethodChannel(
       name: "duckmusic/window", binaryMessenger: registrar.messenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard let self = self else { return }
-      if call.method == "moveBy",
+      guard let self = self else {
+        result(FlutterError(code: "window_unavailable", message: nil, details: nil))
+        return
+      }
+      if call.method == "isFullScreen" {
+        result(self.styleMask.contains(.fullScreen))
+      } else if call.method == "setFullScreen",
+        let enabled = call.arguments as? Bool
+      {
+        if self.fullscreenTransition {
+          result(false)
+        } else if self.styleMask.contains(.fullScreen) == enabled {
+          result(true)
+        } else {
+          self.fullscreenTransition = true
+          self.fullscreenRequest = result
+          self.toggleFullScreen(nil)
+        }
+      } else if call.method == "moveBy",
         let args = call.arguments as? [String: Double]
       {
+        guard !self.styleMask.contains(.fullScreen), !self.fullscreenTransition else {
+          result(nil)
+          return
+        }
         var frame = self.frame
         frame.origin.x += args["dx"] ?? 0
         frame.origin.y -= args["dy"] ?? 0
@@ -70,9 +102,9 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
       } else if call.method == "setStatusLyrics",
         let args = call.arguments as? [String: Any]
       {
-        let enabled = args["enabled"] as? Bool ?? false
-        let text = args["text"] as? String ?? ""
-        self.updateStatusLyrics(enabled: enabled, text: text)
+        self.lastStatusOptions = args
+        self.hideOnClose = args["hideOnClose"] as? Bool ?? true
+        self.updateStatusLyrics(args)
         result(nil)
       } else {
         result(FlutterMethodNotImplemented)
@@ -99,6 +131,37 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
       self?.handleSystemMediaCall(call, result: result)
     }
 
+  }
+
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    fullscreenTransition = true
+  }
+
+  func windowWillExitFullScreen(_ notification: Notification) {
+    fullscreenTransition = true
+  }
+
+  func windowDidEnterFullScreen(_ notification: Notification) {
+    finishFullscreenTransition(success: true)
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    finishFullscreenTransition(success: true)
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    finishFullscreenTransition(success: false)
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    finishFullscreenTransition(success: false)
+  }
+
+  private func finishFullscreenTransition(success: Bool) {
+    fullscreenTransition = false
+    let request = fullscreenRequest
+    fullscreenRequest = nil
+    request?(success)
   }
 
   deinit {
@@ -276,12 +339,39 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
         return
       }
       presentCastPicker(url: url, result: result)
+    case "showRoutePicker":
+      presentAudioRoutePicker(result: result)
     case "stopCast":
       resetCastPlayer(notify: true)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  private func presentAudioRoutePicker(result: @escaping FlutterResult) {
+    guard let content = contentView else {
+      result(FlutterError(code: "unavailable", message: "无法显示音频输出设备", details: nil))
+      return
+    }
+
+    audioRoutePicker?.removeFromSuperview()
+    let picker = AVRoutePickerView(frame: NSRect(x: 0, y: 0, width: 2, height: 2))
+    picker.delegate = self
+    picker.alphaValue = 0.01
+    picker.isRoutePickerButtonBordered = false
+    content.addSubview(picker)
+    picker.layoutSubtreeIfNeeded()
+    audioRoutePicker = picker
+
+    guard let button = routeButton(in: picker) else {
+      picker.removeFromSuperview()
+      audioRoutePicker = nil
+      result(FlutterError(code: "unavailable", message: "无法打开音频输出设备", details: nil))
+      return
+    }
+    button.performClick(nil)
+    result(["supported": true, "message": "请选择音频输出设备"])
   }
 
   private func presentCastPicker(url: URL, result: @escaping FlutterResult) {
@@ -329,8 +419,17 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
   }
 
   func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-      guard let self = self, let player = self.castPlayer else { return }
+    if routePickerView === audioRoutePicker {
+      audioRoutePicker = nil
+      DispatchQueue.main.async {
+        routePickerView.removeFromSuperview()
+      }
+      return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak routePickerView] in
+      guard let self = self, let picker = routePickerView,
+        picker === self.castRoutePicker, let player = self.castPlayer
+      else { return }
       if player.isExternalPlaybackActive {
         player.play()
         self.notifyCastState(connected: true)
@@ -376,8 +475,69 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
     NSApp.activate(ignoringOtherApps: true)
   }
 
-  private func updateStatusLyrics(enabled: Bool, text: String) {
-    if !enabled {
+  private func configureSettingsMenu() {
+    guard let menu = NSApp.mainMenu?.items.first?.submenu else { return }
+    // Reuse the XIB's Preferences item, including in localized menus.
+    let item = menu.items.first { $0.keyEquivalent == "," } ??
+      menu.insertItem(withTitle: "设置…", action: nil, keyEquivalent: ",",
+                      at: min(2, menu.numberOfItems))
+    item.title = "设置…"
+    item.target = self
+    item.action = #selector(openDesktopSettings(_:))
+    item.keyEquivalentModifierMask = .command
+  }
+
+  @objc private func openDesktopSettings(_ sender: Any?) {
+    if !isVisible { showMainWindow() }
+    shortcutChannel?.invokeMethod("perform", arguments: "preferences")
+  }
+
+  // AppKit resolves command equivalents before a Flutter view sees keyDown.
+  // Leave editing, close, fullscreen and application menu commands to AppKit.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    guard flags.contains(.command), let channel = shortcutChannel,
+          !(firstResponder is NSTextView), let key = event.charactersIgnoringModifiers?.lowercased()
+    else { return super.performKeyEquivalent(with: event) }
+    let action: String?
+    switch flags {
+    case [.command]:
+      if event.keyCode == 43 || key == "," || key == "，" {
+        action = "preferences"
+      } else {
+        action = ["1":"home", "2":"library", "3":"settings",
+                  "l":"like", "s":"shuffle", "r":"loop", "d":"status"][key]
+      }
+    case [.command, .control]:
+      action = key == "u" ? "lyrics" : nil
+    case [.command, .option]:
+      action = key == "u" ? "queue" : nil
+    case [.command, .shift]:
+      action = key == "f" ? "player" : nil
+    default:
+      action = nil
+    }
+    guard let action = action else { return super.performKeyEquivalent(with: event) }
+    if !event.isARepeat { channel.invokeMethod("perform", arguments: action) }
+    return true
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard hideOnClose else { return true }
+    orderOut(nil)
+    updateStatusLyrics(lastStatusOptions)
+    return false
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    updateStatusLyrics(lastStatusOptions)
+  }
+
+  private func updateStatusLyrics(_ options: [String: Any]) {
+    let pause = options["paused"] as? String ?? "playing"
+    let enabled = options["enabled"] as? Bool == true && pause != "hide"
+    let iconOnly = !enabled && hideOnClose && !isVisible
+    if !enabled && !iconOnly {
       if let item = lyricStatusItem {
         NSStatusBar.system.removeStatusItem(item)
       }
@@ -391,7 +551,61 @@ class MainFlutterWindow: NSWindow, AVRoutePickerViewDelegate {
       lyricStatusItem?.button?.target = self
       lyricStatusItem?.button?.action = #selector(statusItemClicked)
     }
-    lyricStatusItem?.button?.title = text.isEmpty ? "DuckMusic" : text
+    guard let item = lyricStatusItem, let button = item.button else { return }
+    if iconOnly {
+      item.length = NSStatusItem.squareLength
+      button.attributedTitle = NSAttributedString(string: "♫")
+      button.alphaValue = 1
+      button.toolTip = "显示 DuckMusic"
+      return
+    }
+
+    let text = options["text"] as? String ?? ""
+    let first = text.isEmpty ? "DuckMusic" : text
+    let second = options["second"] as? String ?? ""
+    let color: NSColor
+    switch options["color"] as? String {
+    case "red":
+      color = NSColor(srgbRed: 0.94, green: 0.26, blue: 0.35, alpha: 1)
+    case "cover":
+      let argb = (options["artwork"] as? NSNumber)?.uint32Value ?? 0xffffff
+      color = NSColor(srgbRed: CGFloat((argb >> 16) & 255) / 255,
+                      green: CGFloat((argb >> 8) & 255) / 255,
+                      blue: CGFloat(argb & 255) / 255, alpha: 1)
+    default:
+      color = .white
+    }
+
+    let cap = CGFloat(min(320, max(180, options["width"] as? Int ?? 240)))
+    var available = cap
+    if #available(macOS 12.0, *), let area = NSScreen.main?.auxiliaryTopRightArea {
+      available = min(cap, max(90, area.width - 180))
+    }
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    paragraph.lineBreakMode = .byTruncatingTail
+    let font = NSFont.systemFont(ofSize: second.isEmpty ? 12 : 9, weight: .medium)
+    let title = NSMutableAttributedString(string: first,
+      attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+    if !second.isEmpty {
+      title.append(NSAttributedString(string: "\n" + second,
+        attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: color.withAlphaComponent(0.78),
+                     .paragraphStyle: paragraph]))
+    }
+    item.length = min(available, ceil(title.size().width) + 18)
+    button.cell?.usesSingleLineMode = second.isEmpty
+    button.cell?.lineBreakMode = .byTruncatingTail
+    button.attributedTitle = title
+    button.toolTip = [first, second].filter { !$0.isEmpty }.joined(separator: "\n")
+    let alpha: CGFloat = pause == "fade" ? 0.42 : 1
+    if options["animate"] as? Bool == true && button.alphaValue != alpha {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = 0.35
+        button.animator().alphaValue = alpha
+      }
+    } else {
+      button.alphaValue = alpha
+    }
   }
 
   @objc private func statusItemClicked() {

@@ -49,6 +49,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'dart:ffi' as ffi;
 
 void _noop() {}
@@ -1233,7 +1234,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('接下来播放'), findsOneWidget);
     expect(find.text('列表循环'), findsOneWidget);
-    expect(find.text('2 首'), findsOneWidget);
+    expect(find.text('3 首'), findsOneWidget);
 
     await tester.tap(find.byTooltip('更多：测试下一首'));
     await tester.pumpAndSettle();
@@ -1242,21 +1243,30 @@ void main() {
     }
     await tester.tap(find.text('下一首播放'));
     await tester.pumpAndSettle();
-    expect(player.movedToNextIndex, 1);
+    expect(player.playedNext?.id, 'preview-next');
+    expect(player.playedNextQueueIndex, 1);
     expect(find.text('已设为下一首播放'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('更多：测试下一首'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('喜欢'));
     await tester.pumpAndSettle();
     expect(find.text('请先登录后再喜欢歌曲'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('下一首播放'), findsNothing);
 
     await tester.tap(find.text('列表循环'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.widgetWithText(CheckedPopupMenuItem<LoopMode>, '单曲循环'));
+    await tester.pumpAndSettle();
     expect(find.text('单曲循环'), findsOneWidget);
-    await tester.tap(find.text('单曲循环'));
-    await tester.pump();
+
+    await tester.tap(find.text('顺序播放'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(CheckedPopupMenuItem<bool>, '随机播放'));
+    await tester.pumpAndSettle();
     expect(find.text('随机播放'), findsOneWidget);
+    expect(find.text('单曲循环'), findsOneWidget);
 
     await tester.tap(find.byTooltip('关闭播放队列'));
     await tester.pumpAndSettle();
@@ -1370,29 +1380,24 @@ void main() {
     await tester.pumpAndSettle();
 
     final playlistCover = find.byWidgetPredicate(
-      (widget) => widget is AsyncCover && widget.size == 200,
+      (widget) => widget is AsyncCover && widget.size == 208,
     );
     expect(playlistCover, findsOneWidget);
-    expect(tester.getSize(playlistCover), const Size.square(200));
-    expect(tester.getSize(find.text('全部播放')).height, lessThan(32));
+    expect(tester.getSize(playlistCover), const Size.square(208));
+    final playAll = find.widgetWithText(FilledButton, '播放全部');
+    expect(playAll.hitTestable(), findsOneWidget);
+    expect(tester.getSize(playAll), const Size(136, 40));
     expect(
-      find.ancestor(
-        of: find.text('全部播放'),
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is Container &&
-              widget.decoration is BoxDecoration &&
-              (widget.decoration! as BoxDecoration).color ==
-                  theme.colorScheme.primary,
-        ),
-      ),
-      findsOneWidget,
+      tester.widget<FilledButton>(playAll).style?.backgroundColor?.resolve({}),
+      theme.colorScheme.onSurface,
     );
-    expect(find.text('展开全部'), findsOneWidget);
 
-    await tester.tap(find.text('展开全部'));
+    await tester.tap(find.text('全文'));
     await tester.pumpAndSettle();
-    expect(find.text('收起'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(SelectableText), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('更多：想去海边'));
     await tester.pumpAndSettle();
@@ -1633,11 +1638,11 @@ void main() {
 
     await tester.tap(find.text('我的'));
     await tester.pump();
-    final profileTitle = find.descendant(
-      of: find.byType(ProfileView),
-      matching: find.text('我的'),
-    );
+    final profileTitle = find.widgetWithText(ListTile, '账户概览');
     expect(profileTitle, findsOneWidget);
+    expect(tester.widget<ListTile>(profileTitle).selected, isTrue);
+    expect(find.byType(ProfileView), findsNothing);
+    expect(find.text('登录 DuckMusic'), findsOneWidget);
     expect(find.byTooltip('返回'), findsNothing);
 
     await tester.tap(find.text('首页').first);
@@ -1652,7 +1657,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('profile library routes keep the same nested shell behavior',
+  testWidgets(
+      'compact macOS profile library routes keep the same nested shell behavior',
       (tester) async {
     SharedPreferences.setMockInitialValues(const {
       'auth_token': 'library-route-token',
@@ -1674,7 +1680,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.physicalSize = const Size(700, 800);
 
     await tester.pumpWidget(
       MultiProvider(
@@ -1696,7 +1702,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('测试用户').last);
+    await tester.tap(find.text('我的').last);
     await tester.pump();
     await tester.tap(
       find.descendant(
@@ -1704,6 +1710,7 @@ void main() {
         matching: find.text('我的歌单'),
       ),
     );
+    await tester.pump();
     await tester.pump();
 
     expect(find.byType(UserPlaylistsView), findsOneWidget);
@@ -1719,15 +1726,11 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump();
 
-    expect(find.byType(UserLibraryView), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(UserLibraryView),
-        matching: find.text('播放历史'),
-      ),
-      findsOneWidget,
-    );
+    final page = tester.widget<UserLibraryView>(find.byType(UserLibraryView));
+    expect(page.kind, UserLibraryKind.history);
+    expect(page.title, '播放历史');
     expect(find.byTooltip('返回'), findsOneWidget);
     expect(find.byType(MiniPlayer), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -1774,14 +1777,18 @@ void main() {
     await tester.pump();
 
     final searchControl = find.byKey(const ValueKey('sidebar_search_control'));
-    expect(tester.getSize(searchControl).height, 40);
+    expect(tester.getSize(searchControl).height, 32);
     final searchRect = tester.getRect(searchControl);
     await tester.tapAt(Offset(searchRect.left + 1, searchRect.center.dy));
     await tester.pump();
     expect(find.byType(SearchView), findsOneWidget);
 
-    final qqSource = find.byKey(const ValueKey('search_source_qq'));
+    final picker = find.byKey(const ValueKey('search-source-picker'));
     await tester.pumpAndSettle();
+    final pickerRect = tester.getRect(picker);
+    await tester.tapAt(Offset(pickerRect.right - 2, pickerRect.center.dy));
+    await tester.pumpAndSettle();
+    final qqSource = find.byKey(const ValueKey('search_source_qq'));
     expect(tester.getSize(qqSource).height, greaterThanOrEqualTo(40));
     final sourceRect = tester.getRect(qqSource);
     await tester.tapAt(Offset(sourceRect.left + 2, sourceRect.bottom - 2));
@@ -2166,7 +2173,7 @@ void main() {
     expect(find.text('无损音质'), findsOneWidget);
 
     await tester.drag(find.byType(PageView), const Offset(-340, 0));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     final fullLyricLine = find.descendant(
       of: find.byType(ListView),
       matching: find.text('穿过人海只为与你相见'),
@@ -2358,9 +2365,8 @@ void main() {
         await tester.tap(details);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final quality = find.text(android && player.effectiveQuality == null
-            ? '设置音质'
-            : '当前音质');
+        final quality = find
+            .text(android && player.effectiveQuality == null ? '设置音质' : '当前音质');
         await tester.ensureVisible(quality);
         await tester.pumpAndSettle();
         expect(
@@ -3176,7 +3182,7 @@ class _PagedSearchMusicApi extends MusicApi {
 class _PreviewPlayerController extends PlayerController {
   _PreviewPlayerController() : super(settings: SettingsController());
 
-  int? movedToNextIndex;
+  int? playedNextQueueIndex;
   Song? playedNext;
   Duration? soughtTo;
   bool _playing = false;
@@ -3228,14 +3234,9 @@ class _PreviewPlayerController extends PlayerController {
   int get queueIndex => 0;
 
   @override
-  void moveToNext(int index) {
-    movedToNextIndex = index;
-    notifyListeners();
-  }
-
-  @override
   void playNext(Song song, {int? queueIndex}) {
     playedNext = song;
+    playedNextQueueIndex = queueIndex;
     notifyListeners();
   }
 

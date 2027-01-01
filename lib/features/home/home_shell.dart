@@ -1,5 +1,6 @@
 import '../car/car_home_view.dart';
 import 'mobile_navigation.dart';
+import 'desktop_navigation.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
@@ -25,13 +26,21 @@ import '../../widgets/user_avatar.dart';
 import '../discover/discover_view.dart';
 import '../playlists/playlists_view.dart';
 import '../playlists/playlist_import_view.dart';
+import '../playlists/create_playlist_dialog.dart';
 import '../player/mini_player.dart';
+import '../player/player_view.dart';
+import '../settings/desktop_settings_workspace.dart';
 import '../player/desktop_player_panel.dart';
 import '../profile/login_view.dart';
 import '../profile/profile_view.dart';
 import '../profile/user_library_view.dart';
 import '../search/search_view.dart';
 import '../library/library_view.dart';
+import '../library/local_music_view.dart';
+import '../library/downloads_view.dart';
+import '../profile/user_playlists_view.dart';
+import '../settings/notifications_view.dart';
+import '../settings/settings_view.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as liquid;
 
 /// 主框架：左侧导航（搜索 + 功能 + 我的歌单 + 用户信息）+ 内容区 + 底部全局播放栏。
@@ -43,12 +52,38 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  final _settingsWorkspace = GlobalKey<DesktopSettingsWorkspaceState>();
+  final _libraryKey = GlobalKey<LibraryViewState>();
+  final _toolbars =
+      List.generate(_pageCount, (_) => DesktopToolbarController());
+
   static const _discoverIndex = 2;
   static const _favoritesIndex = 3;
   static const _historyIndex = 4;
   static const _profileIndex = 5;
   static const _libraryIndex = 6;
-  static const _pageCount = 7;
+  static const _localIndex = 7;
+  static const _savedPlaylistsIndex = 8;
+  static const _createdPlaylistsIndex = 9;
+  static const _downloadsIndex = 10;
+  static const _notificationsIndex = 11;
+  static const _settingsIndex = 12;
+  static const _pageCount = 13;
+  static const _desktopTitles = [
+    '首页',
+    '搜索',
+    '发现',
+    '喜欢的音乐',
+    '播放历史',
+    '个人中心',
+    '媒体库',
+    '本地音乐',
+    '收藏的歌单',
+    '创建的歌单',
+    '下载的音乐',
+    '通知',
+    '设置',
+  ];
 
   /// 顶部采用「背景铺到屏幕最顶、内容自己让 inset」的页面。
   ///
@@ -67,6 +102,10 @@ class _HomeShellState extends State<HomeShell> {
   static const _scrollBehindDockPages = {..._edgeToEdgeTopPages, 1};
 
   int _index = 0;
+  bool _sidebarExpanded = true;
+  final List<int> _backPages = [];
+  final List<int> _forwardPages = [];
+  final _desktopRoutesChanged = ValueNotifier(0);
   String? _pendingSearchQuery;
   Key? _externalSearchKey;
   int _sourceVersion = 0;
@@ -116,6 +155,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    _desktopCommands.setMethodCallHandler(_handleDesktopCommand);
     _settings = context.read<SettingsController>();
     _player = context.read<PlayerController>();
     _auth = context.read<AuthController>();
@@ -216,6 +256,10 @@ class _HomeShellState extends State<HomeShell> {
       showAppToast(context, '请先登录后再收藏');
       return;
     }
+    if (song.source == 'local') {
+      showAppToast(context, '本地歌曲暂不支持收藏');
+      return;
+    }
     _favoriteBusy = true;
     final generation = _auth.sessionGeneration;
     final wasLiked = _player.liked;
@@ -232,6 +276,7 @@ class _HomeShellState extends State<HomeShell> {
         return;
       }
       _player.setLiked(!wasLiked);
+      UserPlaylistLibrary.instance.markChanged();
     } catch (_) {
       if (mounted && generation == _auth.sessionGeneration) {
         showAppToast(context, '收藏操作失败，请重试');
@@ -243,22 +288,38 @@ class _HomeShellState extends State<HomeShell> {
 
   void _openMembershipCenter() {
     if (!mounted) return;
-    switchTo(_profileIndex);
+    if (usesDesktopNavigation(context)) {
+      _selectPage(_settingsIndex);
+      _tabKeys[_settingsIndex].currentState?.popToRoot();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _index == _settingsIndex) {
+          _settingsWorkspace.currentState?.showMembership();
+        }
+      });
+      showAppToast(context, '播放需要有效会员');
+      return;
+    }
+    _selectPage(_profileIndex);
     showAppToast(
       context,
       '播放需要有效会员，可在个人中心查看会员状态',
       action: SnackBarAction(
         label: '查看会员',
-        onPressed: () => switchTo(_profileIndex),
+        onPressed: () => _selectPage(_profileIndex),
       ),
     );
   }
 
   @override
   void dispose() {
+    _desktopCommands.setMethodCallHandler(null);
     _settings.removeListener(_onSettingsChanged);
     _auth.removeListener(_onAuthChanged);
     _searchFocusNode.dispose();
+    _desktopRoutesChanged.dispose();
+    for (final toolbar in _toolbars) {
+      toolbar.dispose();
+    }
     if (_player.onSongPlayed == _recordPlayedSong) {
       _player.onSongPlayed = null;
     }
@@ -279,12 +340,24 @@ class _HomeShellState extends State<HomeShell> {
     _lastAuthGeneration = _auth.sessionGeneration;
     setState(() {
       _authVersion++;
+      _backPages.clear();
+      _forwardPages.clear();
       _activePlaylistId = null;
+      for (final page in [_savedPlaylistsIndex, _createdPlaylistsIndex]) {
+        _pageCache[page] = null;
+      }
       _unreadNotifications = 0;
       if (!_auth.isLoggedIn &&
-          (_index == _favoritesIndex || _index == _historyIndex)) {
-        _index = _profileIndex;
-        _visitedPages.add(_profileIndex);
+          const {
+            _favoritesIndex,
+            _historyIndex,
+            _savedPlaylistsIndex,
+            _createdPlaylistsIndex,
+            _notificationsIndex,
+          }.contains(_index)) {
+        _index =
+            usesDesktopNavigation(context) ? _settingsIndex : _profileIndex;
+        _visitedPages.add(_index);
       }
     });
     unawaited(_loadUnreadNotifications());
@@ -294,7 +367,10 @@ class _HomeShellState extends State<HomeShell> {
         _favoritesIndex,
         _historyIndex,
         _profileIndex,
-        _libraryIndex
+        _libraryIndex,
+        _savedPlaylistsIndex,
+        _createdPlaylistsIndex,
+        _notificationsIndex,
       ]) {
         _tabKeys[index].currentState?.popToRoot();
       }
@@ -305,6 +381,83 @@ class _HomeShellState extends State<HomeShell> {
     final focusedContext = FocusManager.instance.primaryFocus?.context;
     return focusedContext?.widget is EditableText ||
         focusedContext?.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  static const _desktopCommands = MethodChannel('duckmusic/desktop-shortcuts');
+
+  Future<void> _handleDesktopCommand(MethodCall call) async {
+    if (!mounted ||
+        call.method != 'perform' ||
+        _editingText ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        !usesDesktopNavigation(context)) {
+      return;
+    }
+    final action = _MacAction.values.asNameMap()[call.arguments];
+    if (action != null) _performMacCommand(action);
+  }
+
+  double _previousVolume = .7;
+  void _performMacCommand(_MacAction action) {
+    switch (action) {
+      case _MacAction.back:
+        if (_miniPlayerPanel != null) {
+          setState(() => _miniPlayerPanel = null);
+        } else {
+          _desktopBack();
+        }
+      case _MacAction.home:
+        _selectPage(0);
+      case _MacAction.library:
+        _selectPage(_libraryIndex);
+      case _MacAction.settings:
+        _selectPage(_settingsIndex);
+      case _MacAction.preferences:
+        _selectPage(_settingsIndex);
+        _tabKeys[_settingsIndex].currentState?.popToRoot();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _index == _settingsIndex) {
+            _settingsWorkspace.currentState?.showDesktopPreferences();
+          }
+        });
+      case _MacAction.like:
+        _toggleFavorite();
+      case _MacAction.shuffle:
+        _player.toggleShuffle();
+      case _MacAction.loop:
+        _player.cycleLoopMode();
+      case _MacAction.lyrics:
+      case _MacAction.queue:
+        if (_player.current == null) return;
+        final pane = action == _MacAction.lyrics
+            ? MiniPlayerPanel.lyrics
+            : MiniPlayerPanel.queue;
+        setState(
+            () => _miniPlayerPanel = _miniPlayerPanel == pane ? null : pane);
+      case _MacAction.status:
+        _settings.setStatusBarLyrics(!_settings.statusBarLyrics);
+      case _MacAction.player:
+        if (_player.current != null) {
+          Navigator.of(context)
+              .push(buildPlayerRoute(reducedMotion: _settings.reduceMotion));
+        }
+      case _MacAction.mute:
+        if (_player.volume > 0) {
+          _previousVolume = _player.volume;
+          _player.setVolume(0);
+        } else {
+          _player.setVolume(_previousVolume);
+        }
+      case _MacAction.rewind:
+      case _MacAction.forward:
+        if (_player.current == null) return;
+        final delta = action == _MacAction.forward ? 10000 : -10000;
+        final end =
+            _player.duration?.inMilliseconds ?? _player.current!.durationMs;
+        final target = _player.position.inMilliseconds + delta;
+        _player.seek(
+            Duration(milliseconds: target.clamp(0, end > 0 ? end : 1 << 31)));
+    }
   }
 
   void _focusSearch() {
@@ -338,7 +491,41 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void switchTo(int index) {
+  void _onDesktopRouteChanged() {
+    // Navigator observers can run during a build. Wait until its route
+    // mutation has settled before refreshing the toolbar.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_activePlaylistId != null &&
+          _index == _profileIndex &&
+          !_tabCanPop[_profileIndex].value) {
+        setState(() => _activePlaylistId = null);
+      }
+      _desktopRoutesChanged.value++;
+    });
+  }
+
+  void _desktopBack() {
+    if (_tabKeys[_index].currentState?.goBack() == true) return;
+    if (_index == _settingsIndex &&
+        _settingsWorkspace.currentState?.closeDetail() == true) {
+      return;
+    }
+    if (_backPages.isEmpty) return;
+    _forwardPages.add(_index);
+    switchTo(_backPages.removeLast(), recordHistory: false);
+  }
+
+  void _desktopForward() {
+    if (_tabKeys[_index].currentState?.goForward() == true) return;
+    if (_forwardPages.isEmpty) return;
+    _backPages.add(_index);
+    switchTo(_forwardPages.removeLast(), recordHistory: false);
+  }
+
+  void _toggleSidebar() => setState(() => _sidebarExpanded = !_sidebarExpanded);
+
+  void switchTo(int index, {bool recordHistory = true}) {
     if (index < 0 || index >= _pageCount) return;
     FocusManager.instance.primaryFocus?.unfocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -346,11 +533,18 @@ class _HomeShellState extends State<HomeShell> {
         _tabKeys[index].currentState?.focus();
       }
     });
+    if (index == _settingsIndex) {
+      _settingsWorkspace.currentState?.refreshAccount();
+    }
     if (_index == index && _visitedPages.contains(index)) {
       _tabKeys[index].currentState?.popToRoot();
       return;
     }
     setState(() {
+      if (recordHistory && usesDesktopNavigation(context)) {
+        _backPages.add(_index);
+        _forwardPages.clear();
+      }
       _index = index;
       _visitedPages.add(index);
       // 切换到其他页面时清空活跃歌单ID
@@ -376,14 +570,28 @@ class _HomeShellState extends State<HomeShell> {
     final wide = windowWidth >= GBreakpoints.sidebar;
     final androidPhone =
         !wide && Theme.of(context).platform == TargetPlatform.android;
-    final sidebarWidth = (windowWidth * 0.205).clamp(224.0, 264.0);
+    final desktop = usesDesktopNavigation(context);
+    final showSidebar = wide && (!desktop || _sidebarExpanded);
+    final sidebarWidth = !showSidebar
+        ? 0.0
+        : desktop
+            ? 236.0
+            : (windowWidth * 0.205).clamp(224.0, 264.0);
+    final pageColor =
+        desktop ? desktopPageColor(context) : scheme.surfaceContainerLowest;
     final hasCurrentSong =
         context.select<PlayerController, bool>((p) => p.current != null);
-    final playerPanelWidth = (windowWidth * 0.30).clamp(360.0, 420.0);
-    final dockedPlayerPanel = windowWidth >= GBreakpoints.desktopPlayer &&
-        hasCurrentSong &&
-        windowWidth - sidebarWidth - playerPanelWidth >= 560;
+    final playerPanelWidth =
+        desktop ? 368.0 : (windowWidth * 0.30).clamp(360.0, 420.0);
+    final dockedPlayerPanel = hasCurrentSong &&
+        (desktop
+            ? MediaQuery.sizeOf(context).height >= 460
+            : windowWidth >= GBreakpoints.desktopPlayer &&
+                windowWidth - sidebarWidth - playerPanelWidth >= 560);
     final panelVisible = dockedPlayerPanel && _miniPlayerPanel != null;
+    final desktopDockInset = desktop && hasCurrentSong
+        ? MiniPlayer.floatingDesktopHeight(context) + 28
+        : 0.0;
     final pages = List<Widget>.generate(
       _pageCount,
       (pageIndex) => _visitedPages.contains(pageIndex)
@@ -396,6 +604,8 @@ class _HomeShellState extends State<HomeShell> {
     final canPopTab = _tabCanPop[_index];
     return Shortcuts(
       shortcuts: <LogicalKeySet, Intent>{
+        if (desktop && Theme.of(context).platform == TargetPlatform.macOS)
+          ..._macBindings,
         LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.keyF):
             const _FocusSearchIntent(),
         LogicalKeySet(LogicalKeyboardKey.control, LogicalKeyboardKey.keyF):
@@ -430,6 +640,12 @@ class _HomeShellState extends State<HomeShell> {
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
+          _MacCommand: _PlaybackAction<_MacCommand>(
+              enabled: () => !_editingText,
+              onInvoke: (intent) {
+                _performMacCommand(intent.action);
+                return null;
+              }),
           _FocusSearchIntent: CallbackAction<_FocusSearchIntent>(
             onInvoke: (_) {
               _focusSearch();
@@ -536,267 +752,429 @@ class _HomeShellState extends State<HomeShell> {
           },
           child: Scaffold(
             key: const ValueKey('home-shell-scaffold'),
-            backgroundColor: scheme.surfaceContainerLowest,
+            backgroundColor: pageColor,
             body: NotificationListener<ScrollNotification>(
                 onNotification: DockMinimize.handleScroll,
                 child: liquid.LiquidGlassScope(
-                child: ColoredBox(
-              color: scheme.surfaceContainerLowest,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Positioned.fill(
-                    child: liquid.GlassBackgroundSource(
-                        child: Column(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              if (wide)
-                                _Sidebar(
-                                  width: sidebarWidth,
-                                  topInset: macOS ? 48 : 18,
-                                  selected: _index,
-                                  onSelect: _selectPage,
-                                  onOpenPlaylist: _openUserPlaylist,
-                                  onSearch: _openSearchQuery,
-                                  searchQuery: _pendingSearchQuery,
-                                  activePlaylistId: _activePlaylistId,
-                                ),
-                              Expanded(
-                                child: AnimatedPadding(
-                                  duration: PlatformMotion.duration(
-                                      context, Motion.normal),
-                                  curve: Motion.standard,
-                                  padding: EdgeInsets.only(
-                                    right: panelVisible ? playerPanelWidth : 0,
-                                  ),
-                                  child: Center(
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: GBreakpoints.contentMax,
-                                      ),
-                                      child: GWindowControlsSafeRegion(
-                                        safe: wide,
-                                        child: ValueListenableBuilder<bool>(
-                                          valueListenable: canPopTab,
-                                          builder:
-                                              (context, nestedCanPop, child) {
-                                            final scrollBehindDock =
-                                                androidPhone &&
-                                                    !nestedCanPop &&
-                                                    _scrollBehindDockPages
-                                                        .contains(_index);
-                                            final androidDockHeight =
-                                                nestedCanPop &&
-                                                        !(_index ==
-                                                                _profileIndex &&
-                                                            _reportOpen) &&
-                                                        _index != _libraryIndex
-                                                    ? (hasCurrentSong
-                                                        ? MiniPlayer
-                                                            .compactDockHeight(
-                                                                context)
-                                                        : 0.0)
-                                                    : _BottomNav.androidHeight(
-                                                        context,
-                                                        hasCurrentSong);
-                                            final dockInset = wide ||
-                                                    keyboardOpen
-                                                ? 0.0
-                                                : androidPhone
-                                                    ? bottomSystemInset +
-                                                        androidDockHeight +
-                                                        (androidDockHeight > 0
-                                                            ? 2
-                                                            : 0)
-                                                    : nestedCanPop &&
-                                                            _index !=
-                                                                _libraryIndex
-                                                        ? hasCurrentSong
-                                                            ? MiniPlayer
-                                                                    .mobileHeight(
-                                                                        context) +
-                                                                20 +
-                                                                bottomSystemInset
-                                                            : bottomSystemInset
-                                                        : 84.0 +
-                                                            (hasCurrentSong
-                                                                ? MiniPlayer.mobileHeight(
-                                                                        context) +
-                                                                    8
-                                                                : 0) +
-                                                            bottomSystemInset;
-                                            return FloatingDockInsets(
-                                              bottom: scrollBehindDock ||
-                                                      (!nestedCanPop &&
-                                                          !androidPhone)
-                                                  ? dockInset
+                    child: ColoredBox(
+                  color: pageColor,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        child: liquid.GlassBackgroundSource(
+                            child: Column(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (showSidebar)
+                                    _Sidebar(
+                                      width: sidebarWidth,
+                                      topInset:
+                                          macOS ? (desktop ? 36 : 48) : 18,
+                                      desktop: desktop,
+                                      onToggle: _toggleSidebar,
+                                      onFocusSearch: _focusSearch,
+                                      selected: _index,
+                                      onSelect: _selectPage,
+                                      onOpenPlaylist: _openUserPlaylist,
+                                      onSearch: _openSearchQuery,
+                                      searchQuery: _pendingSearchQuery,
+                                      activePlaylistId: _activePlaylistId,
+                                    ),
+                                  Expanded(
+                                    key: const ValueKey('shell-content'),
+                                    child: Column(
+                                      children: [
+                                        if (desktop)
+                                          ListenableBuilder(
+                                            listenable: _desktopRoutesChanged,
+                                            builder: (context, _) {
+                                              final tab =
+                                                  _tabKeys[_index].currentState;
+                                              if (_index == _settingsIndex &&
+                                                  showSidebar &&
+                                                  tab?.canPopListenable.value !=
+                                                      true) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              return DesktopNavigationBar(
+                                                toolbar: _toolbars[_index],
+                                                title: tab?.routeTitle ??
+                                                    _desktopTitles[_index],
+                                                showSidebar: showSidebar,
+                                                unread: _unreadNotifications,
+                                                onToggleSidebar: _toggleSidebar,
+                                                onCreatePlaylist: _index ==
+                                                            _libraryIndex &&
+                                                        tab?.canPopListenable
+                                                                .value !=
+                                                            true
+                                                    ? () => _libraryKey
+                                                        .currentState
+                                                        ?.createPlaylist()
+                                                    : null,
+                                                onBack: (tab?.canPopListenable
+                                                                .value ==
+                                                            true ||
+                                                        _backPages.isNotEmpty)
+                                                    ? _desktopBack
+                                                    : null,
+                                                onForward:
+                                                    (tab?.hasForward == true ||
+                                                            _forwardPages
+                                                                .isNotEmpty)
+                                                        ? _desktopForward
+                                                        : null,
+                                                onNotifications: () =>
+                                                    _selectPage(
+                                                        _notificationsIndex),
+                                                onSettings: () =>
+                                                    _selectPage(_settingsIndex),
+                                              );
+                                            },
+                                          ),
+                                        Expanded(
+                                          key: const ValueKey('shell-pages'),
+                                          child: AnimatedPadding(
+                                            duration: PlatformMotion.duration(
+                                                context, Motion.normal),
+                                            curve: Motion.standard,
+                                            padding: EdgeInsets.only(
+                                              right: panelVisible && !desktop
+                                                  ? playerPanelWidth
                                                   : 0,
-                                              child: AnimatedPadding(
-                                                duration:
-                                                    PlatformMotion.duration(
-                                                        context, Motion.normal),
-                                                curve: Motion.standard,
-                                                padding: EdgeInsets.only(
-                                                  bottom: nestedCanPop ||
-                                                          (androidPhone &&
-                                                              !scrollBehindDock)
-                                                      ? dockInset
-                                                      : 0,
+                                            ),
+                                            child: Center(
+                                              child: ConstrainedBox(
+                                                constraints: BoxConstraints(
+                                                  maxWidth: desktop
+                                                      ? double.infinity
+                                                      : GBreakpoints.contentMax,
                                                 ),
-                                                child: MediaQuery.removePadding(
-                                                  context: context,
-                                                  removeBottom: !wide,
-                                                  child: child!,
+                                                child:
+                                                    GWindowControlsSafeRegion(
+                                                  safe: wide,
+                                                  child: ValueListenableBuilder<
+                                                      bool>(
+                                                    valueListenable: canPopTab,
+                                                    builder: (context,
+                                                        nestedCanPop, child) {
+                                                      final scrollBehindDock =
+                                                          androidPhone &&
+                                                              !nestedCanPop &&
+                                                              _scrollBehindDockPages
+                                                                  .contains(
+                                                                      _index);
+                                                      final androidDockHeight = nestedCanPop &&
+                                                              !(_index ==
+                                                                      _profileIndex &&
+                                                                  _reportOpen) &&
+                                                              _index !=
+                                                                  _libraryIndex
+                                                          ? (hasCurrentSong
+                                                              ? MiniPlayer
+                                                                  .compactDockHeight(
+                                                                      context)
+                                                              : 0.0)
+                                                          : _BottomNav
+                                                              .androidHeight(
+                                                                  context,
+                                                                  hasCurrentSong);
+                                                      final dockInset = wide ||
+                                                              keyboardOpen
+                                                          ? 0.0
+                                                          : androidPhone
+                                                              ? bottomSystemInset +
+                                                                  androidDockHeight +
+                                                                  (androidDockHeight >
+                                                                          0
+                                                                      ? 2
+                                                                      : 0)
+                                                              : nestedCanPop &&
+                                                                      _index !=
+                                                                          _libraryIndex
+                                                                  ? hasCurrentSong
+                                                                      ? MiniPlayer.mobileHeight(
+                                                                              context) +
+                                                                          20 +
+                                                                          bottomSystemInset
+                                                                      : bottomSystemInset
+                                                                  : 84.0 +
+                                                                      (hasCurrentSong
+                                                                          ? MiniPlayer.mobileHeight(context) +
+                                                                              8
+                                                                          : 0) +
+                                                                      bottomSystemInset;
+                                                      final desktopScrollBehind =
+                                                          desktop &&
+                                                              !nestedCanPop &&
+                                                              const {
+                                                                0,
+                                                                _historyIndex,
+                                                                _favoritesIndex,
+                                                                _savedPlaylistsIndex,
+                                                                _createdPlaylistsIndex,
+                                                                _libraryIndex,
+                                                                _discoverIndex
+                                                              }.contains(
+                                                                  _index);
+                                                      return FloatingDockInsets(
+                                                        bottom:
+                                                            desktopScrollBehind
+                                                                ? desktopDockInset
+                                                                : scrollBehindDock ||
+                                                                        (!nestedCanPop &&
+                                                                            !androidPhone)
+                                                                    ? dockInset
+                                                                    : 0,
+                                                        child: AnimatedPadding(
+                                                          duration: PlatformMotion
+                                                              .duration(
+                                                                  context,
+                                                                  Motion
+                                                                      .normal),
+                                                          curve:
+                                                              Motion.standard,
+                                                          padding:
+                                                              EdgeInsets.only(
+                                                            bottom: desktop &&
+                                                                    !desktopScrollBehind
+                                                                ? desktopDockInset
+                                                                : nestedCanPop ||
+                                                                        (androidPhone &&
+                                                                            !scrollBehindDock)
+                                                                    ? dockInset
+                                                                    : 0,
+                                                          ),
+                                                          child: MediaQuery
+                                                              .removePadding(
+                                                            context: context,
+                                                            removeBottom: !wide,
+                                                            child: child!,
+                                                          ),
+                                                        ),
+                                                      );
+                                                    },
+                                                    child: _AnimatedTabStack(
+                                                      index: _index,
+                                                      children: [
+                                                        for (var i = 0;
+                                                            i < pages.length;
+                                                            i++)
+                                                          ListenableProvider<
+                                                                  DesktopToolbarController>.value(
+                                                              value:
+                                                                  _toolbars[i],
+                                                              child:
+                                                                  _TabNavigator(
+                                                                key:
+                                                                    _tabKeys[i],
+                                                                active:
+                                                                    _index == i,
+                                                                canPopListenable:
+                                                                    _tabCanPop[
+                                                                        i],
+                                                                onRouteChanged:
+                                                                    _onDesktopRouteChanged,
+                                                                edgeToEdgeTop: _edgeToEdgeTopPages
+                                                                        .contains(
+                                                                            i) ||
+                                                                    (i == 1 &&
+                                                                        PlatformMotion.isAndroid(
+                                                                            context)),
+                                                                child: pages[i],
+                                                              )),
+                                                      ],
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
-                                            );
-                                          },
-                                          child: _AnimatedTabStack(
-                                            index: _index,
-                                            children: [
-                                              for (var i = 0;
-                                                  i < pages.length;
-                                                  i++)
-                                                _TabNavigator(
-                                                  key: _tabKeys[i],
-                                                  active: _index == i,
-                                                  canPopListenable:
-                                                      _tabCanPop[i],
-                                                  edgeToEdgeTop:
-                                                      _edgeToEdgeTopPages
-                                                              .contains(i) ||
-                                                          (i == 1 &&
-                                                              PlatformMotion
-                                                                  .isAndroid(
-                                                                      context)),
-                                                  child: pages[i],
-                                                ),
-                                            ],
+                                            ),
                                           ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (wide && !desktop)
+                              MiniPlayer(
+                                sidebarWidth: sidebarWidth,
+                                panel:
+                                    dockedPlayerPanel ? _miniPlayerPanel : null,
+                                onPanelChanged: dockedPlayerPanel
+                                    ? (panel) =>
+                                        setState(() => _miniPlayerPanel = panel)
+                                    : null,
+                              ),
+                          ],
+                        )),
+                      ),
+                      if (desktop && hasCurrentSong)
+                        Positioned(
+                          left: sidebarWidth + 14,
+                          right: 14,
+                          bottom: 18,
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 920),
+                              child: MiniPlayer(
+                                floatingDesktop: true,
+                                onFavorite: _toggleFavorite,
+                                panel:
+                                    dockedPlayerPanel ? _miniPlayerPanel : null,
+                                onPanelChanged: dockedPlayerPanel
+                                    ? (panel) =>
+                                        setState(() => _miniPlayerPanel = panel)
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (!wide)
+                        ValueListenableBuilder<bool>(
+                          valueListenable: canPopTab,
+                          builder: (context, nested, child) {
+                            final tabCanPop = nested &&
+                                _index != _libraryIndex &&
+                                !(androidPhone &&
+                                    _index == _profileIndex &&
+                                    _reportOpen);
+                            if (keyboardOpen ||
+                                (tabCanPop && !hasCurrentSong)) {
+                              return const SizedBox.shrink();
+                            }
+                            if (androidPhone) {
+                              return Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: GSystemBarGlass(
+                                  key:
+                                      const ValueKey('android-navigation-rail'),
+                                  background:
+                                      scheme.brightness == Brightness.dark
+                                          ? DarkPalette.navigation
+                                          : scheme.surfaceContainerLow,
+                                  bottom: true,
+                                  child: SafeArea(
+                                    top: false,
+                                    child: Padding(
+                                      padding: EdgeInsets.zero,
+                                      child: Align(
+                                        heightFactor: 1,
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                              maxWidth: 720),
+                                          child: tabCanPop
+                                              ? const MiniPlayer(
+                                                  integrated: true)
+                                              : _BottomNav(
+                                                  selected: _index,
+                                                  onSelect: _selectPage,
+                                                  hasCurrentSong:
+                                                      hasCurrentSong,
+                                                  unreadNotifications:
+                                                      _unreadNotifications),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
+                              );
+                            }
+                            final horizontalInset =
+                                windowWidth < 360 ? 8.0 : 16.0;
+                            return Positioned(
+                              left: systemPadding.left + horizontalInset,
+                              right: systemPadding.right + horizontalInset,
+                              bottom: bottomSystemInset + 10,
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 560),
+                                  child: tabCanPop
+                                      ? const MiniPlayer()
+                                      : _BottomNav(
+                                          selected: _index,
+                                          onSelect: _selectPage,
+                                          hasCurrentSong: hasCurrentSong,
+                                        ),
+                                ),
                               ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
-                        if (wide)
-                          MiniPlayer(
-                            sidebarWidth: sidebarWidth,
-                            panel: dockedPlayerPanel ? _miniPlayerPanel : null,
-                            onPanelChanged: dockedPlayerPanel
-                                ? (panel) =>
-                                    setState(() => _miniPlayerPanel = panel)
-                                : null,
-                          ),
-                      ],
-                    )),
-                  ),
-                  if (!wide)
-                    ValueListenableBuilder<bool>(
-                      valueListenable: canPopTab,
-                      builder: (context, nested, child) {
-                        final tabCanPop = nested &&
-                            _index != _libraryIndex &&
-                            !(androidPhone &&
-                                _index == _profileIndex &&
-                                _reportOpen);
-                        if (keyboardOpen || (tabCanPop && !hasCurrentSong)) {
-                          return const SizedBox.shrink();
-                        }
-                        if (androidPhone) {
-                          return Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: GSystemBarGlass(
-                              key: const ValueKey('android-navigation-rail'),
-                              background: scheme.brightness == Brightness.dark
-                                  ? DarkPalette.navigation
-                                  : scheme.surfaceContainerLow,
-                              bottom: true,
-                              child: SafeArea(
-                                top: false,
-                                child: Padding(
-                                  padding: EdgeInsets.zero,
-                                  child: Align(
-                                    heightFactor: 1,
-                                    child: ConstrainedBox(
-                                      constraints:
-                                          const BoxConstraints(maxWidth: 720),
-                                      child: tabCanPop
-                                          ? const MiniPlayer(integrated: true)
-                                          : _BottomNav(
-                                              selected: _index,
-                                              onSelect: _selectPage,
-                                              hasCurrentSong: hasCurrentSong,
-                                              unreadNotifications:
-                                                  _unreadNotifications),
-                                    ),
+                      if (desktop && dockedPlayerPanel)
+                        Positioned(
+                          top: 52,
+                          right: 12,
+                          bottom: desktopDockInset + 2,
+                          width: playerPanelWidth,
+                          child: AnimatedSwitcher(
+                            duration:
+                                PlatformMotion.duration(context, Motion.normal),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) =>
+                                SlideTransition(
+                              position: Tween(
+                                      begin: const Offset(1.1, 0),
+                                      end: Offset.zero)
+                                  .animate(animation),
+                              child: FadeTransition(
+                                  opacity: animation, child: child),
+                            ),
+                            child: _miniPlayerPanel == null
+                                ? const SizedBox.shrink()
+                                : DesktopFloatingPanel(
+                                    panel: _miniPlayerPanel!,
+                                    onPanelChanged: (panel) => setState(
+                                        () => _miniPlayerPanel = panel),
+                                    onFavorite: _toggleFavorite,
                                   ),
+                          ),
+                        )
+                      else if (dockedPlayerPanel)
+                        AnimatedPositioned(
+                          duration:
+                              PlatformMotion.duration(context, Motion.normal),
+                          curve: Motion.standard,
+                          top: 0,
+                          bottom: MiniPlayer.desktopHeight(context),
+                          right: _miniPlayerPanel == null
+                              ? -playerPanelWidth - 24
+                              : 0,
+                          width: playerPanelWidth,
+                          child: IgnorePointer(
+                            ignoring: !panelVisible,
+                            child: ExcludeFocus(
+                              excluding: !panelVisible,
+                              child: ExcludeSemantics(
+                                excluding: !panelVisible,
+                                child: DesktopPlayerPanel(
+                                  panel: _miniPlayerPanel ??
+                                      MiniPlayerPanel.lyrics,
+                                  onClose: () =>
+                                      setState(() => _miniPlayerPanel = null),
                                 ),
                               ),
                             ),
-                          );
-                        }
-                        final horizontalInset = windowWidth < 360 ? 8.0 : 16.0;
-                        return Positioned(
-                          left: systemPadding.left + horizontalInset,
-                          right: systemPadding.right + horizontalInset,
-                          bottom: bottomSystemInset + 10,
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 560),
-                              child: tabCanPop
-                                  ? const MiniPlayer()
-                                  : _BottomNav(
-                                      selected: _index,
-                                      onSelect: _selectPage,
-                                      hasCurrentSong: hasCurrentSong,
-                                    ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  if (dockedPlayerPanel)
-                    AnimatedPositioned(
-                      duration: PlatformMotion.duration(context, Motion.normal),
-                      curve: Motion.standard,
-                      top: 0,
-                      bottom: MiniPlayer.desktopHeight(context),
-                      right:
-                          _miniPlayerPanel == null ? -playerPanelWidth - 24 : 0,
-                      width: playerPanelWidth,
-                      child: IgnorePointer(
-                        ignoring: !panelVisible,
-                        child: ExcludeFocus(
-                          excluding: !panelVisible,
-                          child: ExcludeSemantics(
-                            excluding: !panelVisible,
-                            child: DesktopPlayerPanel(
-                              panel: _miniPlayerPanel ?? MiniPlayerPanel.lyrics,
-                              onClose: () =>
-                                  setState(() => _miniPlayerPanel = null),
-                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  if (macOS && wide)
-                    Positioned(
-                      left: 0,
-                      width: sidebarWidth,
-                      top: 0,
-                      child: const _WindowDragBar(),
-                    ),
-                ],
-              ),
-            ))),
+                      if (macOS && wide)
+                        Positioned(
+                          left: 0,
+                          width: desktop ? 69 : sidebarWidth,
+                          top: 0,
+                          child: const _WindowDragBar(),
+                        ),
+                    ],
+                  ),
+                ))),
           ),
         ),
       ),
@@ -809,6 +1187,8 @@ class _HomeShellState extends State<HomeShell> {
         return DiscoverView(
           key: ValueKey('home_$_sourceVersion'),
           title: '首页',
+          desktopBrowse: true,
+          onHistory: () => _selectPage(_historyIndex),
           onSearch: () {
             if (PlatformMotion.isAndroid(context) &&
                 MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
@@ -830,15 +1210,40 @@ class _HomeShellState extends State<HomeShell> {
           onCancel: () => _selectPage(0),
         );
       case _discoverIndex:
-        return PlaylistsView(
+        return Builder(
           key: ValueKey('discover_$_sourceVersion'),
-          title: '发现',
-          subtitle: '去听一些还没遇见过的声音',
+          builder: (context) => usesDesktopNavigation(context)
+              ? const DiscoverView(desktopBrowse: true, desktopDiscovery: true)
+              : const PlaylistsView(
+                  title: '发现',
+                  subtitle: '去听一些还没遇见过的声音',
+                ),
         );
       case _libraryIndex:
         return LibraryView(
+            key: _libraryKey,
             onOpenFavorites: () => _selectPage(_favoritesIndex),
             onOpenHistory: () => _selectPage(_historyIndex));
+      case _localIndex:
+        return const LocalMusicView();
+      case _savedPlaylistsIndex:
+      case _createdPlaylistsIndex:
+        return UserPlaylistsView(
+          key: ValueKey('playlists_${pageIndex}_$_authVersion'),
+          filter: pageIndex == _savedPlaylistsIndex
+              ? UserPlaylistFilter.favorites
+              : UserPlaylistFilter.owned,
+        );
+      case _downloadsIndex:
+        return const DownloadsView();
+      case _notificationsIndex:
+        return const NotificationsView();
+      case _settingsIndex:
+        return SettingsView(
+          workspaceKey: _settingsWorkspace,
+          onOpenFavorites: () => _selectPage(_favoritesIndex),
+          onOpenHistory: () => _selectPage(_historyIndex),
+        );
       case _favoritesIndex:
         return UserLibraryView(
           key: ValueKey('favorites_$_authVersion'),
@@ -895,7 +1300,19 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _selectPage(int index) {
-    if (index == _favoritesIndex || index == _historyIndex) {
+    if (index == _profileIndex && usesDesktopNavigation(context)) {
+      switchTo(_settingsIndex);
+      _tabKeys[_settingsIndex].currentState?.popToRoot();
+      _settingsWorkspace.currentState?.showAccount();
+      return;
+    }
+    if (const {
+      _favoritesIndex,
+      _historyIndex,
+      _savedPlaylistsIndex,
+      _createdPlaylistsIndex,
+      _notificationsIndex,
+    }.contains(index)) {
       final token = context.read<AuthController>().token;
       if (token == null) {
         Navigator.of(context).push(
@@ -903,7 +1320,8 @@ class _HomeShellState extends State<HomeShell> {
         );
         return;
       }
-      if (_index == _libraryIndex &&
+      if ((index == _favoritesIndex || index == _historyIndex) &&
+          _index == _libraryIndex &&
           MediaQuery.sizeOf(context).width < GBreakpoints.sidebar) {
         _tabKeys[_libraryIndex]
             .currentState
@@ -919,32 +1337,15 @@ class _HomeShellState extends State<HomeShell> {
     final id = userPlaylistId(item);
     if (token == null || id == null) return;
 
-    final source = item['source']?.toString().trim();
-    final sourceId = item['sourceId']?.toString().trim();
-    final canSync = source != null &&
-        source.isNotEmpty &&
-        source != 'local' &&
-        sourceId != null &&
-        sourceId.isNotEmpty;
-    final page = UserLibraryView(
-      title: userPlaylistName(item),
-      coverUrl: userPlaylistCoverUrl(item),
-      kind: UserLibraryKind.playlist,
-      loader: () async {
-        final songs = await UserApi().getUserPlaylistSongs(id, token);
-        return songs.map(itemToSong).toList();
-      },
-      onSync: canSync
-          ? () async {
-              await UserApi().syncPlaylist(id, token);
-            }
-          : null,
-    );
+    final page = UserLibraryView.fromPlaylist(
+        api: UserApi(), playlist: item, id: id, token: token);
 
     switchTo(_profileIndex);
-    setState(() => _activePlaylistId = id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _tabKeys[_profileIndex].currentState?.push(page);
+      if (mounted && _index == _profileIndex && _auth.token == token) {
+        _tabKeys[_profileIndex].currentState?.push(page, title: page.title);
+        setState(() => _activePlaylistId = id);
+      }
     });
   }
 
@@ -965,12 +1366,14 @@ class _TabNavigator extends StatefulWidget {
     required this.active,
     required this.child,
     required this.canPopListenable,
+    required this.onRouteChanged,
     this.edgeToEdgeTop = false,
   });
 
   final bool active;
   final Widget child;
   final ValueNotifier<bool> canPopListenable;
+  final VoidCallback onRouteChanged;
 
   /// 根页面自己处理顶部安全区（背景铺到屏幕最顶）时为 true。
   final bool edgeToEdgeTop;
@@ -1195,22 +1598,56 @@ class _TabNavigatorState extends State<_TabNavigator> {
 
   ValueNotifier<bool> get canPopListenable => widget.canPopListenable;
 
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  late final _observer = _TabNavigatorObserver(_syncRoutes);
+  final _forwardRoutes = <MaterialPageRoute<dynamic>>[];
+  bool _navigatingHistory = false;
+  String? get routeTitle => _observer.current?.settings.name;
+  bool get hasForward => _forwardRoutes.isNotEmpty;
+
   void popToRoot() {
+    _forwardRoutes.clear();
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    widget.onRouteChanged();
+  }
+
+  bool goBack() {
     final navigator = _navigatorKey.currentState;
-    navigator?.popUntil((route) => route.isFirst);
+    if (navigator == null || !navigator.canPop()) return false;
+    _navigatingHistory = true;
+    unawaited(
+        navigator.maybePop().whenComplete(() => _navigatingHistory = false));
+    return true;
+  }
+
+  bool goForward() {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null || _forwardRoutes.isEmpty) return false;
+    final route = _forwardRoutes.removeLast();
+    _navigatingHistory = true;
+    try {
+      navigator.push(MaterialPageRoute<dynamic>(
+        builder: route.builder,
+        settings: route.settings,
+      ));
+    } finally {
+      _navigatingHistory = false;
+    }
+    return true;
   }
 
   void focus() {
     _navigatorKey.currentState?.focusNode.requestFocus();
   }
 
-  void push(Widget page) {
+  void push(Widget page, {String? title}) {
     _navigatorKey.currentState?.push<void>(
-      MaterialPageRoute<void>(builder: (_) => page),
+      MaterialPageRoute<void>(
+        builder: (_) => page,
+        settings: RouteSettings(name: title),
+      ),
     );
   }
-
-  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
   @override
   void didUpdateWidget(covariant _TabNavigator oldWidget) {
@@ -1226,9 +1663,15 @@ class _TabNavigatorState extends State<_TabNavigator> {
     super.dispose();
   }
 
-  void _syncCanPop() {
+  void _syncRoutes(Route<dynamic>? popped) {
     final value = _navigatorKey.currentState?.canPop() ?? false;
     if (value != canPopListenable.value) canPopListenable.value = value;
+    if (_navigatingHistory) {
+      if (popped is MaterialPageRoute<dynamic>) _forwardRoutes.add(popped);
+    } else {
+      _forwardRoutes.clear();
+    }
+    widget.onRouteChanged();
   }
 
   @override
@@ -1240,7 +1683,7 @@ class _TabNavigatorState extends State<_TabNavigator> {
       },
       child: Navigator(
         key: _navigatorKey,
-        observers: [_TabNavigatorObserver(_syncCanPop)],
+        observers: [_observer],
         onGenerateRoute: (_) => MaterialPageRoute<void>(
           builder: (_) => ValueListenableBuilder<Widget>(
             valueListenable: _rootPage,
@@ -1257,21 +1700,27 @@ class _TabNavigatorState extends State<_TabNavigator> {
 class _TabNavigatorObserver extends NavigatorObserver {
   _TabNavigatorObserver(this.onChanged);
 
-  final VoidCallback onChanged;
+  final ValueChanged<Route<dynamic>?> onChanged;
+  Route<dynamic>? current;
+
+  @override
+  void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
+    current = topRoute;
+  }
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    onChanged();
+    onChanged(null);
   }
 
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    onChanged();
+    onChanged(route);
   }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
-    onChanged();
+    onChanged(null);
   }
 }
 
@@ -1284,6 +1733,9 @@ class _Sidebar extends StatefulWidget {
     required this.onSelect,
     required this.onOpenPlaylist,
     required this.onSearch,
+    required this.desktop,
+    required this.onToggle,
+    required this.onFocusSearch,
     this.searchQuery,
     this.activePlaylistId,
   });
@@ -1294,6 +1746,9 @@ class _Sidebar extends StatefulWidget {
   final ValueChanged<int> onSelect;
   final ValueChanged<Map<String, dynamic>> onOpenPlaylist;
   final ValueChanged<String> onSearch;
+  final bool desktop;
+  final VoidCallback onToggle;
+  final VoidCallback onFocusSearch;
   final String? searchQuery;
   final String? activePlaylistId;
 
@@ -1308,6 +1763,9 @@ class _SidebarState extends State<_Sidebar> {
   bool _loadingPlaylists = false;
   String? _loadedToken;
   bool _reloadScheduled = false;
+  bool _libraryExpanded = true;
+  bool _createdExpanded = true;
+  bool _favoritesExpanded = true;
   int _playlistLoadSequence = 0;
 
   @override
@@ -1399,7 +1857,7 @@ class _SidebarState extends State<_Sidebar> {
     if (imported == true && mounted) UserPlaylistLibrary.instance.markChanged();
   }
 
-  void _onCreatePlaylist() {
+  Future<void> _onCreatePlaylist() async {
     final auth = context.read<AuthController>();
     if (!auth.isLoggedIn || auth.token == null) {
       Navigator.of(context).push(
@@ -1407,35 +1865,23 @@ class _SidebarState extends State<_Sidebar> {
       );
       return;
     }
-    final controller = TextEditingController();
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('新建歌单'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '请输入歌单名称'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isEmpty) return;
-              Navigator.of(dialogContext).pop();
-              try {
-                await UserApi().createPlaylist(name, null, auth.token!);
-              } catch (_) {}
-            },
-            child: const Text('创建'),
-          ),
-        ],
-      ),
-    );
+    final session = auth.sessionGeneration;
+    final name = await showCreatePlaylistDialog(context);
+    if (!mounted ||
+        name == null ||
+        session != auth.sessionGeneration ||
+        auth.token == null) {
+      return;
+    }
+    try {
+      await UserApi().createPlaylist(name, null, auth.token!);
+    } catch (_) {
+      if (mounted && session == auth.sessionGeneration) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('歌单创建失败，请稍后重试')),
+        );
+      }
+    }
   }
 
   @override
@@ -1444,6 +1890,7 @@ class _SidebarState extends State<_Sidebar> {
     final auth = context.watch<AuthController>();
     final name = auth.username ?? '用户';
     final dark = Theme.of(context).brightness == Brightness.dark;
+    if (widget.desktop) return _buildDesktopPanel(context, auth, name);
     return Container(
       width: widget.width,
       decoration: BoxDecoration(
@@ -1615,6 +2062,253 @@ class _SidebarState extends State<_Sidebar> {
     );
   }
 
+  Widget _buildDesktopPanel(
+      BuildContext context, AuthController auth, String name) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    final owned = _userPlaylists.where(UserApi.isOwnedPlaylist);
+    final favorites = _userPlaylists.where(UserApi.isFavoritePlaylist);
+    Widget entry(int index, IconData icon, IconData selectedIcon) =>
+        _SidebarItem(
+          icon: icon,
+          selectedIcon: selectedIcon,
+          label: _HomeShellState._desktopTitles[index],
+          selected: widget.selected == index,
+          desktop: true,
+          onTap: () => widget.onSelect(index),
+        );
+    final order = context.select<SettingsController, List<LibraryCategory>>(
+        (s) => s.libraryOrder);
+    Widget category(LibraryCategory item) => switch (item) {
+          LibraryCategory.local => entry(_HomeShellState._localIndex,
+              CupertinoIcons.folder, CupertinoIcons.folder_fill),
+          LibraryCategory.saved => entry(_HomeShellState._savedPlaylistsIndex,
+              CupertinoIcons.bookmark, CupertinoIcons.bookmark_fill),
+          LibraryCategory.created => entry(
+              _HomeShellState._createdPlaylistsIndex,
+              CupertinoIcons.music_albums,
+              CupertinoIcons.music_albums_fill),
+          LibraryCategory.favorites => entry(_HomeShellState._favoritesIndex,
+              CupertinoIcons.heart, CupertinoIcons.heart_fill),
+          LibraryCategory.history => entry(_HomeShellState._historyIndex,
+              CupertinoIcons.clock, CupertinoIcons.clock_fill),
+          LibraryCategory.downloads => entry(
+              _HomeShellState._downloadsIndex,
+              CupertinoIcons.arrow_down_circle,
+              CupertinoIcons.arrow_down_circle_fill),
+        };
+    return ColoredBox(
+      color: dark ? const Color(0xFF252526) : const Color(0xFFE9E9E9),
+      child: SizedBox(
+        width: widget.width,
+        child: Column(
+          children: [
+            SizedBox(
+              height: widget.topInset,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding:
+                      EdgeInsets.only(left: mac ? 69 : 11, bottom: mac ? 4 : 0),
+                  child: DesktopChromeButton(
+                    icon: CupertinoIcons.sidebar_left,
+                    tooltip: '收起侧栏',
+                    onPressed: widget.onToggle,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Container(
+                key: const ValueKey('desktop-sidebar-panel'),
+                margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color:
+                      dark ? const Color(0xFF303033) : const Color(0xFFF5F5F7),
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 9, 6, 10),
+                      child: Tooltip(
+                        message: '搜索',
+                        child: Material(
+                          color: scheme.onSurface.withValues(alpha: .055),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9),
+                            side: BorderSide(
+                                color: scheme.onSurface.withValues(alpha: .06),
+                                width: .5),
+                          ),
+                          child: InkWell(
+                            key: const ValueKey('sidebar_search_control'),
+                            onTap: widget.onFocusSearch,
+                            borderRadius: BorderRadius.circular(9),
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              child: SizedBox(
+                                height: 32,
+                                child: Row(
+                                  children: [
+                                    Icon(CupertinoIcons.search,
+                                        size: 14,
+                                        color: scheme.onSurfaceVariant),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text('搜索',
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              color: scheme.onSurfaceVariant)),
+                                    ),
+                                    Text(mac ? '⌘F' : 'Ctrl+F',
+                                        style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: EdgeInsets.zero,
+                        children: [
+                          entry(0, CupertinoIcons.house,
+                              CupertinoIcons.house_fill),
+                          entry(
+                              _HomeShellState._discoverIndex,
+                              CupertinoIcons.compass,
+                              CupertinoIcons.compass_fill),
+                          _SidebarItem(
+                            desktop: true,
+                            icon: CupertinoIcons.square_grid_2x2,
+                            selectedIcon: CupertinoIcons.square_grid_2x2_fill,
+                            label: '媒体库',
+                            selected: widget.selected ==
+                                _HomeShellState._libraryIndex,
+                            onTap: () =>
+                                widget.onSelect(_HomeShellState._libraryIndex),
+                          ),
+                          category(order.first),
+                          _desktopGroup(
+                              context,
+                              '资料库',
+                              _libraryExpanded,
+                              () => setState(
+                                  () => _libraryExpanded = !_libraryExpanded)),
+                          if (_libraryExpanded)
+                            for (final item in order.skip(1)) category(item),
+                          _desktopGroup(
+                              context,
+                              '自建歌单',
+                              _createdExpanded,
+                              () => setState(
+                                  () => _createdExpanded = !_createdExpanded),
+                              action: IconButton(
+                                tooltip: '新建歌单',
+                                padding: EdgeInsets.zero,
+                                icon: Icon(CupertinoIcons.add,
+                                    size: 15, color: scheme.onSurfaceVariant),
+                                onPressed: _onCreatePlaylist,
+                              )),
+                          if (_createdExpanded)
+                            for (final item in owned)
+                              _playlistItem(item,
+                                  activePlaylistId: widget.activePlaylistId),
+                          _desktopGroup(
+                              context,
+                              '收藏歌单',
+                              _favoritesExpanded,
+                              () => setState(() =>
+                                  _favoritesExpanded = !_favoritesExpanded)),
+                          if (_favoritesExpanded)
+                            for (final item in favorites)
+                              _playlistItem(item,
+                                  activePlaylistId: widget.activePlaylistId),
+                        ],
+                      ),
+                    ),
+                    Divider(
+                        height: 1,
+                        color: scheme.onSurface.withValues(alpha: .045)),
+                    _UserFooter(
+                      loggedIn: auth.isLoggedIn,
+                      name: name,
+                      avatarUrl: auth.avatarUrl,
+                      selected:
+                          (widget.selected == _HomeShellState._profileIndex ||
+                                  widget.selected ==
+                                      _HomeShellState._settingsIndex) &&
+                              widget.activePlaylistId == null,
+                      onTap: () =>
+                          widget.onSelect(_HomeShellState._profileIndex),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _desktopGroup(
+      BuildContext context, String title, bool expanded, VoidCallback onTap,
+      {Widget? action}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 4, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: '${expanded ? '折叠' : '展开'}$title',
+                child: GPressScale(
+                  onTap: onTap,
+                  child: SizedBox(
+                    height: 28,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title,
+                            style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600)),
+                        const SizedBox(width: 6),
+                        Icon(
+                            expanded
+                                ? CupertinoIcons.chevron_down
+                                : CupertinoIcons.chevron_right,
+                            size: 9,
+                            color: scheme.onSurfaceVariant),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (action != null)
+            SizedBox(width: 30, height: 29.5, child: action)
+          else
+            const SizedBox(height: 29.5),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPlaylistList(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final auth = context.watch<AuthController>();
@@ -1688,7 +2382,13 @@ class _SidebarState extends State<_Sidebar> {
     return _SidebarItem(
       icon: CupertinoIcons.music_note_list,
       selectedIcon: CupertinoIcons.music_note_list,
+      playlistIcon: widget.desktop
+          ? (UserApi.isFavoritePlaylist(item)
+              ? CupertinoIcons.bookmark
+              : CupertinoIcons.music_note)
+          : null,
       label: userPlaylistName(item),
+      desktop: widget.desktop,
       selected: itemId != null && itemId == activePlaylistId,
       onTap: () => widget.onOpenPlaylist(item),
     );
@@ -1714,52 +2414,60 @@ class _UserFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-      decoration: BoxDecoration(
-        color: selected
-            ? scheme.primary.withValues(
-                alpha: Theme.of(context).brightness == Brightness.dark
-                    ? 0.18
-                    : 0.12,
-              )
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: GPressScale(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          child: Row(
-            children: [
-              UserAvatar(
-                radius: 14,
-                name: name,
-                showInitial: loggedIn,
-                imageUrl: loggedIn ? avatarUrl : null,
-                backgroundColor: scheme.primaryContainer,
-                foregroundColor: loggedIn
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 13),
-              Expanded(
-                child: Text(
-                  loggedIn ? name : '我的',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: TypeScale.semibold,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ),
-            ],
+    final desktop = usesDesktopNavigation(context);
+    return Semantics(
+        label: desktop ? '打开账户概览' : null,
+        button: true,
+        child: Container(
+          margin: desktop
+              ? const EdgeInsets.fromLTRB(12, 2, 12, 8)
+              : const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? desktop
+                    ? scheme.onSurface.withValues(alpha: .07)
+                    : scheme.primary.withValues(
+                        alpha: Theme.of(context).brightness == Brightness.dark
+                            ? 0.18
+                            : 0.12,
+                      )
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
           ),
-        ),
-      ),
-    );
+          child: GPressScale(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              child: Row(
+                children: [
+                  UserAvatar(
+                    radius: desktop ? 15 : 14,
+                    name: name,
+                    showInitial: loggedIn,
+                    imageUrl: loggedIn ? avatarUrl : null,
+                    backgroundColor: scheme.primaryContainer,
+                    foregroundColor: loggedIn
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      loggedIn ? name : '我的',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: TypeScale.semibold,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ));
   }
 }
 
@@ -1772,11 +2480,15 @@ class _SidebarItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.fixedIconColor,
+    this.playlistIcon,
+    this.desktop = false,
   });
 
   final IconData icon;
   final IconData selectedIcon;
   final Color? fixedIconColor;
+  final IconData? playlistIcon;
+  final bool desktop;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -1785,48 +2497,86 @@ class _SidebarItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final iconColor = fixedIconColor ??
-        (selected ? scheme.primary : scheme.onSurface.withValues(alpha: 0.63));
-    final textColor =
-        selected ? scheme.onSurface : scheme.onSurface.withValues(alpha: 0.82);
-    return GPressScale(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          color: selected
-              ? scheme.primary.withValues(
-                  alpha: Theme.of(context).brightness == Brightness.dark
-                      ? 0.18
-                      : 0.12,
-                )
-              : Colors.transparent,
-        ),
-        child: Row(
-          children: [
+        (selected
+            ? desktop
+                ? const Color(0xFFFF2D55)
+                : scheme.primary
+            : desktop
+                ? scheme.onSurfaceVariant
+                : scheme.onSurface.withValues(alpha: 0.63));
+    final textColor = selected || desktop
+        ? scheme.onSurface
+        : scheme.onSurface.withValues(alpha: 0.82);
+    final cell = AnimatedContainer(
+      duration: Motion.fast,
+      margin: desktop
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
+      padding: EdgeInsets.symmetric(
+          horizontal: desktop ? (playlistIcon != null ? 12 : 13) : 10,
+          vertical: desktop ? (playlistIcon != null ? 4 : 8) : 9),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(desktop ? 8 : 10),
+        color: selected
+            ? desktop
+                ? scheme.onSurface.withValues(alpha: .085)
+                : scheme.primary.withValues(
+                    alpha: Theme.of(context).brightness == Brightness.dark
+                        ? 0.18
+                        : 0.12,
+                  )
+            : Colors.transparent,
+      ),
+      child: Row(
+        children: [
+          if (playlistIcon != null)
+            Container(
+              width: 25,
+              height: 25,
+              decoration: BoxDecoration(
+                  color: desktopAccent.withValues(alpha: .13),
+                  borderRadius: BorderRadius.circular(6)),
+              child: Icon(playlistIcon, size: 11, color: desktopAccent),
+            )
+          else
             Icon(
               selected ? selectedIcon : icon,
               size: 18,
               color: iconColor,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: selected ? TypeScale.semibold : TypeScale.medium,
-                  color: textColor,
-                ),
+          SizedBox(width: desktop && playlistIcon == null ? 11 : 10),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: desktop ? 13.5 : 14.5,
+                height: desktop ? 1.3 : null,
+                fontWeight: selected ? TypeScale.semibold : TypeScale.medium,
+                color: textColor,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: desktop
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: onTap,
+                    customBorder: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                    hoverColor: scheme.onSurface.withValues(alpha: .035),
+                    child: cell,
+                  )))
+          : GPressScale(onTap: onTap, child: cell),
     );
   }
 }
@@ -1877,8 +2627,7 @@ class _BottomNav extends StatelessWidget {
         valueListenable: DockMinimize.minimized,
         builder: (_, minimized, __) => MobileNavigation(
           selected: tab,
-          onSelect: (index) =>
-              onSelect(_HomeShellState._tabToPageIndex[index]),
+          onSelect: (index) => onSelect(_HomeShellState._tabToPageIndex[index]),
           unreadNotifications: unreadNotifications,
           minimized: minimized,
         ),
@@ -2037,3 +2786,57 @@ class _NextTrackIntent extends Intent {
 class _PreviousTrackIntent extends Intent {
   const _PreviousTrackIntent();
 }
+
+enum _MacAction {
+  back,
+  home,
+  library,
+  settings,
+  preferences,
+  like,
+  shuffle,
+  loop,
+  lyrics,
+  queue,
+  status,
+  player,
+  mute,
+  rewind,
+  forward
+}
+
+class _MacCommand extends Intent {
+  const _MacCommand(this.action);
+  final _MacAction action;
+}
+
+final _macBindings = <LogicalKeySet, Intent>{
+  LogicalKeySet(LogicalKeyboardKey.escape): const _MacCommand(_MacAction.back),
+  LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.arrowUp):
+      const _VolumeUpIntent(),
+  LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.arrowDown):
+      const _VolumeDownIntent(),
+  for (final (key, action) in [
+    (LogicalKeyboardKey.digit1, _MacAction.home),
+    (LogicalKeyboardKey.digit2, _MacAction.library),
+    (LogicalKeyboardKey.digit3, _MacAction.settings),
+    (LogicalKeyboardKey.comma, _MacAction.preferences),
+    (LogicalKeyboardKey.keyS, _MacAction.shuffle),
+    (LogicalKeyboardKey.keyR, _MacAction.loop),
+    (LogicalKeyboardKey.keyL, _MacAction.like),
+    (LogicalKeyboardKey.keyD, _MacAction.status),
+  ])
+    LogicalKeySet(LogicalKeyboardKey.meta, key): _MacCommand(action),
+  for (final (key, action) in [
+    (LogicalKeyboardKey.arrowLeft, _MacAction.rewind),
+    (LogicalKeyboardKey.arrowRight, _MacAction.forward),
+    (LogicalKeyboardKey.arrowDown, _MacAction.mute),
+    (LogicalKeyboardKey.keyU, _MacAction.queue),
+  ])
+    LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.alt, key):
+        _MacCommand(action),
+  LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.control,
+      LogicalKeyboardKey.keyU): const _MacCommand(_MacAction.lyrics),
+  LogicalKeySet(LogicalKeyboardKey.meta, LogicalKeyboardKey.shift,
+      LogicalKeyboardKey.keyF): const _MacCommand(_MacAction.player),
+};

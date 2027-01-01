@@ -1,0 +1,522 @@
+{
+  "referenceVersion": "4.3.9",
+  "device": {
+    "model": "PYF110",
+    "size": [
+      1272,
+      2772
+    ],
+    "densityDpi": 560
+  },
+  "scope": "Android light primary chrome and library geometry; not complete page parity",
+  "reference": {
+    "home": {
+      "titleBounds": [
+        [
+          586,
+          175,
+          686,
+          251
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          0,
+          2558,
+          424,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ]
+    },
+    "library": {
+      "titleBounds": [
+        [
+          561,
+          175,
+          711,
+          251
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          424,
+          2558,
+          848,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ],
+      "rows": {
+        "本地音乐": [
+          0,
+          333,
+          1272,
+          491
+        ],
+        "收藏的歌单": [
+          0,
+          491,
+          1272,
+          649
+        ],
+        "创建的歌单": [
+          0,
+          649,
+          1272,
+          807
+        ],
+        "喜欢的音乐": [
+          0,
+          807,
+          1272,
+          965
+        ],
+        "播放历史": [
+          0,
+          965,
+          1272,
+          1123
+        ],
+        "下载的音乐": [
+          0,
+          1123,
+          1272,
+          1282
+        ]
+      },
+      "captionExpectedColorPixels": {
+        "#141418": 1062,
+        "#6E6E76": 1392
+      },
+      "recentHeadingBounds": [
+        [
+          63,
+          1376,
+          336,
+          1455
+        ]
+      ],
+      "firstRecentCardBounds": [
+        [
+          63,
+          1493,
+          617,
+          2186
+        ]
+      ]
+    },
+    "profile": {
+      "titleBounds": [
+        [
+          586,
+          175,
+          686,
+          251
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          848,
+          2558,
+          1272,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ]
+    }
+  },
+  "before": {
+    "home": {
+      "titleBounds": [
+        [
+          582,
+          175,
+          690,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          0,
+          2548,
+          424,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ]
+      ]
+    },
+    "library": {
+      "titleBounds": [
+        [
+          555,
+          175,
+          717,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          424,
+          2548,
+          848,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ]
+      ],
+      "rows": {
+        "本地音乐": [
+          0,
+          340,
+          1272,
+          497
+        ],
+        "收藏的歌单": [
+          0,
+          497,
+          1272,
+          655
+        ],
+        "创建的歌单": [
+          0,
+          655,
+          1272,
+          813
+        ],
+        "喜欢的音乐": [
+          0,
+          813,
+          1272,
+          971
+        ],
+        "播放历史": [
+          0,
+          971,
+          1272,
+          1129
+        ],
+        "下载的音乐": [
+          0,
+          1129,
+          1272,
+          1287
+        ]
+      },
+      "captionExpectedColorPixels": {
+        "#141418": 0,
+        "#6E6E76": 0
+      },
+      "recentHeadingBounds": [
+        [
+          63,
+          1383,
+          1209,
+          1463
+        ]
+      ],
+      "firstRecentCardBounds": [
+        [
+          63,
+          1501,
+          617,
+          2300
+        ]
+      ]
+    },
+    "profile": {
+      "titleBounds": [
+        [
+          582,
+          175,
+          690,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          848,
+          2548,
+          1272,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ],
+        [
+          246,
+          247,
+          249
+        ]
+      ]
+    }
+  },
+  "after": {
+    "home": {
+      "titleBounds": [
+        [
+          586,
+          175,
+          686,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          0,
+          2558,
+          424,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ]
+    },
+    "library": {
+      "titleBounds": [
+        [
+          561,
+          175,
+          711,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          424,
+          2558,
+          848,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ],
+      "rows": {
+        "本地音乐": [
+          0,
+          333,
+          1272,
+          491
+        ],
+        "收藏的歌单": [
+          0,
+          491,
+          1272,
+          649
+        ],
+        "创建的歌单": [
+          0,
+          649,
+          1272,
+          807
+        ],
+        "喜欢的音乐": [
+          0,
+          807,
+          1272,
+          965
+        ],
+        "播放历史": [
+          0,
+          965,
+          1272,
+          1123
+        ],
+        "下载的音乐": [
+          0,
+          1124,
+          1272,
+          1282
+        ]
+      },
+      "captionExpectedColorPixels": {
+        "#141418": 1509,
+        "#6E6E76": 1219
+      },
+      "recentHeadingBounds": [
+        [
+          63,
+          1376,
+          1209,
+          1456
+        ]
+      ],
+      "firstRecentCardBounds": [
+        [
+          63,
+          1494,
+          617,
+          2187
+        ]
+      ]
+    },
+    "profile": {
+      "titleBounds": [
+        [
+          586,
+          175,
+          686,
+          252
+        ]
+      ],
+      "selectedTabBounds": [
+        [
+          848,
+          2558,
+          1272,
+          2716
+        ]
+      ],
+      "backgroundSamples": [
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ],
+        [
+          244,
+          244,
+          247
+        ]
+      ]
+    }
+  },
+  "checks": {
+    "fullTestsPassed": 975,
+    "staticAnalysis": "No issues found",
+    "androidBuild": "success",
+    "installed": "debug in-place update",
+    "wakeSettingRestored": 0
+  },
+  "motion": {
+    "referenceFrames": 48,
+    "beforeFrames": 46,
+    "afterFrames": 47,
+    "change": "Primary tabs retain outgoing page during fade; inactive input, focus and semantics are excluded",
+    "implementationDurationMs": 260,
+    "exactReferenceCurveAndDurationVerified": false
+  }
+}

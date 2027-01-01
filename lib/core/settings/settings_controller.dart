@@ -9,6 +9,29 @@ import '../theme/app_theme.dart';
 import 'lyric_appearance.dart';
 import 'player_appearance.dart';
 
+enum LibraryCategory {
+  local('本地音乐'),
+  saved('收藏的歌单'),
+  created('创建的歌单'),
+  favorites('喜欢的音乐'),
+  history('播放历史'),
+  downloads('下载的音乐');
+
+  const LibraryCategory(this.label);
+  final String label;
+
+  // Keep known categories in user order and append any introduced by updates.
+  static List<LibraryCategory> restore(Object? raw) {
+    if (raw is! List) return values;
+    final byName = values.asNameMap();
+    return List.unmodifiable({
+      for (final name in raw)
+        if (byName[name] case final category?) category,
+      ...values,
+    });
+  }
+}
+
 /// DuckMusic的统一设置模型。
 ///
 /// 所有会影响播放、外观、缓存和桌面行为的选项都在这里持久化，页面不再
@@ -22,6 +45,10 @@ class SettingsController extends ChangeNotifier {
   static const _qualityKey = 'quality';
   static const _glassQualityKey = 'glass_quality';
   static const _reduceMotionKey = 'reduce_motion';
+  static const _desktopScaleKey = 'desktop_scale_percent';
+  static const _libraryOrderKey = 'library_category_order';
+  static const minDesktopScale = 80;
+  static const maxDesktopScale = 125;
   static const _lyricFontSizeKey = 'lyric_font_size';
   static const _lyricFontStyleKey = 'lyric_font_style';
   static const _automaticAudioCacheKey = 'automatic_audio_cache';
@@ -34,6 +61,10 @@ class SettingsController extends ChangeNotifier {
   static const _carModeKey = 'car_mode_enabled';
   static const _originIslandKey = 'origin_island_enabled';
   static const _alertSliderPauseKey = 'alert_slider_pause_enabled';
+  static const _preferWordLyricsKey = 'prefer_word_lyrics';
+  static const _keepPlayerAwakeKey = 'keep_player_awake';
+  static const _syncPlaylistsOnOpenKey = 'sync_playlists_on_open';
+  static const addNewSongsAtTopKey = 'add_new_songs_at_top';
   static const _autoSkipUnplayableKey = 'auto_skip_unplayable';
   static const _autoSourceFallbackKey = 'auto_source_fallback';
   static const _autoMixKey = 'auto_mix_enabled';
@@ -47,6 +78,8 @@ class SettingsController extends ChangeNotifier {
   final Map<String, String> _qualityBySource = {};
   String _glassQuality = 'auto';
   bool _reduceMotion = false;
+  int _desktopScale = 100;
+  List<LibraryCategory> _libraryOrder = LibraryCategory.values;
   int _lyricFontSize = defaultLyricFontSize;
   LyricFontStyle _lyricFontStyle = LyricFontStyle.bold;
   bool _automaticAudioCache = true;
@@ -54,12 +87,22 @@ class SettingsController extends ChangeNotifier {
   int _audioCacheValidityDays = 30;
   String _downloadQuality = 'follow';
   bool _statusBarLyrics = false;
+  bool _statusDouble = false;
+  bool _statusTranslation = true;
+  int _statusWidth = 240;
+  String _statusColor = 'white';
+  String _statusPaused = 'fade';
+  bool _hideOnClose = true;
   bool _globalShortcutsEnabled = true;
   Map<String, String> _shortcutBindings = const {};
   bool _loaded = false;
   bool _carModeEnabled = false;
   bool _originIslandEnabled = true;
   bool _alertSliderPauseEnabled = false;
+  bool _preferWordLyrics = true;
+  bool _keepPlayerAwake = false;
+  bool _syncPlaylistsOnOpen = false;
+  bool _addNewSongsAtTop = false;
   bool _autoSkipUnplayable = true;
   // 解析/播放失败时跨音源打分匹配同一首歌再试（对标 TuneFreeNext 自动换源）。
   bool _autoSourceFallback = true;
@@ -110,12 +153,28 @@ class SettingsController extends ChangeNotifier {
   String get quality => qualityForSource(_source);
   String get glassQuality => _glassQuality;
   bool get reduceMotion => _reduceMotion;
+  int get desktopScale => _desktopScale;
+  List<LibraryCategory> get libraryOrder => _libraryOrder;
   int get lyricFontSize => _lyricFontSize;
   LyricFontStyle get lyricFontStyle => _lyricFontStyle;
   bool get automaticAudioCache => _automaticAudioCache;
   int get audioCacheLimitBytes => _audioCacheLimitBytes;
   int get audioCacheValidityDays => _audioCacheValidityDays;
   String get downloadQuality => _downloadQuality;
+  bool get statusDouble => _statusDouble;
+  bool get statusTranslation => _statusTranslation;
+  int get statusWidth => _statusWidth;
+  String get statusColor => _statusColor;
+  String get statusPaused => _statusPaused;
+  bool get hideOnClose => _hideOnClose;
+  static const statusWidths = {180: '紧凑 180', 240: '标准 240', 320: '宽阔 320'};
+  static const statusColors = {'white': '纯净月白', 'red': '品牌绯红', 'cover': '封面拾色'};
+  static const statusPauses = {
+    'fade': '柔和淡出',
+    'keep': '保留歌词',
+    'title': '显示歌名',
+    'hide': '隐藏歌词'
+  };
   bool get statusBarLyrics => _statusBarLyrics;
   bool get globalShortcutsEnabled => _globalShortcutsEnabled;
   Map<String, String> get shortcutBindings =>
@@ -125,7 +184,10 @@ class SettingsController extends ChangeNotifier {
   bool get originIslandEnabled => _originIslandEnabled;
   bool get alertSliderPauseEnabled => _alertSliderPauseEnabled;
 
-  /// 播放/解析失败时自动跳过不可播的曲目（对标 TuneFreeNext 的无感换源）。
+  bool get preferWordLyrics => _preferWordLyrics;
+  bool get keepPlayerAwake => _keepPlayerAwake;
+  bool get syncPlaylistsOnOpen => _syncPlaylistsOnOpen;
+  bool get addNewSongsAtTop => _addNewSongsAtTop;
   bool get autoSkipUnplayable => _autoSkipUnplayable;
 
   /// 解析失败时跨音源打分匹配同一首歌重试。
@@ -158,6 +220,8 @@ class SettingsController extends ChangeNotifier {
         await prefs.setString(_searchSourceKey, _searchSource);
       }
       final legacyQuality = prefs.getString(_qualityKey);
+      // Keep the old shared value as a migration fallback. New changes are
+      // source-specific and must not replace the fallback for other sources.
       for (final source in AppConfig.musicSources.keys) {
         _qualityBySource[source] = normalizeQualityForSource(
           source,
@@ -170,9 +234,17 @@ class SettingsController extends ChangeNotifier {
       _accentId = prefs.getString(_accentKey) ?? 'rhythmRed';
       _glassQuality = prefs.getString(_glassQualityKey) ?? 'auto';
       _reduceMotion = prefs.getBool(_reduceMotionKey) ?? false;
+      final scale = prefs.get(_desktopScaleKey);
+      _desktopScale =
+          scale is int ? scale.clamp(minDesktopScale, maxDesktopScale) : 100;
+      _libraryOrder = LibraryCategory.restore(prefs.get(_libraryOrderKey));
       _carModeEnabled = prefs.getBool(_carModeKey) ?? false;
       _originIslandEnabled = prefs.getBool(_originIslandKey) ?? true;
       _alertSliderPauseEnabled = prefs.getBool(_alertSliderPauseKey) ?? false;
+      _preferWordLyrics = prefs.getBool(_preferWordLyricsKey) ?? true;
+      _keepPlayerAwake = prefs.getBool(_keepPlayerAwakeKey) ?? false;
+      _syncPlaylistsOnOpen = prefs.getBool(_syncPlaylistsOnOpenKey) ?? false;
+      _addNewSongsAtTop = prefs.getBool(addNewSongsAtTopKey) ?? false;
       _autoSkipUnplayable = prefs.getBool(_autoSkipUnplayableKey) ?? true;
       _autoSourceFallback = prefs.getBool(_autoSourceFallbackKey) ?? true;
       _autoMix = prefs.getBool(_autoMixKey) ?? false;
@@ -190,6 +262,18 @@ class SettingsController extends ChangeNotifier {
       _audioCacheLimitBytes = prefs.getInt(_audioCacheLimitKey) ?? 0;
       _audioCacheValidityDays = prefs.getInt(_audioCacheValidityKey) ?? 30;
       _downloadQuality = prefs.getString(_downloadQualityKey) ?? 'follow';
+      _statusDouble = prefs.get('status_double') == true;
+      _statusTranslation = prefs.get('status_translation') != false;
+      _hideOnClose = prefs.get('desktop_hide_on_close') != false;
+      final width = prefs.get('status_width');
+      _statusWidth =
+          width is int && statusWidths.containsKey(width) ? width : 240;
+      final color = prefs.get('status_color');
+      _statusColor =
+          color is String && statusColors.containsKey(color) ? color : 'white';
+      final pause = prefs.get('status_paused');
+      _statusPaused =
+          pause is String && statusPauses.containsKey(pause) ? pause : 'fade';
       _statusBarLyrics = prefs.getBool(_statusBarLyricsKey) ?? false;
       _globalShortcutsEnabled = prefs.getBool(_globalShortcutsKey) ?? true;
       _shortcutBindings = _decodeBindings(
@@ -221,6 +305,21 @@ class SettingsController extends ChangeNotifier {
       value,
       () => _alertSliderPauseEnabled,
       (v) => _alertSliderPauseEnabled = v);
+
+  Future<void> setPreferWordLyrics(bool value) => _setBool(_preferWordLyricsKey,
+      value, () => _preferWordLyrics, (v) => _preferWordLyrics = v);
+
+  Future<void> setKeepPlayerAwake(bool value) => _setBool(_keepPlayerAwakeKey,
+      value, () => _keepPlayerAwake, (v) => _keepPlayerAwake = v);
+
+  Future<void> setSyncPlaylistsOnOpen(bool value) => _setBool(
+      _syncPlaylistsOnOpenKey,
+      value,
+      () => _syncPlaylistsOnOpen,
+      (v) => _syncPlaylistsOnOpen = v);
+
+  Future<void> setAddNewSongsAtTop(bool value) => _setBool(addNewSongsAtTopKey,
+      value, () => _addNewSongsAtTop, (v) => _addNewSongsAtTop = v);
 
   Future<void> setAutoSkipUnplayable(bool value) => _setBool(
       _autoSkipUnplayableKey,
@@ -323,9 +422,6 @@ class SettingsController extends ChangeNotifier {
       _qualityKeyForSource(normalizedSource),
       normalizedQuality,
     );
-    if (normalizedSource == _source) {
-      await prefs.setString(_qualityKey, normalizedQuality);
-    }
   }
 
   Future<void> setGlassQuality(String value) => _setString(
@@ -389,12 +485,61 @@ class SettingsController extends ChangeNotifier {
         (v) => _audioCacheValidityDays = v,
       );
 
+  Future<void> setDesktopScale(int percent) => _setInt(
+        _desktopScaleKey,
+        percent.clamp(minDesktopScale, maxDesktopScale),
+        () => _desktopScale,
+        (v) => _desktopScale = v,
+      );
+
+  Future<void> moveLibraryCategory(int from, int to) {
+    if (from == to) return Future.value();
+    final next = _libraryOrder.toList();
+    next.insert(to, next.removeAt(from));
+    return _saveLibraryOrder(List.unmodifiable(next));
+  }
+
+  Future<void> resetLibraryOrder() => _saveLibraryOrder(LibraryCategory.values);
+
+  Future<void> _saveLibraryOrder(List<LibraryCategory> order) async {
+    _libraryOrder = order;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+        _libraryOrderKey, order.map((v) => v.name).toList());
+  }
+
   Future<void> setDownloadQuality(String value) => _setString(
         _downloadQualityKey,
         value,
         () => _downloadQuality,
         (v) => _downloadQuality = v,
       );
+
+  Future<void> setStatusDouble(bool value) => _setBool(
+      'status_double', value, () => _statusDouble, (v) => _statusDouble = v);
+  Future<void> setStatusTranslation(bool value) => _setBool(
+      'status_translation',
+      value,
+      () => _statusTranslation,
+      (v) => _statusTranslation = v);
+  Future<void> setHideOnClose(bool value) => _setBool('desktop_hide_on_close',
+      value, () => _hideOnClose, (v) => _hideOnClose = v);
+  Future<void> setStatusWidth(int value) => _setInt(
+      'status_width',
+      statusWidths.containsKey(value) ? value : _statusWidth,
+      () => _statusWidth,
+      (v) => _statusWidth = v);
+  Future<void> setStatusColor(String value) => _setString(
+      'status_color',
+      statusColors.containsKey(value) ? value : _statusColor,
+      () => _statusColor,
+      (v) => _statusColor = v);
+  Future<void> setStatusPaused(String value) => _setString(
+      'status_paused',
+      statusPauses.containsKey(value) ? value : _statusPaused,
+      () => _statusPaused,
+      (v) => _statusPaused = v);
 
   Future<void> setStatusBarLyrics(bool value) => _setBool(
         _statusBarLyricsKey,

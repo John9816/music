@@ -34,6 +34,11 @@ class FlutterWindow : public Win32Window {
   // Shows the window, restoring it first if minimized, and brings it forward.
   void ShowAndActivate();
 
+  bool SetFullscreen(bool enabled);
+  bool fullscreen_ = false;
+  LONG_PTR windowed_style_ = 0;
+  WINDOWPLACEMENT windowed_placement_{};
+
   // The project to run.
   flutter::DartProject project_;
 

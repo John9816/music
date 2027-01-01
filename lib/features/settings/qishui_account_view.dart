@@ -9,7 +9,8 @@ import '../profile/login_view.dart';
 import 'qishui_account_controller.dart';
 
 class QishuiAccountView extends StatefulWidget {
-  const QishuiAccountView({super.key, this.api});
+  const QishuiAccountView({super.key, this.embedded = false, this.api});
+  final bool embedded;
   final QishuiApi? api;
   @override
   State<QishuiAccountView> createState() => _QishuiAccountViewState();
@@ -78,8 +79,11 @@ class _QishuiAccountViewState extends State<QishuiAccountView>
     final auth = context.watch<AuthController>();
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-        appBar: GAppBar(
-            title: '黑源账号', onBack: () => Navigator.of(context).maybePop()),
+        backgroundColor: widget.embedded ? Colors.transparent : null,
+        appBar: widget.embedded
+            ? null
+            : GAppBar(
+                title: '黑源账号', onBack: () => Navigator.of(context).maybePop()),
         body: AnimatedBuilder(
             animation: _controller,
             builder: (context, _) {

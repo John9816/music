@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <shellapi.h>
+
 #include <optional>
 #include <string>
 
@@ -55,6 +57,59 @@ void FlutterWindow::ShowAndActivate() {
   SetForegroundWindow(handle);
 }
 
+bool FlutterWindow::SetFullscreen(bool enabled) {
+  HWND handle = GetHandle();
+  if (!handle) {
+    return false;
+  }
+  if (fullscreen_ == enabled) {
+    return true;
+  }
+
+  if (enabled) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    windowed_placement_.length = sizeof(windowed_placement_);
+    if (!GetWindowPlacement(handle, &windowed_placement_) ||
+        !GetMonitorInfo(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST),
+                        &monitor)) {
+      return false;
+    }
+    windowed_style_ = GetWindowLongPtr(handle, GWL_STYLE);
+    ShowWindow(handle, SW_RESTORE);
+    const LONG_PTR borderless = GetWindowLongPtr(handle, GWL_STYLE) &
+                                ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW);
+    SetLastError(ERROR_SUCCESS);
+    if (!SetWindowLongPtr(handle, GWL_STYLE, borderless) &&
+        GetLastError() != ERROR_SUCCESS) {
+      SetWindowPlacement(handle, &windowed_placement_);
+      return false;
+    }
+    const RECT& bounds = monitor.rcMonitor;
+    fullscreen_ = true;
+    if (!SetWindowPos(handle, HWND_TOP, bounds.left, bounds.top,
+                      bounds.right - bounds.left, bounds.bottom - bounds.top,
+                      SWP_NOOWNERZORDER | SWP_FRAMECHANGED)) {
+      SetFullscreen(false);
+      return false;
+    }
+    return true;
+  }
+
+  SetLastError(ERROR_SUCCESS);
+  if (!SetWindowLongPtr(handle, GWL_STYLE, windowed_style_) &&
+      GetLastError() != ERROR_SUCCESS) {
+    return false;
+  }
+  fullscreen_ = false;
+  const BOOL placed = SetWindowPlacement(handle, &windowed_placement_);
+  const BOOL framed = SetWindowPos(
+      handle, nullptr, 0, 0, 0, 0,
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+          SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  return placed && framed;
+}
+
 void FlutterWindow::SetupWindowChannel() {
   window_registrar_ = std::make_unique<flutter::PluginRegistrarWindows>(
       flutter_controller_->engine()->GetRegistrarForPlugin("DuckMusicWindow"));
@@ -70,10 +125,26 @@ void FlutterWindow::SetupWindowChannel() {
         const std::string& method = call.method_name();
         HWND handle = GetHandle();
 
-        if (method == "moveBy") {
-          const auto* args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          if (!args || !handle) {
+        if (method == "isFullScreen") {
+          result->Success(flutter::EncodableValue(fullscreen_));
+        } else if (method == "setFullScreen") {
+          const auto* enabled = call.arguments()
+                                    ? std::get_if<bool>(call.arguments())
+                                    : nullptr;
+          result->Success(flutter::EncodableValue(
+              enabled && SetFullscreen(*enabled)));
+        } else if (method == "showAudioOutput") {
+          const auto launched = ShellExecuteW(
+              handle, L"open", L"ms-settings:sound", nullptr, nullptr,
+              SW_SHOWNORMAL);
+          result->Success(flutter::EncodableValue(
+              reinterpret_cast<INT_PTR>(launched) > 32));
+        } else if (method == "moveBy") {
+          const auto* args = call.arguments()
+                                 ? std::get_if<flutter::EncodableMap>(
+                                       call.arguments())
+                                 : nullptr;
+          if (!args || !handle || fullscreen_) {
             result->Success();
             return;
           }

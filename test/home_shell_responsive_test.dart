@@ -322,14 +322,17 @@ void main() {
     final navigation = find.byKey(const ValueKey('mobile-bottom-nav-surface'));
     expect(find.descendant(of: navigation, matching: find.text('资料库')),
         findsWidgets);
-    await tester.tap(find.text('资料库').last);
+    Finder visibleTab(String label) => find
+        .descendant(of: navigation, matching: find.text(label))
+        .hitTestable()
+        .first;
+    await tester.tap(visibleTab('资料库'));
     await tester.pumpAndSettle();
     expect(find.byType(LibraryView), findsOneWidget);
     for (final label in ['本地音乐', '收藏的歌单', '创建的歌单', '喜欢的音乐', '播放历史', '下载的音乐']) {
       expect(find.text(label), findsOneWidget);
     }
-    await tester
-        .tap(find.descendant(of: navigation, matching: find.text('我的').last));
+    await tester.tap(visibleTab('我的'));
     await tester.pumpAndSettle();
     expect(find.byType(ProfileView), findsOneWidget);
     for (final label in ['喜欢的音乐', '我的歌单', '收藏的歌单', '播放历史', '下载管理']) {
@@ -340,11 +343,17 @@ void main() {
     }
     tester.view.physicalSize = const Size(1280, 800);
     await tester.pumpAndSettle();
-    expect(find.text('资料库'), findsNothing);
+    expect(navigation, findsNothing);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('desktop-sidebar-panel')),
+            matching: find.text('资料库')),
+        findsOneWidget);
     expect(find.byType(ProfileView), findsOneWidget);
     await tester.tap(_navigationItem(tester, '发现'));
     await tester.pumpAndSettle();
-    expect(find.byType(PlaylistsView), findsOneWidget);
+    expect(find.byKey(const PageStorageKey('desktop-discover-scroll')),
+        findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -353,11 +362,19 @@ void main() {
         'search source changes preserve home and discover at ${size.width}',
         (tester) async {
       await _pumpShell(tester, size);
-      final home = find.byType(DiscoverView, skipOffstage: false);
+      final home = find.byWidgetPredicate(
+        (widget) => widget is DiscoverView && !widget.desktopDiscovery,
+        skipOffstage: false,
+      );
       final homeState = tester.state(home);
       await tester.tap(_navigationItem(tester, '发现'));
       await tester.pumpAndSettle();
-      final discover = find.byType(PlaylistsView, skipOffstage: false);
+      final discover = size.width < 900
+          ? find.byType(PlaylistsView, skipOffstage: false)
+          : find.byWidgetPredicate(
+              (widget) => widget is DiscoverView && widget.desktopDiscovery,
+              skipOffstage: false,
+            );
       final discoverState = tester.state(discover);
       if (size.width < 900) {
         await tester.tap(_navigationItem(tester, '首页'));
@@ -370,6 +387,11 @@ void main() {
       final settings =
           tester.element(find.byType(HomeShell)).read<SettingsController>();
       await tester.pumpAndSettle();
+      final picker = find.byKey(const ValueKey('search-source-picker'));
+      if (picker.evaluate().isNotEmpty) {
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.byKey(const ValueKey('search_source_qq')));
       await tester.pumpAndSettle();
 
@@ -401,6 +423,117 @@ void main() {
     await tester.tap(_navigationItem(tester, '首页'));
     await tester.pumpAndSettle();
     expect(input.focusNode.hasFocus, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('macOS sidebar and floating transport match the 1280 window',
+      (tester) async {
+    await _pumpShell(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS);
+    final bar = find.byKey(const ValueKey('desktop-mini-player-surface'));
+    expect(tester.getRect(bar), const Rect.fromLTWH(298, 714, 920, 68));
+    expect(find.ancestor(of: bar, matching: find.byType(BackdropFilter)),
+        findsOneWidget);
+    final timeline =
+        find.descendant(of: bar, matching: find.byType(GProgressBar));
+    expect(tester.getCenter(timeline).dy, closeTo(764, 1));
+    expect(
+        tester.getCenter(find.byKey(const ValueKey('sidebar_search_control'))),
+        const Offset(118, 61));
+    expect(tester.getCenter(find.byTooltip('收起侧栏')).dx, 86);
+    await tester.tap(find.byTooltip('收起侧栏'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(bar).dx, 640);
+    await tester.tap(find.byTooltip('展开侧栏'));
+    await tester.pumpAndSettle();
+    for (final width in [1110.0, 1084.0, 840.0]) {
+      tester.view.physicalSize = Size(width, 700);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+      'library order changes through the drag handle, persists and resets',
+      (tester) async {
+    await _pumpShell(tester, const Size(1280, 800));
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '外观与显示'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('资料库分类顺序'));
+    await tester.pumpAndSettle();
+    expect(find.text('首排'), findsNWidgets(2));
+    final first = find.byKey(const ValueKey(LibraryCategory.local));
+    expect(tester.getTopLeft(first), const Offset(580, 158));
+    expect(tester.getSize(first).height, 54);
+    final handle = find.byKey(const ValueKey('category-handle-local'));
+    final gesture = await tester.startGesture(tester.getCenter(handle),
+        kind: ui.PointerDeviceKind.mouse);
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 8));
+    await tester.pump(const Duration(milliseconds: 100));
+    await gesture.moveBy(const Offset(0, 25));
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump(const Duration(milliseconds: 400));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .element(find.byType(HomeShell))
+            .read<SettingsController>()
+            .libraryOrder
+            .first,
+        LibraryCategory.saved);
+    final saved = SettingsController();
+    addTearDown(saved.dispose);
+    await saved.load();
+    expect(saved.libraryOrder.first, LibraryCategory.saved);
+    final sidebar = find.byKey(const ValueKey('desktop-sidebar-panel'));
+    double position(String title) => tester
+        .getCenter(find.descendant(of: sidebar, matching: find.text(title)))
+        .dy;
+    expect(position('收藏的歌单'), lessThan(position('本地音乐')));
+    await tester.tap(find.text('还原'));
+    await tester.pumpAndSettle();
+    expect(position('本地音乐'), lessThan(position('收藏的歌单')));
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.text('本地音乐优先'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('macOS shortcuts open settings and toggle the desktop panels',
+      (tester) async {
+    await _pumpShell(tester, const Size(1280, 800),
+        platform: TargetPlatform.macOS);
+    Future<void> command(LogicalKeyboardKey key,
+        {LogicalKeyboardKey? modifier}) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+      if (modifier != null) await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(key);
+      if (modifier != null) await tester.sendKeyUpEvent(modifier);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+      await tester.pumpAndSettle();
+    }
+
+    await command(LogicalKeyboardKey.digit3);
+    expect(find.text('播放与音质'), findsOneWidget);
+    await command(LogicalKeyboardKey.keyU, modifier: LogicalKeyboardKey.alt);
+    expect(
+        find.byKey(const ValueKey('desktop-floating-panel')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('desktop-floating-panel')), findsNothing);
+    await command(LogicalKeyboardKey.comma);
+    expect(find.text('关闭窗口时'), findsOneWidget);
+    expect(find.text('播放与音质'), findsOneWidget);
+    await command(LogicalKeyboardKey.digit1);
+    expect(find.text('关闭窗口时'), findsNothing);
+    await command(LogicalKeyboardKey.comma);
+    expect(find.text('关闭窗口时'), findsOneWidget);
+    expect(find.text('桌面体验'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 

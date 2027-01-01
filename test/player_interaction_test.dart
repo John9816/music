@@ -745,14 +745,10 @@ void main() {
           platform: wide ? TargetPlatform.macOS : TargetPlatform.android,
           mini: surface == 'mini',
           desktopMini: surface == 'mini');
-      if (surface == 'lyrics') {
-        await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
-        await tester.pumpAndSettle();
-      }
       await harness.player.seek(const Duration(milliseconds: 119900));
       await tester.pumpAndSettle();
-      expect(find.text(surface == 'mini' ? '1:59' : '01:59'), findsOneWidget);
-      expect(find.text(surface == 'mini' ? '-2:01' : '-02:01'), findsOneWidget);
+      expect(find.text(wide ? '1:59' : '01:59'), findsOneWidget);
+      expect(find.text(wide ? '-2:01' : '-02:01'), findsOneWidget);
       harness.player.timelineDuration = null;
       harness.player.notifyListeners();
       await tester.pumpAndSettle();
@@ -769,10 +765,6 @@ void main() {
           platform: wide ? TargetPlatform.macOS : TargetPlatform.android,
           mini: surface == 'mini',
           desktopMini: surface == 'mini');
-      if (surface == 'lyrics') {
-        await tester.tap(find.bySemanticsLabel(RegExp(r'^(查看歌词|显示歌词)$')));
-        await tester.pumpAndSettle();
-      }
       final bar = tester.getRect(find.byType(GProgressBar));
       final gesture = await tester
           .startGesture(Offset(bar.left + bar.width * .25, bar.center.dy));
@@ -780,13 +772,13 @@ void main() {
       await tester.pump();
       await gesture.moveTo(Offset(bar.left + bar.width * .75, bar.center.dy));
       await tester.pumpAndSettle();
-      expect(find.text(surface == 'mini' ? '3:00' : '03:00'), findsOneWidget);
-      expect(find.text(surface == 'mini' ? '-1:00' : '-01:00'), findsOneWidget);
+      expect(find.text(wide ? '3:00' : '03:00'), findsOneWidget);
+      expect(find.text(wide ? '-1:00' : '-01:00'), findsOneWidget);
       expect(harness.player.soughtTo, isNull);
       await gesture.cancel();
       await tester.pumpAndSettle();
-      expect(find.text(surface == 'mini' ? '1:00' : '01:00'), findsOneWidget);
-      expect(find.text(surface == 'mini' ? '-3:00' : '-03:00'), findsOneWidget);
+      expect(find.text(wide ? '1:00' : '01:00'), findsOneWidget);
+      expect(find.text(wide ? '-3:00' : '-03:00'), findsOneWidget);
       expect(harness.player.soughtTo, isNull);
     });
   }

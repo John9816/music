@@ -245,7 +245,7 @@ class _RegisterViewState extends State<RegisterView> {
 
   Future<void> _sendCode() async {
     final email = _email.text.trim();
-    if (!_looksLikeSupportedEmail(email)) {
+    if (!looksLikeSupportedEmail(email)) {
       _message('请输入有效的 QQ 邮箱或 751152.xyz 邮箱');
       return;
     }
@@ -296,7 +296,7 @@ class _RegisterViewState extends State<RegisterView> {
       setState(() => _emailError = '请输入邮箱');
       return;
     }
-    if (!_looksLikeSupportedEmail(email)) {
+    if (!looksLikeSupportedEmail(email)) {
       setState(() => _emailError = '请输入有效的 QQ 邮箱或 751152.xyz 邮箱');
       return;
     }
@@ -599,7 +599,7 @@ class _ForgotPasswordViewState extends State<ForgotPasswordView> {
 
   Future<void> _sendCode() async {
     final email = _email.text.trim();
-    if (!_looksLikeSupportedEmail(email)) {
+    if (!looksLikeSupportedEmail(email)) {
       _message('请输入已注册的 QQ 邮箱或 751152.xyz 邮箱');
       return;
     }
@@ -637,7 +637,7 @@ class _ForgotPasswordViewState extends State<ForgotPasswordView> {
       setState(() => _emailError = '请输入邮箱');
       return;
     }
-    if (!_looksLikeSupportedEmail(email)) {
+    if (!looksLikeSupportedEmail(email)) {
       setState(() => _emailError = '请输入已注册的 QQ 邮箱或 751152.xyz 邮箱');
       return;
     }
@@ -1159,7 +1159,7 @@ bool _isNetworkLoginError(String error) {
       error.contains('服务响应');
 }
 
-bool _looksLikeSupportedEmail(String value) {
+bool looksLikeSupportedEmail(String value) {
   return RegExp(
     r'^(?:[1-9]\d{4,10}@qq\.com|[a-z0-9][a-z0-9._-]{0,63}@751152\.xyz)$',
     caseSensitive: false,

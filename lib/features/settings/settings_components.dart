@@ -7,12 +7,21 @@ import '../../widgets/music_page_background.dart';
 
 class PhoneSettingsPage extends StatelessWidget {
   const PhoneSettingsPage(
-      {super.key, required this.title, required this.children});
+      {super.key,
+      required this.title,
+      required this.children,
+      this.embedded = false});
   final String title;
   final List<Widget> children;
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
+    if (embedded) {
+      return ListView(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 32),
+          children: children);
+    }
     final headerHeight =
         topSystemInset(context) + MobilePageToolbar.heightOf(context);
     final insets = MediaQuery.paddingOf(context);
@@ -163,6 +172,7 @@ class SettingsRow extends StatelessWidget {
     this.destructive = false,
     this.iconColor,
     this.fixedIconColor,
+    this.iconWidget,
   });
 
   final IconData icon;
@@ -175,6 +185,7 @@ class SettingsRow extends StatelessWidget {
   final bool? toggleValue;
   final bool destructive;
   final Color? iconColor;
+  final Widget? iconWidget;
 
   /// Semantic icon colors, such as favorite red, survive the neutral row style.
   final Color? fixedIconColor;
@@ -183,7 +194,7 @@ class SettingsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final reference = _ReferenceSettingsScope.of(context);
-    final showIcon = !reference || iconColor != null;
+    final showIcon = !reference || iconColor != null || iconWidget != null;
     final currentToggleValue = toggleValue ??
         switch (trailing) {
           SettingsSwitch(value: final value) => value,
@@ -237,7 +248,9 @@ class SettingsRow extends StatelessWidget {
               return width;
             }
 
-            final iconWidth = showIcon
+            final iconWidth = iconWidget != null
+                ? 34.0
+                : showIcon
                 ? iconColor == null
                     ? 24.0
                     : reference
@@ -279,7 +292,9 @@ class SettingsRow extends StatelessWidget {
                     : Text(value!, style: valueStyle);
             return Row(
               children: [
-                if (showIcon && iconColor != null)
+                if (iconWidget != null)
+                  SizedBox(width: iconWidth, child: iconWidget)
+                else if (showIcon && iconColor != null)
                   Container(
                     width: reference ? 26 : 30,
                     height: reference ? 26 : 30,

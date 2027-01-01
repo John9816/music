@@ -1,14 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/api/user_api.dart';
 import '../../core/auth/auth_controller.dart';
 import '../../widgets/glass.dart';
 import '../profile/login_view.dart';
+import '../../core/config/app_config.dart';
+import '../player/share_song_view.dart';
+import '../home/desktop_navigation.dart';
+import 'create_playlist_dialog.dart';
+
+Future<void> showDesktopPlaylistImport(BuildContext context,
+    {UserApi? api}) async {
+  final token = await showDialog<String>(
+    context: context,
+    barrierColor: const Color(0x5210101a),
+    builder: (_) => PlaylistImportView._desktop(api),
+  );
+  if (token != null && context.mounted) {
+    await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => ShareSongView(token: token)));
+  }
+}
 
 /// 从网易云、QQ 音乐等平台的歌单链接导入用户歌单。
 class PlaylistImportView extends StatefulWidget {
-  const PlaylistImportView({super.key, this.onImported});
+  const PlaylistImportView({super.key, this.onImported})
+      : _sheet = false,
+        _api = null;
+  const PlaylistImportView._desktop(this._api)
+      : _sheet = true,
+        onImported = null;
+  final bool _sheet;
+  final UserApi? _api;
 
   final VoidCallback? onImported;
 
@@ -39,11 +65,22 @@ class _PlaylistImportViewState extends State<PlaylistImportView> {
       return;
     }
     final parsed = Uri.tryParse(url);
-    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+    if (parsed == null ||
+        !['https', 'http'].contains(parsed.scheme) ||
+        parsed.host.isEmpty) {
       setState(() {
         _error = '请输入有效的歌单链接';
         _success = null;
       });
+      return;
+    }
+
+    if (widget._sheet &&
+        parsed.host == Uri.parse(AppConfig.userContentBaseUrl).host &&
+        parsed.pathSegments.length == 3 &&
+        parsed.path.startsWith('/share/music/') &&
+        parsed.pathSegments.last.isNotEmpty) {
+      Navigator.of(context).pop(parsed.pathSegments.last);
       return;
     }
 
@@ -53,7 +90,8 @@ class _PlaylistImportViewState extends State<PlaylistImportView> {
       _success = null;
     });
     try {
-      final result = await UserApi().importPlaylist(url, auth.token!);
+      final result =
+          await (widget._api ?? UserApi()).importPlaylist(url, auth.token!);
       if (!mounted) return;
       final name = result['name'] as String?;
       final count = (result['trackCount'] as num?)?.toInt();
@@ -72,6 +110,7 @@ class _PlaylistImportViewState extends State<PlaylistImportView> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget._sheet) return _desktopSheet(context);
     final auth = context.watch<AuthController>();
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
@@ -182,6 +221,133 @@ class _PlaylistImportViewState extends State<PlaylistImportView> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _paste() async {
+    final value = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (!mounted || _loading || value == null || value.isEmpty) return;
+    setState(() {
+      _urlController.value = TextEditingValue(
+          text: value,
+          selection: TextSelection.collapsed(offset: value.length));
+      _error = null;
+      _success = null;
+    });
+  }
+
+  Widget _desktopSheet(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurfaceVariant;
+    final fill = scheme.onSurface.withValues(alpha: .06);
+    return Dialog(
+      alignment: Alignment.bottomCenter,
+      insetPadding: const EdgeInsets.all(8),
+      backgroundColor: scheme.brightness == Brightness.dark
+          ? const Color(0xff303034)
+          : const Color(0xfff1f2f7),
+      constraints: const BoxConstraints(maxWidth: 560),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(34)),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  const Text('通过链接导入',
+                      style: TextStyle(
+                          fontSize: 18,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 5),
+                  Text('支持外部歌单链接和 DuckMusic 单曲分享链接',
+                      style:
+                          TextStyle(fontSize: 13, height: 1.3, color: muted)),
+                ])),
+            DesktopActionButton(
+                icon: CupertinoIcons.xmark,
+                size: 34,
+                iconSize: 15,
+                tooltip: '关闭',
+                onPressed: () => Navigator.of(context).pop()),
+            const SizedBox(width: 5),
+          ]),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 0, 9),
+              child: Text('分享链接',
+                  style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      color: muted,
+                      fontWeight: FontWeight.w600))),
+          DesktopPlaylistField(
+            controller: _urlController,
+            hint: '输入歌单或单曲分享链接',
+            enabled: !_loading,
+            prefix: Icon(CupertinoIcons.link, size: 17, color: muted),
+            suffix: Padding(
+                padding: const EdgeInsets.all(10),
+                child: TextButton(
+                    onPressed: _loading ? null : _paste,
+                    style: TextButton.styleFrom(
+                        minimumSize: const Size(46, 28),
+                        foregroundColor: scheme.onSurface,
+                        backgroundColor: fill,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: EdgeInsets.zero),
+                    child: const Text('粘贴',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)))),
+            onSubmitted: (_) {
+              if (_urlController.text.trim().isNotEmpty) _import();
+            },
+            onChanged: (_) => setState(() {
+              _error = null;
+              _success = null;
+            }),
+          ),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 0, 16),
+              child: Wrap(spacing: 6, runSpacing: 4, children: [
+                for (final label in ['歌单', 'DuckMusic 单曲'])
+                  Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 5),
+                      decoration: BoxDecoration(
+                          color: fill, borderRadius: BorderRadius.circular(16)),
+                      child: Text(label,
+                          style: TextStyle(
+                              fontSize: 11,
+                              height: 1.3,
+                              fontWeight: FontWeight.w600,
+                              color: muted))),
+              ])),
+          if (_error != null || _success != null)
+            Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_error ?? _success!,
+                    style: TextStyle(
+                        color:
+                            _error != null ? scheme.error : scheme.onSurface))),
+          FilledButton(
+              onPressed: _loading || _urlController.text.trim().isEmpty
+                  ? null
+                  : _import,
+              style: FilledButton.styleFrom(
+                  backgroundColor: scheme.onSurface,
+                  foregroundColor: scheme.surface,
+                  minimumSize: const Size(0, 44),
+                  visualDensity: VisualDensity.standard,
+                  disabledBackgroundColor: fill,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              child: Text(_loading ? '导入中…' : '打开链接',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w600))),
+        ]),
       ),
     );
   }

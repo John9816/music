@@ -111,6 +111,7 @@ class SongActionButton extends StatelessWidget {
     this.onRemove,
     this.removeLabel = '从歌单移除',
     this.showFavoriteAction = true,
+    this.horizontal = false,
   });
 
   final Song song;
@@ -119,12 +120,13 @@ class SongActionButton extends StatelessWidget {
   final FutureOr<void> Function()? onRemove;
   final String removeLabel;
   final bool showFavoriteAction;
+  final bool horizontal;
 
   @override
   Widget build(BuildContext context) {
     return Builder(
       builder: (buttonContext) => GIconButton(
-        icon: Icons.more_vert_rounded,
+        icon: horizontal ? Icons.more_horiz_rounded : Icons.more_vert_rounded,
         tooltip: '更多：${song.name}',
         size: 20,
         padding: 9,
@@ -1047,7 +1049,8 @@ class _SongMenuLayout extends SingleChildLayoutDelegate {
 }
 
 class _PlaylistChooser extends StatelessWidget {
-  const _PlaylistChooser({required this.playlists, this.song});
+  const _PlaylistChooser({required this.playlists, this.song, this.count});
+  final int? count;
 
   static const createNew = '__create_new_playlist__';
   final List<Map<String, dynamic>> playlists;
@@ -1065,8 +1068,8 @@ class _PlaylistChooser extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             MusicSheetHeader(
-              title: '收藏到歌单',
-              subtitle: song?.name,
+              title: count == null ? '收藏到歌单' : '收藏全部到歌单',
+              subtitle: count == null ? song?.name : '$count 首歌曲',
               closeLabel: '关闭歌单选择',
             ),
             const Divider(height: 1),
@@ -1112,17 +1115,38 @@ class _PlaylistChooser extends StatelessWidget {
 
 /// Direct playlist entry shared by the player's plus button.
 Future<void> showAddSongToPlaylist(BuildContext context,
-    {required Song song}) async {
-  final token = context.read<AuthController>().token;
+        {required Song song}) =>
+    showAddSongsToPlaylist(context, songs: [song], single: true);
+
+Future<void> showAddSongsToPlaylist(
+  BuildContext context, {
+  required List<Song> songs,
+  UserApi? userApi,
+  bool single = false,
+  String? excludePlaylistId,
+}) async {
+  if (songs.isEmpty) return;
+  final auth = context.read<AuthController>();
+  final token = auth.token;
+  final session = auth.sessionGeneration;
+  bool current() =>
+      context.mounted &&
+      auth.sessionGeneration == session &&
+      auth.token == token;
+  var saved = 0;
   final messenger = ScaffoldMessenger.of(context);
   if (token == null) {
     messenger.showSnackBar(const SnackBar(content: Text('请先登录后再收藏到歌单')));
     return;
   }
   try {
-    final api = UserApi();
-    final playlists = await api.getOwnedPlaylists(token);
-    if (!context.mounted) return;
+    final api = userApi ?? UserApi();
+    final playlists = (await api.getOwnedPlaylists(token))
+        .where((item) =>
+            excludePlaylistId == null ||
+            (item['id'] ?? item['playlistId'])?.toString() != excludePlaylistId)
+        .toList();
+    if (!context.mounted || !current()) return;
     final overlayContext = Navigator.of(context, rootNavigator: true).context;
     final selection = await showModalBottomSheet<Object>(
         context: overlayContext,
@@ -1138,17 +1162,19 @@ Future<void> showAddSongToPlaylist(BuildContext context,
           duration: PlatformMotion.duration(context, Motion.normal),
           reverseDuration: PlatformMotion.duration(context, Motion.normal),
         ),
-        builder: (_) => _PlaylistChooser(playlists: playlists, song: song));
-    if (!context.mounted || !overlayContext.mounted || selection == null) {
+        constraints: single ? null : const BoxConstraints(maxWidth: 560),
+        builder: (_) => _PlaylistChooser(
+            playlists: playlists,
+            song: single ? songs.first : null,
+            count: single ? null : songs.length));
+    if (!current() || !overlayContext.mounted || selection == null) {
       return;
     }
     Map<String, dynamic>? selected;
     String? name;
     if (selection == _PlaylistChooser.createNew) {
-      name = await showDialog<String>(
-          context: overlayContext,
-          builder: (_) => const CreatePlaylistDialog());
-      if (!context.mounted || name == null) return;
+      name = await showCreatePlaylistDialog(overlayContext);
+      if (!current() || name == null) return;
       selected = await api.createPlaylist(name, null, token);
     } else if (selection is Map<String, dynamic>) {
       selected = selection;
@@ -1159,14 +1185,21 @@ Future<void> showAddSongToPlaylist(BuildContext context,
         selected?['playlistId'] ??
         (nested is Map ? nested['id'] : null);
     if (id == null) throw Exception('歌单数据缺少 ID');
-    await api.addSongToPlaylist(id.toString(), song, token);
-    if (context.mounted) {
+    if (!current()) return;
+    if (single) {
+      await api.addSongToPlaylist(id.toString(), songs.first, token);
+    } else {
+      await api.addSongsToPlaylist(id.toString(), songs, token,
+          isCurrent: current, onProgress: (count) => saved = count);
+    }
+    if (current()) {
       messenger
           .showSnackBar(SnackBar(content: Text('已收藏到歌单“${name ?? '未命名歌单'}”')));
     }
   } catch (_) {
-    if (context.mounted) {
-      messenger.showSnackBar(const SnackBar(content: Text('收藏到歌单失败，请重试')));
+    if (current()) {
+      messenger.showSnackBar(SnackBar(
+          content: Text(saved == 0 ? '收藏到歌单失败，请重试' : '已收藏 $saved 首，其余歌曲未能保存')));
     }
   }
 }

@@ -4,6 +4,8 @@ import 'package:duck_music/core/player/player_controller.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/library/library_view.dart';
+import 'package:duck_music/features/library/local_music_view.dart';
+import 'package:duck_music/features/discover/desktop_browse_widgets.dart';
 import 'package:duck_music/features/profile/user_library_view.dart';
 import 'package:duck_music/widgets/glass.dart' show GPressScale;
 import 'package:flutter/material.dart';
@@ -46,6 +48,47 @@ void main() {
       expect(find.text('资料库'), findsOneWidget);
     });
   }
+
+  testWidgets(
+      'desktop library filters recently added playlists and fits five covers per row',
+      (tester) async {
+    await _pumpLibrary(tester,
+        api: _LibraryApi(),
+        auth: _LibraryAuth(),
+        windowWidth: 1280,
+        contentWidth: 1044,
+        platform: TargetPlatform.macOS);
+    final tile = find.byType(DesktopBrowseCoverCard);
+    expect(tester.getSize(tile).width, 180);
+    expect(tester.getTopLeft(tile), const Offset(48, 56));
+    await tester.tap(find.text('收藏歌单'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无歌单'), findsOneWidget);
+    await tester.tap(find.text('自建歌单'));
+    await tester.pumpAndSettle();
+    expect(tile, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'iOS library order keeps each destination and description together',
+      (tester) async {
+    await _pumpLibrary(tester,
+        api: _LibraryApi(), auth: _LibraryAuth(), platform: TargetPlatform.iOS);
+    final settings =
+        tester.element(find.byType(LibraryView)).read<SettingsController>();
+    await settings.moveLibraryCategory(3, 0);
+    await tester.pumpAndSettle();
+    final liked = tester.getCenter(find.text('喜欢的音乐'));
+    final local = tester.getCenter(find.text('本地音乐'));
+    expect(liked.dy, lessThan(local.dy));
+    expect(tester.getCenter(find.text('手机中的音乐')).dy, greaterThan(local.dy));
+    await tester.tap(find.text('本地音乐'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(LocalMusicView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Android library uses the measured row and card geometry',
       (tester) async {

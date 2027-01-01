@@ -8,6 +8,8 @@ import 'package:duck_music/core/player/player_controller.dart';
 import 'package:duck_music/core/settings/settings_controller.dart';
 import 'package:duck_music/core/theme/app_theme.dart';
 import 'package:duck_music/features/discover/discover_view.dart';
+import 'package:duck_music/features/discover/desktop_browse_widgets.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:duck_music/features/playlists/playlist_detail_view.dart';
 import 'package:duck_music/widgets/glass.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +18,163 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('desktop shelf exposes only available page arrows on hover',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SizedBox(
+      width: 388,
+      height: 170,
+      child: DesktopBrowseShelf(
+          count: 5,
+          columns: 3,
+          coverSize: 100,
+          itemBuilder: (_, index) => Center(child: Text('封面$index'))),
+    ))));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(500, 300));
+    addTearDown(mouse.removePointer);
+    expect(find.byTooltip('向右翻页'), findsNothing);
+    await mouse.moveTo(const Offset(130, 50));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('向左翻页'), findsNothing);
+    await tester.tap(find.byTooltip('向右翻页'));
+    await tester.pumpAndSettle();
+    expect(find.text('封面4').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('向右翻页'), findsNothing);
+    await tester.tap(find.byTooltip('向左翻页'));
+    await tester.pumpAndSettle();
+    expect(find.text('封面0').hitTestable(), findsOneWidget);
+    await mouse.moveTo(const Offset(500, 300));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('向右翻页'), findsNothing);
+  });
+
+  testWidgets('desktop home shows its sections in reference order',
+      (tester) async {
+    await _pumpDiscover(tester, _FakeDiscoverMusicApi(),
+        desktopBrowse: true, size: const Size(1280, 1400));
+    final home = find.byKey(const PageStorageKey('desktop-home-scroll'));
+    expect(home, findsOneWidget);
+    final labels = ['每日精选', '最近播放', '常听艺人的新作', '为你挑选'];
+    final positions = [
+      for (final label in labels)
+        tester
+            .getTopLeft(find.descendant(of: home, matching: find.text(label)))
+            .dy,
+    ];
+    expect(positions, orderedEquals(positions.toList()..sort()));
+    expect(tester.getTopLeft(find.text('此刻想听')).dx,
+        greaterThan(tester.getTopLeft(find.text('每日精选')).dx));
+    expect(find.text('新歌速递'), findsNothing);
+  });
+
+  testWidgets('desktop discovery browses sections and returns from detail',
+      (tester) async {
+    await _pumpDiscover(tester, _FakeDiscoverMusicApi(),
+        desktopBrowse: true,
+        desktopDiscovery: true,
+        size: const Size(1280, 1600));
+    final labels = ['精选歌单', '新歌速递', '排行榜', '新碟上架'];
+    final positions = [
+      for (final label in labels) tester.getTopLeft(find.text(label)).dy,
+    ];
+    expect(positions, orderedEquals(positions.toList()..sort()));
+    expect(find.text('每日精选'), findsNothing);
+    await tester.tap(find.text('测试精选歌单').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistDetailView), findsOneWidget);
+    await tester.tap(find.byTooltip('返回').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const PageStorageKey('desktop-discover-scroll')),
+        findsOneWidget);
+    expect(find.text('测试精选歌单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop categories ignore stale playlist responses',
+      (tester) async {
+    final api = _FakeDiscoverMusicApi();
+    final rock = Completer<List<Playlist>>();
+    final folk = Completer<List<Playlist>>();
+    api.loadCategory =
+        (category) => category == '摇滚' ? rock.future : folk.future;
+    await _pumpDiscover(tester, api,
+        desktopBrowse: true, desktopDiscovery: true);
+    await tester.tap(find.byKey(const ValueKey('desktop-category-摇滚')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('desktop-category-民谣')));
+    await tester.pump();
+    expect(api.categories, ['摇滚', '民谣']);
+    folk.complete([Playlist(id: 92, name: '民谣精选')]);
+    await tester.pumpAndSettle();
+    expect(find.text('民谣精选'), findsOneWidget);
+    rock.complete([Playlist(id: 91, name: '摇滚精选')]);
+    await tester.pumpAndSettle();
+    expect(find.text('民谣精选'), findsOneWidget);
+    expect(find.text('摇滚精选'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('desktop-category-推荐')));
+    await tester.pumpAndSettle();
+    expect(find.text('测试精选歌单'), findsOneWidget);
+    expect(find.text('民谣精选'), findsNothing);
+  });
+
+  testWidgets('desktop charts retry a preview and open the full chart',
+      (tester) async {
+    final api = _FakeDiscoverMusicApi()..failChartPreview = true;
+    await _pumpDiscover(tester, api,
+        desktopBrowse: true,
+        desktopDiscovery: true,
+        size: const Size(1280, 1600));
+
+    expect(api.chartPreviewRequests, [(72, 'qq')]);
+    expect(find.text('重试预览'), findsOneWidget);
+    api.failChartPreview = false;
+    await tester.tap(find.text('重试预览'));
+    await tester.pumpAndSettle();
+    expect(api.chartPreviewRequests, [(72, 'qq'), (72, 'qq')]);
+    for (var i = 1; i <= 3; i++) {
+      expect(find.text('榜单歌曲 $i'), findsOneWidget);
+    }
+    expect(find.text('榜单歌曲 4'), findsNothing);
+    expect(api.chartDetailRequests, isEmpty);
+
+    await tester.tap(find.text('测试排行榜'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistDetailView), findsOneWidget);
+    expect(api.chartDetailRequests, [(72, 'qq')]);
+    expect(find.text('榜单歌曲 4').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('new songs paginate at a narrow desktop width with large text',
+      (tester) async {
+    final api = _FakeDiscoverMusicApi()
+      ..daily.addAll(List.generate(18, _testSong));
+    await _pumpDiscover(tester, api,
+        desktopBrowse: true,
+        desktopDiscovery: true,
+        textScale: 1.8,
+        size: const Size(920, 1350));
+    final previous = find.byTooltip('上一页新歌');
+    final next = find.byTooltip('下一页新歌');
+    IconButton button(Finder tooltip) => tester.widget<IconButton>(
+        find.ancestor(of: tooltip, matching: find.byType(IconButton)).first);
+    expect(button(previous).onPressed, isNull);
+    expect(find.text('每日歌曲'), findsOneWidget);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('每日歌曲'), findsNothing);
+    expect(find.text('推荐歌曲 10'), findsOneWidget);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('推荐歌曲 19'), findsOneWidget);
+    expect(button(next).onPressed, isNull);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('推荐歌曲 10'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Android collapsed header keeps search below the display cutout',
       (tester) async {
     var searches = 0;
@@ -503,6 +662,8 @@ Future<void> _pumpDiscover(
   TargetPlatform platform = TargetPlatform.macOS,
   double textScale = 1,
   double topInset = 0,
+  bool desktopBrowse = false,
+  bool desktopDiscovery = false,
   VoidCallback? onSearch,
   bool settle = true,
 }) async {
@@ -536,7 +697,12 @@ Future<void> _pumpDiscover(
           ),
           child: child!,
         ),
-        home: DiscoverView(api: api, onSearch: onSearch),
+        home: DiscoverView(
+          api: api,
+          onSearch: onSearch,
+          desktopBrowse: desktopBrowse,
+          desktopDiscovery: desktopDiscovery,
+        ),
       ),
     ),
   );
@@ -545,8 +711,13 @@ Future<void> _pumpDiscover(
 
 class _FakeDiscoverMusicApi extends MusicApi {
   final albumDetailRequests = <(String, String)>[];
+  final chartPreviewRequests = <(int, String)>[];
+  final chartDetailRequests = <(int, String)>[];
+  bool failChartPreview = false;
   Future<List<Song>> Function()? loadDaily;
   Future<List<Album>> Function()? loadAlbums;
+  Future<List<Playlist>> Function(String? category)? loadCategory;
+  final categories = <String?>[];
   int dailyRequests = 0;
   int albumRequests = 0;
 
@@ -580,6 +751,48 @@ class _FakeDiscoverMusicApi extends MusicApi {
   Future<List<Playlist>> getRecommendedPlaylists(
           {String source = 'netease', int limit = 20}) async =>
       [Playlist(id: 71, source: source, name: '测试精选歌单')];
+
+  @override
+  Future<List<Playlist>> getTopPlaylists({
+    String source = 'netease',
+    String? category,
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    categories.add(category);
+    return await loadCategory?.call(category) ?? [];
+  }
+
+  @override
+  Future<List<Playlist>> getTopLists({String source = 'netease'}) async =>
+      [Playlist(id: 72, source: source, name: '测试排行榜')];
+
+  @override
+  Future<List<Song>> getTopListPreview(int id,
+      {String source = 'netease'}) async {
+    chartPreviewRequests.add((id, source));
+    if (failChartPreview) throw StateError('Chart preview unavailable');
+    return _chartSongs(source);
+  }
+
+  @override
+  Future<List<Song>> getTopListDetail(int id,
+      {String source = 'netease'}) async {
+    chartDetailRequests.add((id, source));
+    return _chartSongs(source);
+  }
+
+  List<Song> _chartSongs(String source) => List.generate(
+        4,
+        (index) => Song(
+          id: 'chart-$index',
+          name: '榜单歌曲 ${index + 1}',
+          source: source,
+          artists: const [Artist(id: 7, name: '测试艺人')],
+          album: const Album(id: 8, name: '测试专辑'),
+          durationMs: 180000,
+        ),
+      );
 
   @override
   Future<PlaylistSongPage> getPlaylistPage(String id,

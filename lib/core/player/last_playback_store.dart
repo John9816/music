@@ -12,27 +12,60 @@ abstract class LastPlaybackStore {
   Future<void> clear();
 }
 
-class SharedPreferencesLastPlaybackStore implements LastPlaybackStore {
+/// Stores a single local checkpoint alongside its recording identity.
+abstract interface class ResumablePlaybackStore implements LastPlaybackStore {
+  Future<Duration> loadPosition(Song song);
+  Future<void> saveAt(Song song, Duration position);
+}
+
+class SharedPreferencesLastPlaybackStore implements ResumablePlaybackStore {
   static const key = 'music.lastPlayback.v1';
 
-  @override
-  Future<Song?> load() async {
+  Future<Map<String, dynamic>?> _read() async {
     final preferences = await SharedPreferences.getInstance();
     final raw = preferences.getString(key);
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      return songFromSnapshot(Map<String, dynamic>.from(decoded));
+      return Map<String, dynamic>.from(decoded);
     } catch (_) {
       return null;
     }
   }
 
   @override
-  Future<void> save(Song song) async {
+  Future<Song?> load() async {
+    final data = await _read();
+    return data == null ? null : songFromSnapshot(data);
+  }
+
+  @override
+  Future<Duration> loadPosition(Song song) async {
+    final data = await _read();
+    if (data == null ||
+        data['source'] != song.source ||
+        data['id'] != song.id) {
+      return Duration.zero;
+    }
+    final ms = data['positionMs'];
+    if (ms is! int || ms <= 0 || song.durationMs <= ms) return Duration.zero;
+    return Duration(milliseconds: ms);
+  }
+
+  @override
+  Future<void> save(Song song) => saveAt(song, Duration.zero);
+
+  @override
+  Future<void> saveAt(Song song, Duration position) async {
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(key, jsonEncode(songSnapshot(song)));
+    final ms = position.inMilliseconds;
+    await preferences.setString(
+        key,
+        jsonEncode({
+          ...songSnapshot(song),
+          if (ms > 0 && ms < song.durationMs) 'positionMs': ms,
+        }));
   }
 
   @override

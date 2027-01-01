@@ -205,6 +205,40 @@ void main() {
     expect(native.nativeLoop, LoopMode.off);
   });
 
+  test('desktop loop and shuffle controls update independently', () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer();
+    final player = PlayerController(settings: settings, audioPlayer: native);
+    addTearDown(settings.dispose);
+    addTearDown(player.dispose);
+
+    await player.setDesktopLoop(LoopMode.off);
+    await player.setDesktopShuffle(true);
+    expect(player.loopMode, LoopMode.off);
+    expect(player.shuffle, isTrue);
+    expect(native.nativeLoop, LoopMode.off);
+
+    await player.cycleDesktopLoop();
+    expect(player.loopMode, LoopMode.all);
+    expect(player.shuffle, isTrue);
+    expect(native.nativeLoop, LoopMode.off);
+
+    await player.cycleDesktopLoop();
+    expect(player.loopMode, LoopMode.one);
+    expect(player.shuffle, isTrue);
+    expect(native.nativeLoop, LoopMode.one);
+
+    await player.toggleDesktopShuffle();
+    expect(player.loopMode, LoopMode.one);
+    expect(player.shuffle, isFalse);
+    expect(native.nativeLoop, LoopMode.one);
+
+    await player.cycleDesktopLoop();
+    expect(player.loopMode, LoopMode.off);
+    expect(player.shuffle, isFalse);
+    expect(native.nativeLoop, LoopMode.off);
+  });
+
   test(
       'system repeat and shuffle report their actual state and preserve the three-mode cycle',
       () async {
@@ -231,6 +265,42 @@ void main() {
         handler.playbackState.value.shuffleMode, AudioServiceShuffleMode.none);
     await handler.setShuffleMode(AudioServiceShuffleMode.none);
     expect(player.playbackMode, PlaybackMode.singleLoop);
+  });
+
+  test('reordering around duplicate recordings keeps the same media session',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer();
+    final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: _FakePlaybackMusicApi(),
+        localFileFor: (_) async => null,
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: _MemoryLastPlaybackStore());
+    addTearDown(player.dispose);
+    addTearDown(settings.dispose);
+    final songs = [
+      for (final id in ['a', 'b', 'c', 'b'])
+        _playbackSong(id, const Duration(minutes: 3))
+    ];
+    await player.playQueue(songs, index: 1);
+    final before = player.queue;
+    expect(player.audioLoadingMode, AudioLoadingMode.streaming);
+    player.reorderQueue(0, 3);
+    expect(player.queueIndex, 0);
+    expect(before.first, same(songs.first));
+    player.reorderQueue(2, 0);
+    expect(player.queueIndex, 1);
+    player.reorderQueue(1, 3);
+    expect(player.queueIndex, 3);
+    expect(player.current, same(songs[1]));
+    expect(player.queue.last, same(songs[1]));
+    expect(native.loadCount, 1);
+    player.reorderQueue(-1, 2);
+    player.reorderQueue(3, 4);
+    expect(player.queueIndex, 3);
+    expect(native.loadCount, 1);
   });
 
   test('system repeat-none stops at the end of the queue', () async {
@@ -400,6 +470,86 @@ void main() {
     expect(player.playing, isTrue);
   });
 
+  test('a zero-length native event does not pin a playing stream to 0:00',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer(zeroDuration: true);
+    final player = PlayerController(
+      settings: settings,
+      audioPlayer: native,
+      musicApi: _FakePlaybackMusicApi(),
+      localFileFor: (_) async => null,
+      maintainAudioCache: (_) async {},
+      lastPlaybackStore: _MemoryLastPlaybackStore(),
+    );
+    final ticks = <Duration>[];
+    final subscription = player.positionStream.listen(ticks.add);
+    addTearDown(() async {
+      await subscription.cancel();
+      player.dispose();
+      settings.dispose();
+    });
+    await player
+        .playQueue([_playbackSong('test', const Duration(seconds: 110))]);
+    expect(player.duration, const Duration(seconds: 110));
+    await Future<void>.delayed(const Duration(milliseconds: 325));
+    expect(native.position, Duration.zero);
+    expect(ticks.last, greaterThan(const Duration(milliseconds: 150)));
+    expect(player.position, greaterThanOrEqualTo(ticks.last));
+    await player.seek(const Duration(seconds: 47));
+    await Future<void>.delayed(const Duration(milliseconds: 240));
+    expect(ticks.last, greaterThan(const Duration(seconds: 47)));
+    native.bufferAt(const Duration(seconds: 48));
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    expect(player.position, const Duration(seconds: 48));
+    await player.pause();
+    expect(ticks.last, const Duration(seconds: 48));
+
+    await player.playQueue([_playbackSong('unknown', Duration.zero)]);
+    expect(player.duration, isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 325));
+    expect(ticks.last, greaterThan(const Duration(milliseconds: 150)));
+    expect(ticks.last, lessThan(const Duration(seconds: 2)));
+  });
+
+  test('pause keeps the last tick until the zero-duration stream confirms it',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer(zeroDuration: true);
+    final player = PlayerController(
+      settings: settings,
+      audioPlayer: native,
+      musicApi: _FakePlaybackMusicApi(),
+      localFileFor: (_) async => null,
+      maintainAudioCache: (_) async {},
+      lastPlaybackStore: _MemoryLastPlaybackStore(),
+    );
+    final ticks = <Duration>[];
+    final subscription = player.positionStream.listen(ticks.add);
+    addTearDown(() async {
+      await subscription.cancel();
+      player.dispose();
+      settings.dispose();
+    });
+    await player
+        .playQueue([_playbackSong('pause', const Duration(minutes: 2))]);
+    await player.seek(const Duration(seconds: 47));
+    final lastTick = ticks.last;
+    ticks.clear();
+    await player.togglePlay();
+    expect(native.position, Duration.zero);
+    expect(player.position, lastTick);
+    expect(ticks, everyElement(lastTick));
+    const confirmed = Duration(milliseconds: 46960);
+    await native.seek(confirmed);
+    expect(ticks.last, confirmed);
+    await player.togglePlay();
+    await player.pause();
+    await player.seek(Duration.zero);
+    expect(player.position, Duration.zero);
+    expect(ticks.last, Duration.zero);
+  });
+
   test('resume ignores a transient native jump to zero', () async {
     final settings = SettingsController();
     final nativePlayer = _ControllableAudioPlayer();
@@ -537,6 +687,163 @@ void main() {
     expect(player.position, Duration.zero);
     expect(nativePlayer.loadCount, 0);
     expect(store.saved?.id, 'history');
+  });
+
+  test('restored lyrics load once without requesting audio and retire on play',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer();
+    final oldLyrics = Completer<String?>();
+    final api = _IdentityMusicApi({
+      'history': {
+        'actualId': 'selected',
+        'actualSource': 'kuwo',
+        'lyricMatch': 'exact'
+      }
+    }, heldLyrics: {
+      'qq:history': oldLyrics
+    });
+    final player = PlayerController(
+      settings: settings,
+      audioPlayer: native,
+      musicApi: api,
+      localFileFor: (_) async => null,
+      maintainAudioCache: (_) async {},
+      lastPlaybackStore: _MemoryLastPlaybackStore(),
+    );
+    addTearDown(() {
+      player.dispose();
+      settings.dispose();
+    });
+    await player.restoreLastPlayback(
+        preferredLoader: () async =>
+            _playbackSong('history', const Duration(minutes: 2)));
+    expect(api.lyricRequests, isEmpty);
+    final pending = player.loadRestoredLyrics();
+    await player.loadRestoredLyrics();
+    expect(api.lyricRequests, ['qq:history']);
+    expect(player.lyricLoading, isTrue);
+    expect(native.loadCount, 0);
+    await player.seek(const Duration(seconds: 27));
+    expect(player.position, const Duration(seconds: 27));
+    expect(api.playRequests, isEmpty);
+    expect(native.seekRequests, isEmpty);
+    await player.togglePlay();
+    await Future<void>.delayed(Duration.zero);
+    expect(native.seekRequests.last, const Duration(seconds: 27));
+    oldLyrics.complete('[00:00.00]old');
+    await pending;
+    expect(api.lyricRequests, ['qq:history', 'kuwo:selected']);
+    expect(player.lyricLoading, isFalse);
+    expect(player.lyric, contains('kuwo:selected'));
+  });
+
+  test('restored lyrics appear while paused without changing the queue',
+      () async {
+    final settings = SettingsController();
+    final native = _ControllableAudioPlayer();
+    final api = _IdentityMusicApi({});
+    final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: api,
+        lastPlaybackStore: _MemoryLastPlaybackStore());
+    addTearDown(() {
+      player.dispose();
+      settings.dispose();
+    });
+    await player.restoreLastPlayback(
+        preferredLoader: () async =>
+            _playbackSong('paused', const Duration(minutes: 2)));
+    await player.loadRestoredLyrics();
+    expect(player.lyric, contains('qq:paused'));
+    expect(player.lyricLoading, isFalse);
+    expect(player.current?.id, 'paused');
+    expect(player.playing, isFalse);
+    expect(player.position, Duration.zero);
+    expect(native.loadCount, 0);
+    expect(api.playRequests, isEmpty);
+  });
+
+  test('restored pause survives a cold start and a refreshed history entry',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsController();
+    addTearDown(settings.dispose);
+    final song =
+        _playbackSong('remembered', const Duration(seconds: 206), name: 'test');
+    final native = _ControllableAudioPlayer();
+    final player = PlayerController(settings: settings, audioPlayer: native);
+    await player.restoreLastPlayback(preferredLoader: () async => song);
+    await player.seek(const Duration(seconds: 152));
+    expect(native.loadCount, 0);
+    player.dispose();
+    final nextNative = _ControllableAudioPlayer();
+    final resumed =
+        PlayerController(settings: settings, audioPlayer: nextNative);
+    addTearDown(resumed.dispose);
+    await resumed.restoreLastPlayback(
+        preferredLoader: () async => _playbackSong(
+            'remembered', const Duration(seconds: 206),
+            name: 'updated'));
+    expect(resumed.current?.name, 'updated');
+    expect(resumed.position, const Duration(seconds: 152));
+    expect(nextNative.loadCount, 0);
+    expect(resumed.playing, isFalse);
+    await resumed.stopAndClear(clearSavedPlayback: true);
+    expect(await SharedPreferencesLastPlaybackStore().load(), isNull);
+  });
+
+  test(
+      'checkpoints never transfer between sources, tracks or completed recordings',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SharedPreferencesLastPlaybackStore();
+    const duration = Duration(seconds: 206);
+    final song = _playbackSong('track', duration);
+    await store.saveAt(song, const Duration(seconds: 152));
+    expect(
+        await store
+            .loadPosition(_playbackSong('track', duration, source: 'netease')),
+        Duration.zero);
+    expect(await store.loadPosition(_playbackSong('other', duration)),
+        Duration.zero);
+    expect(
+        await store
+            .loadPosition(_playbackSong('track', const Duration(seconds: 100))),
+        Duration.zero);
+    await store.saveAt(song, duration);
+    expect(await store.loadPosition(song), Duration.zero);
+    await store.save(song);
+    expect(await store.loadPosition(song), Duration.zero);
+  });
+
+  test('native seeks save the confirmed position and completion clears it',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsController();
+    addTearDown(settings.dispose);
+    final native = _ControllableAudioPlayer();
+    final store = SharedPreferencesLastPlaybackStore();
+    final player = PlayerController(
+        settings: settings,
+        audioPlayer: native,
+        musicApi: _IdentityMusicApi({}),
+        localFileFor: (_) async => File('/test/paused.flac'),
+        maintainAudioCache: (_) async {},
+        lastPlaybackStore: store);
+    addTearDown(player.dispose);
+    final song =
+        _playbackSong('native', const Duration(seconds: 206), name: 'test');
+    await player.setPlaybackMode(PlaybackMode.sequential);
+    await player.playQueue([song]);
+    await player.pause();
+    native.nextSeekResult = const Duration(seconds: 45);
+    await player.seek(const Duration(seconds: 47));
+    expect(await store.loadPosition(song), const Duration(seconds: 45));
+    native.completeTrack();
+    await Future<void>.delayed(Duration.zero);
+    expect(await store.loadPosition(song), Duration.zero);
   });
 
   test('startup restore uses local snapshot only when history request fails',
@@ -2076,7 +2383,17 @@ class _ControllableAudioPlayer extends AudioPlayer {
     _rate = value;
   }
 
-  _ControllableAudioPlayer({this.withNativeDuration = true});
+  _ControllableAudioPlayer(
+      {this.withNativeDuration = true, this.zeroDuration = false});
+
+  final bool zeroDuration;
+  @override
+  PlaybackEvent get playbackEvent => PlaybackEvent(
+        processingState: _processingState,
+        updatePosition: _positionAnchor,
+        updateTime: _positionAnchorTime,
+        duration: _duration,
+      );
 
   final bool withNativeDuration;
   AudioSource? lastSource;
@@ -2210,8 +2527,11 @@ class _ControllableAudioPlayer extends AudioPlayer {
       _heldLoad = null;
       _heldLoadStarted = null;
     }
-    _duration =
-        withNativeDuration ? Duration(minutes: loadCount == 1 ? 3 : 4) : null;
+    _duration = zeroDuration
+        ? Duration.zero
+        : withNativeDuration
+            ? Duration(minutes: loadCount == 1 ? 3 : 4)
+            : null;
     _durationEvents.add(_duration);
     _processingState = ProcessingState.ready;
     _positionAnchorTime = DateTime.now();

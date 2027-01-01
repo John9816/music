@@ -1,5 +1,6 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -8,9 +9,15 @@ import '../../core/auth/auth_controller.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/user_avatar.dart';
 
-/// 编辑登录用户头像。用户名和邮箱是账号身份字段，只读展示。
+import '../home/desktop_navigation.dart';
+import 'login_view.dart' show looksLikeSupportedEmail;
+
+part 'desktop_profile_editor.dart';
+
+/// 手机端只编辑头像。桌面端修改登录身份字段前需要单独确认。
 class EditProfileView extends StatefulWidget {
-  const EditProfileView({super.key});
+  const EditProfileView({super.key, this.onDesktopSaved});
+  final VoidCallback? onDesktopSaved;
 
   @override
   State<EditProfileView> createState() => _EditProfileViewState();
@@ -36,6 +43,7 @@ class _EditProfileViewState extends State<EditProfileView> {
       // Content URIs from Android/iOS may not support XFile.length(). Reading
       // once also avoids a second provider permission check.
       final bytes = await file.readAsBytes();
+      if (!mounted || _saving) return;
       if (bytes.isEmpty) {
         if (mounted) setState(() => _error = '所选图片为空，请重新选择');
         return;
@@ -224,6 +232,22 @@ class _EditProfileViewState extends State<EditProfileView> {
       );
     }
 
+    if (widget.onDesktopSaved != null) {
+      return _DesktopProfileEditor(
+        key: ObjectKey(auth),
+        owner: auth,
+        onSaved: widget.onDesktopSaved!,
+        avatar: _avatarPreview(auth),
+        bytes: _avatarBytes,
+        filename: _avatarName,
+        error: _error,
+        pick: _pickAvatar,
+        onSaving: (value) => setState(() {
+          _saving = value;
+          _error = null;
+        }),
+      );
+    }
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: GAppBar(

@@ -52,6 +52,9 @@ class ArtistRelease {
     required this.artistName,
     required this.affinity,
     this.coverUrl,
+    this.artistCoverUrl,
+    this.releaseType,
+    this.trackCount,
     this.publishTimeMs,
     this.source = 'netease',
   });
@@ -63,6 +66,9 @@ class ArtistRelease {
   /// 该歌手的亲和度分（原始分，排序时归一化）。
   final double affinity;
   final String? coverUrl;
+  final String? artistCoverUrl;
+  final String? releaseType;
+  final int? trackCount;
 
   /// 发行时间（毫秒）；未知时为 null，新鲜度按低权重处理。
   final int? publishTimeMs;
@@ -78,6 +84,9 @@ class ArtistRelease {
         'artistName': artistName,
         'affinity': affinity,
         'coverUrl': coverUrl,
+        'artistCoverUrl': artistCoverUrl,
+        'releaseType': releaseType,
+        'trackCount': trackCount,
         'publishTimeMs': publishTimeMs,
         'source': source,
       };
@@ -88,6 +97,9 @@ class ArtistRelease {
         artistName: json['artistName']?.toString() ?? '',
         affinity: (json['affinity'] as num?)?.toDouble() ?? 0,
         coverUrl: json['coverUrl']?.toString(),
+        artistCoverUrl: json['artistCoverUrl']?.toString(),
+        releaseType: json['releaseType']?.toString(),
+        trackCount: (json['trackCount'] as num?)?.toInt(),
         publishTimeMs: (json['publishTimeMs'] as num?)?.toInt(),
         source: json['source']?.toString() ?? 'netease',
       );

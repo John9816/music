@@ -758,7 +758,14 @@ Future<void> _scrollToTop(WidgetTester tester, {bool settle = true}) async {
 Future<void> _tapSource(WidgetTester tester, String source,
     {bool settle = true}) async {
   await _scrollToTop(tester, settle: false);
-  await tester.tap(find.byKey(ValueKey('search_source_$source')));
+  final item = find.byKey(ValueKey('search_source_$source'));
+  final picker = find.byKey(const ValueKey('search-source-picker'));
+  if (item.evaluate().isEmpty && picker.evaluate().isNotEmpty) {
+    await tester.tap(picker);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+  await tester.tap(item);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
   if (settle) await tester.pumpAndSettle();

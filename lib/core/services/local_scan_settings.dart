@@ -21,8 +21,9 @@ class LocalScanSettings {
 
   static List<String> _normalize(Iterable<String> words) {
     final seen = <String>{};
-    return List.unmodifiable(words.map((word) => word.trim()).where(
-        (word) => word.isNotEmpty && seen.add(word.toLowerCase())));
+    return List.unmodifiable(words
+        .map((word) => word.trim())
+        .where((word) => word.isNotEmpty && seen.add(word.toLowerCase())));
   }
 
   final int seconds, kilobytes;
@@ -62,12 +63,12 @@ class LocalScanSettings {
             : defaults,
       );
 
-  bool accepts(Map<String, dynamic> track) {
+  bool accepts(Map<String, dynamic> track) => exclusionReason(track) == null;
+
+  String? exclusionReason(Map<String, dynamic> track) {
     final duration = track['durationMs'], size = track['sizeBytes'];
-    if (duration is num && duration < seconds * 1000 ||
-        size is num && size < kilobytes * 1024) {
-      return false;
-    }
+    if (duration is num && duration < seconds * 1000) return '时长过短';
+    if (size is num && size < kilobytes * 1024) return '文件过小';
     // MediaStore content URIs carry only an ID. Fall back to title when
     // the device provider supplies neither a path nor a display name.
     final parts = [
@@ -88,10 +89,10 @@ class LocalScanSettings {
     if (skipHidden &&
         (track['isHidden'] == true ||
             track['hidden'] == true ||
-            path.split('/').any(
-                (part) => part.startsWith('.') && part != '.' && part != '..'))) {
-      return false;
+            path.split('/').any((part) =>
+                part.startsWith('.') && part != '.' && part != '..'))) {
+      return '隐藏文件';
     }
-    return !_lower.any(path.contains);
+    return _lower.any(path.contains) ? '命中关键词' : null;
   }
 }

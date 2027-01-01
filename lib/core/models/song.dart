@@ -9,6 +9,7 @@ class Song {
     required this.durationMs,
     this.libraryId,
     this.playedAt,
+    this.favoritedAt,
     this.playCount,
     this.availableQualities = const [],
   });
@@ -21,6 +22,7 @@ class Song {
   final int durationMs;
   final String? libraryId;
   final DateTime? playedAt;
+  final DateTime? favoritedAt;
   final int? playCount;
   final List<String> availableQualities;
 
@@ -74,12 +76,7 @@ class Song {
         artistName: artistRaw.isEmpty ? null : artistRaw,
       ),
       durationMs: durationMs,
-      availableQualities: (json['availableQualities'] is List
-              ? (json['availableQualities'] as List)
-                  .map((e) => e?.toString() ?? '')
-              : const <String>[])
-          .where((e) => e.isNotEmpty)
-          .toList(growable: false),
+      availableQualities: _qualities(json['availableQualities']),
     );
   }
 
@@ -119,12 +116,22 @@ class Song {
         picUrl: picUrl,
       ),
       durationMs: songDurationMillisecondsFromJson(json),
+      availableQualities: _qualities(json['availableQualities']),
       libraryId: _nullableString(json['id']),
       playedAt: DateTime.tryParse(_stringValue(json['playedAt'])),
+      favoritedAt: DateTime.tryParse(_stringValue(
+          json['favoritedAt'] ?? json['likedAt'] ?? json['createdAt'])),
       playCount: int.tryParse(_stringValue(json['playCount'])),
     );
   }
 }
+
+List<String> _qualities(Object? raw) => raw is List
+    ? raw
+        .map((value) => _stringValue(value))
+        .where((value) => value.isNotEmpty)
+        .toList(growable: false)
+    : const [];
 
 String _stringValue(Object? value, {String fallback = ''}) {
   if (value == null) return fallback;

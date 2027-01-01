@@ -166,6 +166,9 @@ class ArtistReleasesService {
             artistName: artist.name,
             affinity: artist.score,
             coverUrl: entry.album.picUrl,
+            artistCoverUrl: entry.artistCoverUrl,
+            releaseType: entry.releaseType,
+            trackCount: entry.trackCount,
             publishTimeMs: entry.publishTimeMs,
           ));
         }

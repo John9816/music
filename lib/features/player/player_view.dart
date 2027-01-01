@@ -2,7 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoActivityIndicator,
+        CupertinoIcons,
+        CupertinoSwitch,
+        CupertinoSlider;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
@@ -40,6 +46,7 @@ import '../profile/profile_view.dart';
 import '../search/artist_names_link.dart';
 import '../settings/lyric_settings_view.dart';
 import '../../widgets/song_action_menu.dart';
+import '../../widgets/song_favorite_button.dart';
 import 'queue_view.dart';
 import 'karaoke_lyric_text.dart';
 import 'reference_player_effects.dart';
@@ -56,6 +63,8 @@ import '../../core/player/roaming_controller.dart';
 import '../../core/settings/player_appearance.dart';
 
 part 'android_player_panels.dart';
+part 'desktop_full_player.dart';
+part 'desktop_player_panels.dart';
 
 enum _PlayerPane { lyrics, queue }
 
@@ -64,13 +73,24 @@ enum _PlayerPane { lyrics, queue }
 /// transition, so the player returns along the path it entered.
 Route<void> buildPlayerRoute({required bool reducedMotion}) {
   return PageRouteBuilder<void>(
-    opaque: false,
+    // The desktop backdrop completely covers the shell. Retire the mini
+    // player from hit testing and accessibility when the fade completes.
+    opaque: defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.windows,
     barrierColor: Colors.transparent,
     transitionDuration: reducedMotion ? Duration.zero : Motion.slow,
     reverseTransitionDuration: reducedMotion ? Duration.zero : Motion.slow,
     pageBuilder: (context, animation, secondaryAnimation) => const PlayerView(),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
       if (reducedMotion) return child;
+      final platform = Theme.of(context).platform;
+      if (platform == TargetPlatform.macOS ||
+          platform == TargetPlatform.windows) {
+        return FadeTransition(
+          opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+          child: child,
+        );
+      }
       return _PlayerRouteTransition(animation: animation, child: child);
     },
   );
@@ -189,6 +209,15 @@ class _PlayerViewState extends State<PlayerView>
   Widget build(BuildContext context) {
     final current =
         context.select<PlayerController, Song?>((player) => player.current);
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.macOS ||
+        platform == TargetPlatform.windows) {
+      return _DesktopFullPlayer(
+        song: current,
+        pane: _pane,
+        onPaneChanged: (pane) => setState(() => _pane = pane),
+      );
+    }
     if (current == null) {
       return const Scaffold(body: Center(child: Text('暂无播放')));
     }
@@ -458,6 +487,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _display.setAwake(Provider.of<SettingsController>(context).keepPlayerAwake);
     if (MediaQuery.disableAnimationsOf(context)) {
       _lyricsTransition.value = _page.toDouble();
     }
@@ -871,7 +901,7 @@ class _MobilePlayerState extends State<_MobilePlayer>
     final overlayContext = Navigator.of(context, rootNavigator: true).context;
     var action = android
         ? await showPlayerSheet<String>(context,
-            fraction: .805, builder: (_) => _MorePanel(display: _display))
+            fraction: .805, builder: (_) => const _MorePanel())
         : await showPlayerSheet<String>(
             overlayContext,
             fraction: .805,
@@ -1605,7 +1635,9 @@ class _PlayerUtilityAction extends StatelessWidget {
 }
 
 class _MobileVolumeBar extends StatefulWidget {
-  const _MobileVolumeBar();
+  const _MobileVolumeBar({this.desktop = false});
+
+  final bool desktop;
 
   @override
   State<_MobileVolumeBar> createState() => _MobileVolumeBarState();
@@ -1633,33 +1665,40 @@ class _MobileVolumeBarState extends State<_MobileVolumeBar> {
     }
 
     return Semantics(
-      key: const ValueKey('mobile-player-volume'),
+      key: ValueKey(
+          widget.desktop ? 'desktop-player-volume' : 'mobile-player-volume'),
       slider: true,
       label: '${(value * 100).round()}%, 播放器音量',
       onIncrease: value < 1 ? () => change(value + .05) : null,
       onDecrease: value > 0 ? () => change(value - .05) : null,
       excludeSemantics: true,
       child: SizedBox(
-        height: 38,
+        height: widget.desktop ? 32 : 38,
         child: SliderTheme(
           data: SliderTheme.of(context).copyWith(
-            trackHeight: 3.5,
-            activeTrackColor: scheme.onSurface,
+            // Material adds 2 to the painted active track.
+            trackHeight: widget.desktop ? 3 : 3.5,
+            trackShape:
+                widget.desktop ? const RoundedRectSliderTrackShape() : null,
+            activeTrackColor:
+                widget.desktop ? Colors.white70 : scheme.onSurface,
             inactiveTrackColor: scheme.onSurface.withValues(alpha: .26),
             thumbColor: scheme.onSurface,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+            thumbShape: widget.desktop
+                ? SliderComponentShape.noThumb
+                : const RoundSliderThumbShape(enabledThumbRadius: 4),
             overlayShape: SliderComponentShape.noOverlay,
           ),
           child: Row(children: [
             Icon(CupertinoIcons.speaker_fill,
-                size: 18, color: scheme.onSurfaceVariant),
-            const SizedBox(width: 8),
+                size: widget.desktop ? 14 : 18, color: scheme.onSurfaceVariant),
+            SizedBox(width: widget.desktop ? 9 : 8),
             Expanded(
                 child: Slider(
                     value: value, padding: EdgeInsets.zero, onChanged: change)),
-            const SizedBox(width: 8),
+            SizedBox(width: widget.desktop ? 10 : 8),
             Icon(CupertinoIcons.speaker_3_fill,
-                size: 20, color: scheme.onSurfaceVariant),
+                size: widget.desktop ? 17 : 20, color: scheme.onSurfaceVariant),
           ]),
         ),
       ),
@@ -3179,23 +3218,57 @@ class _ProgressRowState extends State<_ProgressRow> {
 }
 
 /// 歌词视图：当前句清晰聚焦，周围歌词随距离淡出并虚化。
+/// The sidebar uses the same lyric edits, scrolling and word timing as the
+/// expanded player, with a smaller type scale and tighter line spacing.
+class DesktopSidebarLyrics extends StatelessWidget {
+  const DesktopSidebarLyrics({super.key, required this.song});
+  final Song song;
+
+  @override
+  Widget build(BuildContext context) {
+    final lyric =
+        context.select<PlayerController, String>((player) => player.lyric);
+    return ChangeNotifierProvider.value(
+      key: ValueKey((song.source, song.id)),
+      value: PlayerLyrics.forSong(song),
+      child: Builder(
+          builder: (context) => _LyricView(
+                lrc: context.watch<PlayerLyrics>().candidate ?? lyric,
+                immersive: true,
+                desktop: true,
+                compact: true,
+              )),
+    );
+  }
+}
+
 class _LyricView extends StatefulWidget {
   const _LyricView({
     super.key,
     required this.lrc,
     this.immersive = false,
     this.compact = false,
+    this.desktop = false,
   });
 
   final String lrc;
   final bool immersive;
   final bool compact;
+  final bool desktop;
 
   @override
   State<_LyricView> createState() => _LyricViewState();
 }
 
+const _desktopLyricScale = 1.03;
+
 class _LyricViewState extends State<_LyricView> {
+  // Leave space for focus scaling without changing a line's wrapping as
+  // the current lyric advances.
+  double _focusInset(double width) => widget.desktop && !widget.compact
+      ? width - width / _desktopLyricScale
+      : 0;
+
   final ScrollController _controller = ScrollController();
   List<LrcLine> _lines = const [];
   int _lastCurrentLine = -1;
@@ -3206,6 +3279,18 @@ class _LyricViewState extends State<_LyricView> {
   final List<double> _lineOffsets = [];
   double _topPadding = 0;
   double _viewportHeight = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.desktop && widget.lrc.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(context.read<PlayerController>().loadRestoredLyrics());
+        }
+      });
+    }
+  }
 
   Future<void> _seekToLine(int index) async {
     _scrollResumeTimer?.cancel();
@@ -3230,8 +3315,14 @@ class _LyricViewState extends State<_LyricView> {
       _lineOffsets.clear();
       final painter = TextPainter(
           textDirection: direction, textScaler: textScaler, locale: locale);
-      final width =
-          math.max(1.0, constraints.maxWidth - (widget.immersive ? 68 : 60));
+      final width = math.max(
+          1.0,
+          constraints.maxWidth -
+              (widget.desktop
+                  ? _focusInset(constraints.maxWidth)
+                  : widget.immersive
+                      ? 68
+                      : 60));
       var offset = 0.0;
       for (final line in _lines) {
         painter.text = TextSpan(
@@ -3239,8 +3330,19 @@ class _LyricViewState extends State<_LyricView> {
         painter.layout(maxWidth: width);
         // All focus states use the same typography, preserving both wrapping
         // and scroll geometry. Long lyrics and large text can wrap freely.
-        final height = math.max(widget.immersive ? 140.0 : 58.0,
-            painter.height.ceilToDouble() + (widget.immersive ? 28 : 24));
+        final minHeight = widget.desktop
+            ? (widget.compact ? 42.0 : 72.0)
+            : widget.immersive
+                ? 140.0
+                : 58.0;
+        final height = math.max(
+            minHeight,
+            painter.height.ceilToDouble() +
+                (widget.desktop
+                    ? (widget.compact ? 19 : 31)
+                    : widget.immersive
+                        ? 28
+                        : 24));
         _lineOffsets.add(offset);
         _lineHeights.add(height);
         offset += height;
@@ -3310,7 +3412,47 @@ class _LyricViewState extends State<_LyricView> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (_lines.isEmpty) {
-      final loading = context.select<PlayerController, bool>((p) => p.loading);
+      final loading = context
+          .select<PlayerController, bool>((p) => p.loading || p.lyricLoading);
+      if (widget.desktop && loading && widget.lrc.isEmpty) {
+        return Center(
+          child: Semantics(
+              label: '歌词加载中',
+              child: const CupertinoActivityIndicator(color: Colors.white54)),
+        );
+      }
+      if (widget.desktop && widget.lrc.trim().isNotEmpty) {
+        final settings = context.watch<SettingsController>();
+        final rows = widget.lrc
+            .split('\n')
+            .map((row) => row.trim())
+            .where((row) => row.isNotEmpty)
+            .toList();
+        final style = lyricTextStyle(
+                DefaultTextStyle.of(context)
+                    .style
+                    .copyWith(color: scheme.onSurface),
+                fontSize: settings.lyricFontSize,
+                fontStyle: settings.lyricFontStyle,
+                scale: (widget.compact ? 18 : 38) / 28)
+            .copyWith(height: 1.22);
+        return LayoutBuilder(builder: (context, box) {
+          final height = widget.compact ? 42.0 : 72.0;
+          return ListView.builder(
+              padding: EdgeInsets.symmetric(
+                  vertical: math.max(0, (box.maxHeight - height) / 2)),
+              itemCount: rows.length,
+              itemBuilder: (_, i) => Container(
+                  constraints: BoxConstraints(minHeight: height),
+                  alignment: Alignment.centerLeft,
+                  padding: EdgeInsets.only(
+                      right: _focusInset(box.maxWidth), top: 8, bottom: 8),
+                  child: Text(rows[i],
+                      style: style.copyWith(
+                          color: scheme.onSurface
+                              .withValues(alpha: i == 0 ? 1 : .58)))));
+        });
+      }
       final empty = Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
@@ -3364,12 +3506,24 @@ class _LyricViewState extends State<_LyricView> {
       stream: player.positionStream.map(_currentLineFor).distinct(),
       initialData: _currentLineFor(player.position),
       builder: (context, snapshot) {
-        final current = snapshot.data ?? _currentLineFor(player.position);
+        // Changing the lyric offset while paused does not emit a position.
+        // A replacement stream retains its predecessor's last snapshot.
+        final current = snapshot.connectionState == ConnectionState.waiting
+            ? _currentLineFor(player.position)
+            : (snapshot.data ?? _currentLineFor(player.position))
+                .clamp(0, _lines.length - 1);
         final activeStyle = lyricTextStyle(
           DefaultTextStyle.of(context).style.copyWith(color: scheme.onSurface),
           fontSize: appearance.$1,
           fontStyle: appearance.$2,
-          scale: (widget.immersive ? (widget.compact ? 24 : 28) : 26) / 28,
+          scale: widget.desktop
+              ? (widget.compact ? 18 : 38) / 28
+              : (widget.immersive ? (widget.compact ? 24 : 28) : 26) / 28,
+        ).copyWith(
+          height: widget.desktop ? 1.22 : null,
+          letterSpacing: widget.desktop && !widget.compact
+              ? appearance.$2.spacing + .55
+              : null,
         );
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -3381,9 +3535,17 @@ class _LyricViewState extends State<_LyricView> {
                 controller: _controller,
                 physics: const BouncingScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  widget.immersive ? 34 : 30,
+                  widget.desktop
+                      ? 0
+                      : widget.immersive
+                          ? 34
+                          : 30,
                   _topPadding,
-                  widget.immersive ? 34 : 30,
+                  widget.desktop
+                      ? _focusInset(constraints.maxWidth)
+                      : widget.immersive
+                          ? 34
+                          : 30,
                   math.max(0.0, (_viewportHeight - _lineHeights.last) / 2),
                 ),
                 itemCount: _lines.length,
@@ -3404,6 +3566,7 @@ class _LyricViewState extends State<_LyricView> {
                         height: _lineHeights[i],
                         child: Align(
                           alignment: widget.immersive &&
+                                  !widget.desktop &&
                                   !PlatformMotion.isAndroid(context)
                               ? Alignment.center
                               : Alignment.centerLeft,
@@ -3411,8 +3574,11 @@ class _LyricViewState extends State<_LyricView> {
                             line: _lines[i],
                             style: activeStyle,
                             distance: (i - current).abs(),
+                            desktop: widget.desktop,
+                            fullDesktop: widget.desktop && !widget.compact,
                             browsing: _userScrolling,
                             centered: widget.immersive &&
+                                !widget.desktop &&
                                 !PlatformMotion.isAndroid(context),
                           ),
                         ),
@@ -3425,16 +3591,18 @@ class _LyricViewState extends State<_LyricView> {
             if (widget.immersive) {
               list = RepaintBoundary(
                 child: ShaderMask(
-                  shaderCallback: (bounds) => const LinearGradient(
+                  shaderCallback: (bounds) => LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [
+                    colors: const [
                       Colors.transparent,
                       Colors.white,
                       Colors.white,
                       Colors.transparent,
                     ],
-                    stops: [0, 0.10, 0.90, 1],
+                    stops: widget.desktop && !widget.compact
+                        ? const [0, .19, .81, 1]
+                        : const [0, .10, .90, 1],
                   ).createShader(bounds),
                   blendMode: BlendMode.dstIn,
                   child: list,
@@ -3540,6 +3708,8 @@ class _LyricFocusLine extends StatelessWidget {
     required this.style,
     required this.distance,
     required this.browsing,
+    this.desktop = false,
+    this.fullDesktop = false,
     this.centered = false,
   });
 
@@ -3547,6 +3717,8 @@ class _LyricFocusLine extends StatelessWidget {
   final TextStyle style;
   final int distance;
   final bool browsing;
+  final bool desktop;
+  final bool fullDesktop;
   final bool centered;
 
   @override
@@ -3554,6 +3726,10 @@ class _LyricFocusLine extends StatelessWidget {
     final clear = browsing ||
         MediaQuery.highContrastOf(context) ||
         MediaQuery.accessibleNavigationOf(context);
+    final highlightWords = distance == 0 &&
+        line.words.isNotEmpty &&
+        !clear &&
+        context.select<SettingsController, bool>((s) => s.preferWordLyrics);
     final opacity = centered && !clear && distance > 1
         ? 0.0
         : distance == 0
@@ -3561,21 +3737,21 @@ class _LyricFocusLine extends StatelessWidget {
             : clear
                 ? 0.78
                 : switch (distance) {
-                    1 => 0.56,
-                    2 => 0.38,
-                    _ => 0.26,
+                    1 => desktop ? 0.23 : 0.56,
+                    2 => desktop ? 0.14 : 0.38,
+                    _ => desktop ? 0.09 : 0.26,
                   };
     final blur = centered || clear
         ? 0.0
         : switch (distance) {
             0 => 0.0,
-            1 => 0.45,
-            2 => 1.1,
-            3 => 1.9,
+            1 => desktop ? 1.55 : 0.45,
+            2 => desktop ? 2.4 : 1.1,
+            3 => desktop ? 2.6 : 1.9,
             _ => 2.6,
           };
     final duration = PlatformMotion.duration(context, Motion.normal);
-    return TweenAnimationBuilder<double>(
+    final text = TweenAnimationBuilder<double>(
       tween: Tween(end: blur),
       duration: duration,
       curve: Curves.easeOutCubic,
@@ -3588,11 +3764,19 @@ class _LyricFocusLine extends StatelessWidget {
         duration: duration,
         curve: Curves.easeOutCubic,
         style: style.copyWith(color: style.color!.withValues(alpha: opacity)),
-        child: distance == 0 && line.words.isNotEmpty && !clear
+        child: highlightWords
             ? _CurrentKaraokeLine(line: line, style: style, centered: centered)
             : Text(line.text.isEmpty ? '· · ·' : line.text,
                 textAlign: centered ? TextAlign.center : TextAlign.left),
       ),
+    );
+    if (!fullDesktop) return text;
+    return AnimatedScale(
+      alignment: Alignment.centerLeft,
+      scale: distance == 0 && !browsing ? _desktopLyricScale : 1,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: text,
     );
   }
 }

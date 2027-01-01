@@ -10,13 +10,16 @@ class CastService extends ChangeNotifier {
   CastService({
     MethodChannel? channel,
     CastFallbackLauncher? launchFallback,
+    bool observeNativeChanges = true,
   })  : _channel = channel ?? const MethodChannel('com.751152.duckmusic/cast'),
-        _launchFallback = launchFallback ?? _defaultLaunchFallback {
-    _channel.setMethodCallHandler(_handleNativeCall);
+        _launchFallback = launchFallback ?? _defaultLaunchFallback,
+        _observeNativeChanges = observeNativeChanges {
+    if (_observeNativeChanges) _channel.setMethodCallHandler(_handleNativeCall);
   }
 
   final MethodChannel _channel;
   final CastFallbackLauncher _launchFallback;
+  final bool _observeNativeChanges;
   CastStatus status = CastStatus.idle;
   String message = '';
   bool shouldPauseLocalPlayback = false;
@@ -183,7 +186,7 @@ class CastService extends ChangeNotifier {
 
   @override
   void dispose() {
-    _channel.setMethodCallHandler(null);
+    if (_observeNativeChanges) _channel.setMethodCallHandler(null);
     super.dispose();
   }
 }

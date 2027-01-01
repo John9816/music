@@ -302,22 +302,33 @@ class MusicApi {
   Future<List<Song>> getTopListDetail(
     int id, {
     String source = _defaultSource,
-  }) async {
+  }) =>
+      _topListSongs(id, source, 300);
+
+  Future<List<Song>> getTopListPreview(
+    int id, {
+    String source = _defaultSource,
+  }) =>
+      _topListSongs(id, source, 3);
+
+  Future<List<Song>> _topListSongs(int id, String source, int limit) async {
     if (source == 'netease') {
-      final page = await _public.trackPage(id.toString(), 0, 300);
-      if (page != null) return page.songs;
+      final page = await _public.trackPage(id.toString(), 0, limit);
+      if (page != null) return page.songs.take(limit).toList();
     }
     if (source == 'qq' && id > 0) {
       final songs = await _public.qqSongs(chart: id);
-      if (songs != null) return songs;
+      if (songs != null) {
+        return limit == 300 ? songs : songs.take(limit).toList();
+      }
     }
     final data = await _client.getJson('api/v1/music/toplist/detail', params: {
       'source': source,
       'page': '1',
-      'pageSize': '300',
+      'pageSize': '$limit',
       'id': '$id',
     });
-    return _songList(data);
+    return _songList(data).take(limit).toList();
   }
 
   /// 搜索歌曲
@@ -452,7 +463,7 @@ class MusicApi {
   /// 历史/收藏里只有歌手名没有平台 ID，先搜歌手并要求名字精确匹配，
   /// 避免同名歌手串号。找不到或接口不可用返回空列表。
   /// 目前只有网易云有免签名直连接口，QQ/酷我暂不支持。
-  Future<List<({Album album, int? publishTimeMs})>> getArtistLatestAlbums(
+  Future<List<ArtistAlbumEntry>> getArtistLatestAlbums(
       String artistName) async {
     final name = artistName.trim();
     if (name.isEmpty) return const [];
@@ -465,7 +476,9 @@ class MusicApi {
       }
     }
     if (match == null || match.id.isEmpty) return const [];
-    return await _public.artistLatestAlbums(match.id) ?? const [];
+    return await _public.artistLatestAlbums(match.id,
+            artistCoverUrl: match.coverUrl) ??
+        const [];
   }
 
   /// 获取专辑歌曲。
@@ -632,47 +645,153 @@ class MusicApi {
     );
   }
 
+  Future<Map<String, dynamic>> _neteaseLyrics(String id) => _client
+          .getPublicCatalog(Uri.https('music.163.com', '/api/song/lyric/v1', {
+        'id': id,
+        'lv': '-1',
+        'kv': '-1',
+        'tv': '-1',
+        'yv': '-1',
+        'rv': '-1',
+      }));
+
+  Future<List<LrcLine>> translatedLyrics(String id) async {
+    if (!RegExp(r'^[1-9][0-9]*$').hasMatch(id)) return const [];
+    final result = await _neteaseLyrics(id);
+    final translation = result['tlyric'];
+    if (result['code'] != 200 || translation is! Map) return const [];
+    return parseLrc(_lyricBody(translation['lyric']) ?? '');
+  }
+
   /// Prefer verified word timing; keep ordinary lyrics for unsupported formats.
   Future<String?> getLyric(
     String id, {
     String source = _defaultSource,
     bool requireVerified = false,
   }) async {
+    String? original;
     if (source == 'netease' && RegExp(r'^[1-9][0-9]*$').hasMatch(id)) {
       try {
-        final result = await _client
-            .getPublicCatalog(Uri.https('music.163.com', '/api/song/lyric/v1', {
-          'id': id,
-          'lv': '-1',
-          'kv': '-1',
-          'tv': '-1',
-          'yv': '-1',
-          'rv': '-1',
-        }));
+        final result = await _neteaseLyrics(id);
         if (result['code'] == 200) {
-          final yrc = result['yrc'];
-          final words = yrc is Map ? yrc['lyric'] : null;
-          if (words is String && parseKaraokeLrc(words).isNotEmpty) {
-            return words;
+          for (final key in ['yrc', 'klyric']) {
+            final payload = result[key];
+            final words = payload is Map ? _lyricBody(payload['lyric']) : null;
+            if (words != null && parseKaraokeLrc(words).isNotEmpty) {
+              return words;
+            }
           }
           final lrc = result['lrc'];
-          final lines = lrc is Map ? lrc['lyric'] : null;
-          if (lines is String &&
-              parseLrc(lines).any((line) => line.text.isNotEmpty)) {
-            return lines;
-          }
+          original = lrc is Map ? _lyricBody(lrc['lyric']) : null;
         }
       } on Exception {/* Existing backend handles unavailable lyrics. */}
     }
-    final data = await _client.getJson('api/v1/music/lyric', params: {
-      'source': source,
-      'id': id,
-      'timestamp': '${DateTime.now().millisecondsSinceEpoch}',
-    });
-    if (requireVerified && data['official'] == false) return null;
-    final karaoke = _textOrNull(data['karaokeLyrics']);
-    if (karaoke != null && parseKaraokeLrc(karaoke).isNotEmpty) return karaoke;
-    return _textOrNull(data['lineLyrics']);
+    try {
+      final data = await _client
+          .getJson('api/v1/music/lyric',
+              params: {
+                'source': source,
+                'id': id,
+                'timestamp': '${DateTime.now().millisecondsSinceEpoch}',
+              },
+              retry: false)
+          .timeout(Duration(seconds: original == null ? 6 : 2));
+      if (requireVerified && data['official'] == false) return original;
+      String? timed;
+      for (final key in ['ttmlLyrics', 'ttml', 'karaokeLyrics', 'lineLyrics']) {
+        final raw = _lyricBody(data[key]);
+        if (raw == null) continue;
+        final parsed = parseLrc(raw);
+        if (parsed.any((line) => line.words.isNotEmpty)) return raw;
+        if (parsed.any((line) => line.text.isNotEmpty)) timed ??= raw;
+        if (key == 'lineLyrics' && !raw.startsWith('<')) original ??= raw;
+      }
+      return timed ?? original;
+    } on Exception {
+      if (original != null) return original;
+      rethrow;
+    }
+  }
+
+  /// A candidate must identify the same recording and account for the
+  /// entire untimed text, including repetitions.
+  Future<String?> findTimedLyrics(Song song, String plain) async {
+    String compact(String text) => text.replaceAll(RegExp(r'\s+'), '');
+    String normalize(String text) =>
+        text.replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '');
+    final title = compact(song.name);
+    final artist = song.artistNames.trim();
+    if (song.source != 'netease' ||
+        title.isEmpty ||
+        artist.isEmpty ||
+        artist == '未知歌手' ||
+        song.durationMs <= 0 ||
+        parseLrc(plain).isNotEmpty ||
+        plain.split('\n').where((s) => s.trim().isNotEmpty).length < 3) {
+      return null;
+    }
+    final expected = normalize(plain);
+    if (expected.length < 12) return null;
+    final hits = await _public.searchV1('kuwo', '$title $artist', 'song', 0, 8);
+    if (hits == null) return null;
+    for (final candidate in hits.map(Song.fromV1)) {
+      if (!RegExp(r'^[1-9]\d*$').hasMatch(candidate.id) ||
+          compact(candidate.name).toLowerCase() != title.toLowerCase() ||
+          compact(candidate.artistNames).toLowerCase() !=
+              compact(artist).toLowerCase() ||
+          candidate.durationMs <= 0 ||
+          (candidate.durationMs - song.durationMs).abs() > 1000) {
+        continue;
+      }
+      String? raw;
+      try {
+        raw =
+            await getLyric(candidate.id, source: 'kuwo', requireVerified: true)
+                .timeout(const Duration(seconds: 3));
+      } on Exception {/* Try the public line timestamps below. */}
+      if (raw == null || parseLrc(raw).isEmpty) {
+        try {
+          raw = await _kuwoLineTiming(candidate.id);
+        } on Exception {
+          return null;
+        }
+      }
+      if (raw == null) return null;
+      final lines =
+          parseLrc(raw).where((line) => line.text.trim().isNotEmpty).toList();
+      if (lines.length < 3 ||
+          lines.first.time == lines.last.time ||
+          lines.last.time.inMilliseconds >= song.durationMs ||
+          normalize(lines.map((line) => line.text).join()) != expected) {
+        return null;
+      }
+      return raw;
+    }
+    return null;
+  }
+
+  Future<String?> _kuwoLineTiming(String id) async {
+    final result = await _client.getPublicCatalog(Uri.https(
+        'www.kuwo.cn', '/openapi/v1/www/lyric/getlyric', {'musicId': id}));
+    final data = result['data'];
+    if (result['code'] != 200 || data is! Map) return null;
+    final lines = <String>[];
+    for (final row in _jsonList(data['lrclist'])) {
+      final seconds = double.tryParse('${row['time']}');
+      final text = row['lineLyric'];
+      if (seconds == null ||
+          !seconds.isFinite ||
+          seconds < 0 ||
+          seconds >= 6000 ||
+          text is! String ||
+          text.trim().isEmpty) {
+        continue;
+      }
+      final ms = (seconds * 1000).round();
+      lines.add(
+          '[${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}.${(ms % 1000).toString().padLeft(3, '0')}]${text.trim()}');
+    }
+    return lines.isEmpty ? null : lines.join('\n');
   }
 
   List<Song> _songList(Map<String, dynamic> data) {
@@ -725,6 +844,26 @@ class MusicApi {
 Iterable<dynamic> _jsonList(Object? value) {
   if (value is! List) return const [];
   return value.whereType<Map>();
+}
+
+/// NetEase may return only JSON credit rows, sometimes followed by an
+/// empty timestamp. Keep genuine plain text and timed rows for all readers.
+String? _lyricBody(Object? payload) {
+  if (payload is! String) return null;
+  final metadata = RegExp(r'^\[(?:ar|ti|al|by|re|ve|offset):[^\]]*\]$',
+      caseSensitive: false);
+  final timestamps = RegExp(r'\[\d{1,2}:\d{1,2}(?:[.:]\d{1,3})?\]');
+  final rows = payload.trim().split(RegExp(r'\r\n?|\n')).where((row) {
+    final text = row.trim();
+    if (text.startsWith('{') && text.contains('"t"') && text.contains('"c"')) {
+      return false;
+    }
+    return !metadata.hasMatch(text);
+  }).toList();
+  if (!rows.any((row) => row.replaceAll(timestamps, '').trim().isNotEmpty)) {
+    return null;
+  }
+  return rows.join('\n').trim();
 }
 
 String? _textOrNull(Object? value) {

@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import '../../core/player/lrc_parser.dart';
+import '../home/desktop_navigation.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/config/audio_quality_policy.dart';
@@ -11,13 +14,18 @@ import '../../core/player/player_controller.dart';
 import '../player/equalizer_view.dart';
 import 'lyric_settings_view.dart';
 import 'settings_components.dart';
+import 'desktop_settings_controls.dart';
+
+part 'desktop_playback_settings.dart';
 
 class PlaybackSettingsView extends StatelessWidget {
-  const PlaybackSettingsView({super.key});
+  const PlaybackSettingsView({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
+    if (embedded) return _DesktopPlaybackSettings(settings);
     final children = <Widget>[
       SettingsGroup(children: [
         _AutoMixPreview(settings: settings),
@@ -52,18 +60,26 @@ class PlaybackSettingsView extends StatelessWidget {
           onToggle: settings.setAutoSkipUnplayable,
           toggleValue: settings.autoSkipUnplayable,
         ),
-        const SettingsRow(
+        SettingsRow(
           icon: Icons.light_mode_outlined,
           title: '播放页常亮',
-          value: '暂不可用',
+          trailing: SettingsSwitch(
+              value: settings.keepPlayerAwake,
+              onChanged: settings.setKeepPlayerAwake),
+          onToggle: settings.setKeepPlayerAwake,
+          toggleValue: settings.keepPlayerAwake,
         ),
       ]),
       const SettingsSection('歌词'),
       SettingsGroup(children: [
-        const SettingsRow(
+        SettingsRow(
           icon: Icons.lyrics_outlined,
           title: '优先逐字歌词',
-          value: '暂不可用',
+          trailing: SettingsSwitch(
+              value: settings.preferWordLyrics,
+              onChanged: settings.setPreferWordLyrics),
+          onToggle: settings.setPreferWordLyrics,
+          toggleValue: settings.preferWordLyrics,
         ),
         const SettingsRow(
           icon: Icons.bluetooth_rounded,

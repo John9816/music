@@ -9,7 +9,8 @@ import '../../widgets/music_page_background.dart';
 import 'settings_components.dart';
 
 class StorageSettingsView extends StatefulWidget {
-  const StorageSettingsView({super.key});
+  const StorageSettingsView({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   State<StorageSettingsView> createState() => _StorageSettingsViewState();
@@ -120,8 +121,11 @@ class _StorageSettingsViewState extends State<StorageSettingsView> {
       return PhoneSettingsPage(title: '存储与缓存', children: children);
     }
     return Scaffold(
-      appBar: GAppBar(
-          title: '存储与缓存', onBack: () => Navigator.of(context).maybePop()),
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded
+          ? null
+          : GAppBar(
+              title: '存储与缓存', onBack: () => Navigator.of(context).maybePop()),
       body: MusicPageBackground(
           child: ListView(
         padding: EdgeInsets.fromLTRB(

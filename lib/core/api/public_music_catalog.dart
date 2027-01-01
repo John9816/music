@@ -7,6 +7,14 @@ import 'api_client.dart';
 part 'kuwo_qq_catalog.dart';
 part 'official_playlist_catalog.dart';
 
+typedef ArtistAlbumEntry = ({
+  Album album,
+  int? publishTimeMs,
+  String? artistCoverUrl,
+  String? releaseType,
+  int? trackCount,
+});
+
 /// Anonymous source catalog calls. A null result means the existing provider
 /// should be tried. An empty list is an authoritative empty page.
 class PublicMusicCatalog {
@@ -283,10 +291,8 @@ class PublicMusicCatalog {
   /// 而已在用的歌手歌曲端点支持 order=time，歌曲行里带完整专辑信息
   /// （含 publishTime），聚合去重即可拿到最新发行，无需签名。
   /// 返回 null 表示接口不可用；空列表表示确实没有。
-  Future<List<({Album album, int? publishTimeMs})>?> artistLatestAlbums(
-      String id,
-      {int songLimit = 30,
-      int albumLimit = 3}) async {
+  Future<List<ArtistAlbumEntry>?> artistLatestAlbums(String id,
+      {String? artistCoverUrl, int songLimit = 30, int albumLimit = 3}) async {
     if (!RegExp(r'^[0-9]+$').hasMatch(id)) return null;
     try {
       final data = await client.getPublicCatalog(_netease(
@@ -295,7 +301,7 @@ class PublicMusicCatalog {
       final rows = data['songs'];
       if (data['code'] != 200 || rows is! List) return null;
       final seen = <String>{};
-      final albums = <({Album album, int? publishTimeMs})>[];
+      final albums = <ArtistAlbumEntry>[];
       for (final r in rows) {
         if (r is! Map<String, dynamic>) continue;
         final rawAlbum = r['album'] ?? r['al'];
@@ -305,7 +311,12 @@ class PublicMusicCatalog {
         if (albumId.isEmpty || albumId == '0' || albumName.isEmpty) continue;
         if (!seen.add(albumId)) continue;
         final publish = rawAlbum['publishTime'];
+        final count = _int(rawAlbum['size']);
+        final type = rawAlbum['type']?.toString().trim();
         albums.add((
+          artistCoverUrl: artistCoverUrl,
+          releaseType: type == null || type.isEmpty ? null : type,
+          trackCount: count > 0 ? count : null,
           album: Album(
             id: _int(rawAlbum['id']),
             sourceId: albumId,

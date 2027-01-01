@@ -280,60 +280,61 @@ Future<void> showPlayerLyricSettings(BuildContext context) =>
               _LyricPanel(song, edits, edits.candidate ?? player.lyric));
     });
 
+Future<void> chooseSongLyrics(
+    BuildContext context, Song song, PlayerLyrics edits) async {
+  final api = MusicApi();
+  final results =
+      api.searchSongs('${song.name} ${song.artistNames}', source: song.source);
+  final choice = await showPlayerSheet<Song>(context,
+      fraction: .68,
+      title: '搜索/切换歌词',
+      builder: (sheet) => FutureBuilder<List<Song>>(
+          future: results,
+          builder: (_, snapshot) {
+            if (snapshot.hasError) {
+              return const Center(child: Text('搜索失败，请稍后再试'));
+            }
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return ListView(children: [
+              ListTile(
+                  title: const Text('恢复原歌词'),
+                  onTap: () {
+                    edits.change(() => edits.candidate = null);
+                    Navigator.pop(sheet);
+                  }),
+              if (snapshot.data!.isEmpty) const Center(child: Text('没有匹配曲目')),
+              for (final item in snapshot.data!)
+                ListTile(
+                    title: Text(item.name),
+                    subtitle: Text(item.artistNames),
+                    onTap: () => Navigator.pop(sheet, item))
+            ]);
+          }));
+  if (choice == null || !context.mounted) return;
+  try {
+    final text = await api.getLyric(choice.id, source: choice.source);
+    if (!context.mounted) return;
+    if (text != null && parseLrc(text).isNotEmpty) {
+      edits.change(() => edits.candidate = text);
+      return;
+    }
+  } catch (_) {
+    if (!context.mounted) return;
+  }
+  if (context.mounted) {
+    showDialog<void>(
+        context: context,
+        builder: (_) => const AlertDialog(content: Text('未能获取该曲目的同步歌词')));
+  }
+}
+
 class _LyricPanel extends StatelessWidget {
   const _LyricPanel(this.song, this.edits, this.raw);
   final Song song;
   final PlayerLyrics edits;
   final String raw;
-  Future<void> search(BuildContext context) async {
-    final api = MusicApi();
-    final results = api.searchSongs('${song.name} ${song.artistNames}',
-        source: song.source);
-    final choice = await showPlayerSheet<Song>(context,
-        fraction: .68,
-        title: '搜索/切换歌词',
-        builder: (sheet) => FutureBuilder<List<Song>>(
-            future: results,
-            builder: (_, snapshot) {
-              if (snapshot.hasError) {
-                return const Center(child: Text('搜索失败，请稍后再试'));
-              }
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return ListView(children: [
-                ListTile(
-                    title: const Text('恢复原歌词'),
-                    onTap: () {
-                      edits.change(() => edits.candidate = null);
-                      Navigator.pop(sheet);
-                    }),
-                if (snapshot.data!.isEmpty) const Center(child: Text('没有匹配曲目')),
-                for (final item in snapshot.data!)
-                  ListTile(
-                      title: Text(item.name),
-                      subtitle: Text(item.artistNames),
-                      onTap: () => Navigator.pop(sheet, item))
-              ]);
-            }));
-    if (choice == null || !context.mounted) return;
-    try {
-      final text = await api.getLyric(choice.id, source: choice.source);
-      if (!context.mounted) return;
-      if (text != null && parseLrc(text).isNotEmpty) {
-        edits.change(() => edits.candidate = text);
-        return;
-      }
-    } catch (_) {
-      if (!context.mounted) return;
-    }
-    if (context.mounted) {
-      showDialog<void>(
-          context: context,
-          builder: (_) => const AlertDialog(content: Text('未能获取该曲目的同步歌词')));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<SettingsController>();
@@ -429,7 +430,7 @@ class _LyricPanel extends StatelessWidget {
                   leading: const Icon(Icons.search),
                   title: const Text('搜索/切换歌词'),
                   subtitle: const Text('在当前音源中搜索匹配曲目'),
-                  onTap: () => search(context)),
+                  onTap: () => chooseSongLyrics(context, song, edits)),
               ListTile(
                   leading:
                       const Icon(Icons.ios_share_rounded, color: playerAccent),

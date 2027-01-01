@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'api_client.dart';
 import '../config/app_config.dart';
 
@@ -211,8 +214,7 @@ class PublicMusicShare {
       playable: json['playable'] as bool? ?? false,
       playError: json['playError']?.toString(),
       viewCount: (json['viewCount'] as num?)?.toInt() ?? 0,
-      playInfo:
-          playInfo is Map ? Map<String, dynamic>.from(playInfo) : null,
+      playInfo: playInfo is Map ? Map<String, dynamic>.from(playInfo) : null,
     );
   }
 }
@@ -287,6 +289,7 @@ class MusicSocialApi {
     String? expiresAt,
     required String token,
   }) async {
+    final index = await ShareHistory.current();
     final data = await _client.postJson(
       'api/user/music/shares',
       body: {
@@ -303,7 +306,11 @@ class MusicSocialApi {
       },
       headers: {'Authorization': 'Bearer $token'},
     );
-    return MusicShare.fromJson(data);
+    final share = MusicShare.fromJson(data);
+    if (share.token.isNotEmpty) {
+      await index?.record(ShareEntry(source, songId, name, artist));
+    }
+    return share;
   }
 
   Future<void> deleteShare(
@@ -341,5 +348,63 @@ class MusicSocialApi {
       if (error.statusCode == 410) throw const ShareExpiredException();
       rethrow;
     }
+  }
+}
+
+// The service exposes status by song, but no list endpoint. Keep a local
+// index without links or tokens and request fresh status on each action.
+class ShareEntry {
+  const ShareEntry(this.source, this.songId, this.name, this.artist);
+  final String source, songId, name, artist;
+  String get identity => '$source:$songId';
+}
+
+class ShareHistory {
+  ShareHistory._(this._prefs, this._key);
+  final SharedPreferences _prefs;
+  final String _key;
+
+  static Future<ShareHistory?> current() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final id = prefs.getString('auth_user_id');
+      if (id != null && id.isNotEmpty) {
+        return ShareHistory._(prefs, 'shares.index.$id');
+      }
+    } catch (_) {/* Sharing still works if local storage is unavailable. */}
+    return null;
+  }
+
+  List<ShareEntry> get entries {
+    final result = <ShareEntry>[];
+    final raw = _prefs.get(_key);
+    if (raw is! List) return result;
+    for (final row in raw.whereType<String>()) {
+      try {
+        final item = jsonDecode(row);
+        if (item is List &&
+            item.length == 4 &&
+            item.every((v) => v is String)) {
+          result.add(ShareEntry(item[0], item[1], item[2], item[3]));
+        }
+      } on FormatException {
+        continue;
+      }
+    }
+    return result;
+  }
+
+  Future<void> record(ShareEntry entry, {bool remove = false}) async {
+    final items = [
+      if (!remove) entry,
+      ...entries.where((e) => e.identity != entry.identity)
+    ];
+    try {
+      await _prefs.setStringList(
+          _key,
+          items
+              .map((e) => jsonEncode([e.source, e.songId, e.name, e.artist]))
+              .toList());
+    } on Exception {/* The server operation already succeeded. */}
   }
 }

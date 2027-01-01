@@ -7,9 +7,12 @@ import '../../widgets/glass.dart';
 import '../../widgets/music_page_background.dart';
 import '../player/player_skin_stage.dart';
 import 'settings_components.dart';
+import 'desktop_appearance.dart';
+import 'library_order_view.dart';
 
 class AppearanceSettingsView extends StatelessWidget {
-  const AppearanceSettingsView({super.key});
+  const AppearanceSettingsView({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +30,17 @@ class AppearanceSettingsView extends StatelessWidget {
           }[settings.themeModeId],
           onTap: () => _pickThemeMode(context, settings),
         ),
+        if (const {
+          TargetPlatform.macOS,
+          TargetPlatform.windows,
+          TargetPlatform.linux
+        }.contains(Theme.of(context).platform))
+          SettingsRow(
+            icon: Icons.zoom_in,
+            title: '界面缩放',
+            value: '${settings.desktopScale}%',
+            onTap: () => showDesktopScalePicker(context, settings),
+          ),
         SettingsRow(
           icon: Icons.motion_photos_off_outlined,
           title: '减弱动态效果',
@@ -40,9 +54,14 @@ class AppearanceSettingsView extends StatelessWidget {
       ]),
       ..._appIconSection(context),
       const SettingsSection('资料库'),
-      const SettingsGroup(children: [
+      SettingsGroup(children: [
         SettingsRow(
-            icon: Icons.library_music_outlined, title: '资料库分类顺序', value: '暂不可用')
+            icon: Icons.library_music_outlined,
+            title: '资料库分类顺序',
+            subtitle: '${settings.libraryOrder.first.label}优先',
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const LibraryOrderView(),
+                )))
       ]),
       const SettingsSection('实验性功能', beta: true),
       SettingsGroup(children: [
@@ -138,8 +157,11 @@ class AppearanceSettingsView extends StatelessWidget {
       return PhoneSettingsPage(title: '外观与显示', children: children);
     }
     return Scaffold(
-        appBar: GAppBar(
-            title: '外观与显示', onBack: () => Navigator.of(context).maybePop()),
+        backgroundColor: embedded ? Colors.transparent : null,
+        appBar: embedded
+            ? null
+            : GAppBar(
+                title: '外观与显示', onBack: () => Navigator.of(context).maybePop()),
         body: MusicPageBackground(
             child: ListView(
                 padding: EdgeInsets.fromLTRB(

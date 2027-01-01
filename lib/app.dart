@@ -26,6 +26,7 @@ import 'features/home/home_shell.dart';
 import 'features/profile/login_view.dart';
 import 'features/search/search_view.dart';
 import 'widgets/system_chrome.dart';
+import 'widgets/desktop_scale.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -212,7 +213,11 @@ class _ThemeBridgeState extends State<_ThemeBridge> {
               // 原生挖孔补足逻辑收敛到 ContentInsets.resolve（只补不覆盖），
               // 计算细节见该文件与其单测。正常设备上 nativeTop 不会更大，行为不变。
               data = ContentInsets.resolve(data, nativeTop);
-              return MediaQuery(data: data, child: inner!);
+              return MediaQuery(
+                data: data,
+                child:
+                    DesktopScale(percent: settings.desktopScale, child: inner!),
+              );
             },
           ),
         );

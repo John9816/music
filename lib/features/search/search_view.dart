@@ -19,6 +19,7 @@ import '../../widgets/song_row.dart';
 import '../../widgets/system_chrome.dart';
 import '../../widgets/tunefree_glyphs.dart';
 import '../../core/utils/image_cache_manager.dart';
+import '../home/desktop_navigation.dart';
 import '../playlists/playlist_detail_view.dart';
 import '../playlists/playlists_view.dart';
 import '../roaming/roaming_view.dart';
@@ -52,6 +53,7 @@ class _SearchViewState extends State<SearchView> {
   final ScrollController _scrollController = ScrollController();
   // Keep the editable subtree mounted when the available height changes
   // between a pinned header and ordinary scrolling content.
+  final GlobalKey _fieldKey = GlobalKey(debugLabel: 'search-field');
   final GlobalKey _controlsKey = GlobalKey(debugLabel: 'search-controls');
   Timer? _debounce;
   List<Song> _results = [];
@@ -975,6 +977,98 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
+  Widget _searchField(ColorScheme scheme, {required bool wide}) =>
+      MusicGlassSurface(
+        blur: true,
+        radius: BorderRadius.circular(999),
+        child: TextField(
+          key: _fieldKey,
+          controller: _controller,
+          focusNode: widget.focusNode,
+          style: TextStyle(fontSize: 15, color: scheme.onSurface),
+          cursorColor: scheme.primary,
+          decoration: InputDecoration(
+            hintText: '搜索音乐',
+            hintStyle: TextStyle(fontSize: 15, color: scheme.onSurfaceVariant),
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            contentPadding: EdgeInsets.fromLTRB(wide ? 0 : 14, 12, 0, 12),
+            prefixIcon: Icon(Icons.search_rounded,
+                size: 20, color: scheme.onSurfaceVariant),
+            prefixIconConstraints:
+                const BoxConstraints.tightFor(width: 48, height: 48),
+            suffixIcon: _keyword.isEmpty
+                ? null
+                : GToolbarButton(
+                    icon: Icons.cancel_rounded,
+                    tooltip: '清除搜索',
+                    backgroundColor: Colors.transparent,
+                    onTap: _clearSearch,
+                  ),
+            suffixIconConstraints:
+                const BoxConstraints.tightFor(width: 48, height: 48),
+          ),
+          textInputAction: TextInputAction.search,
+          onSubmitted: (value) {
+            final trimmed = value.trim();
+            if (trimmed.isNotEmpty) _submit(trimmed);
+          },
+          onChanged: _onChanged,
+        ),
+      );
+
+  Widget _desktopSearchToolbar() {
+    final settings = context.watch<SettingsController>();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 12, 28, 15),
+      child: LayoutBuilder(builder: (context, box) {
+        final inline = box.maxWidth >= 590 &&
+            MediaQuery.textScalerOf(context).scale(16) <= 24;
+        const title = Text('搜索',
+            style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800));
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (!inline)
+            const Padding(padding: EdgeInsets.only(bottom: 10), child: title),
+          Row(children: [
+            if (inline) const Expanded(child: title),
+            Flexible(
+              flex: inline ? 2 : 1,
+              child: SizedBox(
+                width: inline ? 420 : double.infinity,
+                child: _searchField(scheme, wide: true),
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: '听歌识曲',
+              onPressed: _recognize,
+              icon: const Icon(Icons.graphic_eq_rounded),
+            ),
+            PopupMenuButton<String>(
+              key: const ValueKey('search-source-picker'),
+              tooltip: '搜索音源',
+              initialValue: settings.searchSource,
+              icon: const Icon(Icons.language_rounded),
+              onSelected: settings.setSearchSource,
+              itemBuilder: (_) => [
+                for (final entry in AppConfig.musicSources.entries)
+                  CheckedPopupMenuItem(
+                    key: ValueKey('search_source_${entry.key}'),
+                    value: entry.key,
+                    checked: entry.key == settings.searchSource,
+                    child: Text(entry.value),
+                  ),
+              ],
+            ),
+          ]),
+        ]);
+      }),
+    );
+  }
+
   Widget _buildToolbar({required bool wide}) {
     if (!wide && PlatformMotion.isAndroid(context)) {
       return _buildAndroidReferenceToolbar();
@@ -987,48 +1081,7 @@ class _SearchViewState extends State<SearchView> {
       padding: EdgeInsets.fromLTRB(
           inset + macOSWindowControlsInset(context), 0, inset, 4),
       child: Row(children: [
-        Expanded(
-          child: MusicGlassSurface(
-            blur: true,
-            radius: BorderRadius.circular(999),
-            child: TextField(
-              controller: _controller,
-              focusNode: widget.focusNode,
-              style: TextStyle(fontSize: 15, color: scheme.onSurface),
-              cursorColor: scheme.primary,
-              decoration: InputDecoration(
-                hintText: '搜索音乐',
-                hintStyle:
-                    TextStyle(fontSize: 15, color: scheme.onSurfaceVariant),
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.fromLTRB(wide ? 0 : 14, 12, 0, 12),
-                prefixIcon: Icon(Icons.search_rounded,
-                    size: 20, color: scheme.onSurfaceVariant),
-                prefixIconConstraints:
-                    const BoxConstraints.tightFor(width: 48, height: 48),
-                suffixIcon: _keyword.isEmpty
-                    ? null
-                    : GToolbarButton(
-                        icon: Icons.cancel_rounded,
-                        tooltip: '清除搜索',
-                        backgroundColor: Colors.transparent,
-                        onTap: _clearSearch,
-                      ),
-                suffixIconConstraints:
-                    const BoxConstraints.tightFor(width: 48, height: 48),
-              ),
-              textInputAction: TextInputAction.search,
-              onSubmitted: (value) {
-                final trimmed = value.trim();
-                if (trimmed.isNotEmpty) _submit(trimmed);
-              },
-              onChanged: _onChanged,
-            ),
-          ),
-        ),
+        Expanded(child: _searchField(scheme, wide: wide)),
         IconButton(
             tooltip: '听歌识曲',
             onPressed: _recognize,
@@ -1053,15 +1106,16 @@ class _SearchViewState extends State<SearchView> {
       {required bool wide, required bool pinControls}) {
     final scheme = Theme.of(context).colorScheme;
     final android = PlatformMotion.isAndroid(context);
+    final desktop = usesDesktopNavigation(context);
     final mobileAndroid = !wide && android;
     final pinnedGlass = android && pinControls;
     final top = android ? topSystemInset(context) : 0.0;
     final controlsContent = Column(children: [
       KeyedSubtree(
         key: const ValueKey('search-input-toolbar'),
-        child: _buildToolbar(wide: wide),
+        child: desktop ? _desktopSearchToolbar() : _buildToolbar(wide: wide),
       ),
-      if (!mobileAndroid) _buildSourcePicker(showLabel: true),
+      if (!mobileAndroid && !desktop) _buildSourcePicker(showLabel: true),
       if (_keyword.isNotEmpty)
         Row(children: [
           Expanded(child: _buildTypeTabs()),
@@ -1088,7 +1142,9 @@ class _SearchViewState extends State<SearchView> {
         : DecoratedBox(
             key: _controlsKey,
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerLowest,
+              color: desktop
+                  ? desktopPageColor(context)
+                  : scheme.surfaceContainerLowest,
               borderRadius:
                   const BorderRadius.vertical(bottom: Radius.circular(24)),
             ),

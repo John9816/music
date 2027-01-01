@@ -1,0 +1,1290 @@
+{
+  "environment": {
+    "device": "PYF110",
+    "android": "17",
+    "network": "Wi-Fi",
+    "build": "debug arm64",
+    "rounds": 3
+  },
+  "method": {
+    "screen": "PlaylistDetailView",
+    "listLimit": 20,
+    "requestedDetailLimit": 300,
+    "frameCriterion": "from route push to data completion plus next frame; not complete artwork or transition",
+    "cold": "new API/HTTP client and no catalog memory cache; OS/DNS/image caches not cleared",
+    "warm": "same client, same URL, same loaded track count",
+    "backend": "official request blocked in benchmark transport, original backend used",
+    "playback": "one first track per source; start before playQueue, native audio position >100ms; no microphone",
+    "warning": "backend detail returned 100 songs; official QQ 300 and Kuwo 119; do not compute direct-vs-backend detail speedup"
+  },
+  "summary": [
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "list",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 0,
+      "counts": [
+        null,
+        null,
+        null
+      ],
+      "medians": null
+    },
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "list",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 293.821
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "list",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 0.627
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "detail",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 0,
+      "counts": [
+        null,
+        null,
+        null
+      ],
+      "medians": null
+    },
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "detail",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        300,
+        300,
+        300
+      ],
+      "medians": {
+        "dataMs": 402.912,
+        "frameMs": 470.335
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "qq",
+      "event": "detail",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        300,
+        300,
+        300
+      ],
+      "medians": {
+        "dataMs": 35.576,
+        "frameMs": 118.794
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 0,
+      "counts": [
+        null,
+        null,
+        null
+      ],
+      "medians": null
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 167.677
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 0.597
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 0,
+      "counts": [
+        null,
+        null,
+        null
+      ],
+      "medians": null
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        119,
+        119,
+        119
+      ],
+      "medians": {
+        "dataMs": 408.479,
+        "frameMs": 469.028
+      }
+    },
+    {
+      "authenticated": false,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        119,
+        119,
+        119
+      ],
+      "medians": {
+        "dataMs": 53.839,
+        "frameMs": 103.84
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "list",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 60.335
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "list",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 267.463
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "list",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 0.35
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "detail",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        100,
+        100,
+        100
+      ],
+      "medians": {
+        "dataMs": 72.472,
+        "frameMs": 158.951
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "detail",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        300,
+        300,
+        300
+      ],
+      "medians": {
+        "dataMs": 357.199,
+        "frameMs": 391.191
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "qq",
+      "event": "detail",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        300,
+        300,
+        300
+      ],
+      "medians": {
+        "dataMs": 47.955,
+        "frameMs": 105.648
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 76.262
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 168.131
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "list",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        20,
+        20,
+        20
+      ],
+      "medians": {
+        "ms": 0.462
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "backend",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        100,
+        100,
+        100
+      ],
+      "medians": {
+        "dataMs": 79.503,
+        "frameMs": 133.75
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "cold",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        119,
+        119,
+        119
+      ],
+      "medians": {
+        "dataMs": 380.427,
+        "frameMs": 438.454
+      }
+    },
+    {
+      "authenticated": true,
+      "source": "kuwo",
+      "event": "detail",
+      "mode": "warm",
+      "samples": 3,
+      "successes": 3,
+      "counts": [
+        119,
+        119,
+        119
+      ],
+      "medians": {
+        "dataMs": 46.115,
+        "frameMs": 105.607
+      }
+    }
+  ],
+  "anonymousRecords": [
+    {
+      "event": "start",
+      "build": "debug",
+      "rounds": 3,
+      "authenticated": false,
+      "screen": "PlaylistDetailView",
+      "frame": "data completion plus next frame; no cover or transition wait"
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 1,
+      "ms": 125.457,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 1,
+      "dataMs": 164.676,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 1,
+      "ms": 347.946,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 1,
+      "dataMs": 389.471,
+      "frameMs": 470.335,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 1,
+      "ms": 0.29,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 1,
+      "dataMs": 33.958,
+      "frameMs": 80.977,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 2,
+      "ms": 64.992,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 2,
+      "dataMs": 46.209,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 2,
+      "ms": 290.867,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 2,
+      "dataMs": 417.661,
+      "frameMs": 479.498,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 2,
+      "ms": 0.627,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 2,
+      "dataMs": 73.976,
+      "frameMs": 143.771,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 3,
+      "ms": 74.945,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 3,
+      "dataMs": 87.201,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 3,
+      "ms": 293.821,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 3,
+      "dataMs": 402.912,
+      "frameMs": 449.228,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 3,
+      "ms": 0.991,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 3,
+      "dataMs": 35.576,
+      "frameMs": 118.794,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 1,
+      "ms": 64.346,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 1,
+      "dataMs": 101.289,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 1,
+      "ms": 171.494,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 1,
+      "dataMs": 429.647,
+      "frameMs": 516.979,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 1,
+      "ms": 0.597,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 1,
+      "dataMs": 56.974,
+      "frameMs": 139.555,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 2,
+      "ms": 71.182,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 2,
+      "dataMs": 51.298,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 2,
+      "ms": 157.149,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 2,
+      "dataMs": 408.479,
+      "frameMs": 458.308,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 2,
+      "ms": 0.591,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 2,
+      "dataMs": 50.351,
+      "frameMs": 103.84,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 3,
+      "ms": 66.968,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 3,
+      "dataMs": 56.929,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": false
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 3,
+      "ms": 167.677,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 3,
+      "dataMs": 398.215,
+      "frameMs": 469.028,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 3,
+      "ms": 0.871,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 3,
+      "dataMs": 53.839,
+      "frameMs": 100.549,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "playback",
+      "source": "qq",
+      "ok": false,
+      "ms": 75.679,
+      "errorKind": "loginRequired"
+    },
+    {
+      "event": "playback",
+      "source": "kuwo",
+      "ok": false,
+      "ms": 57.038,
+      "errorKind": "loginRequired"
+    },
+    {
+      "event": "done"
+    }
+  ],
+  "authenticatedRecords": [
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 1,
+      "ms": 498.071,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 1,
+      "dataMs": 552.41,
+      "frameMs": 654.466,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 1,
+      "ms": 321.058,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 1,
+      "dataMs": 357.199,
+      "frameMs": 391.191,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 1,
+      "ms": 0.35,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 1,
+      "dataMs": 35.853,
+      "frameMs": 81.813,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 2,
+      "ms": 60.335,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 2,
+      "dataMs": 58.687,
+      "frameMs": 158.951,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 2,
+      "ms": 256.542,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 2,
+      "dataMs": 325.684,
+      "frameMs": 361.412,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 2,
+      "ms": 0.457,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 2,
+      "dataMs": 47.955,
+      "frameMs": 113.657,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "backend",
+      "round": 3,
+      "ms": 53.55,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "backend",
+      "round": 3,
+      "dataMs": 72.472,
+      "frameMs": 141.021,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "cold",
+      "round": 3,
+      "ms": 267.463,
+      "count": 20,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "cold",
+      "round": 3,
+      "dataMs": 375.922,
+      "frameMs": 414.135,
+      "count": 300,
+      "hosts": [
+        "c.y.qq.com"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "qq",
+      "mode": "warm",
+      "round": 3,
+      "ms": 0.287,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "qq",
+      "mode": "warm",
+      "round": 3,
+      "dataMs": 49.597,
+      "frameMs": 105.648,
+      "count": 300,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 1,
+      "ms": 425.833,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 1,
+      "dataMs": 413.333,
+      "frameMs": 496.409,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 1,
+      "ms": 164.731,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 1,
+      "dataMs": 412.986,
+      "frameMs": 438.454,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 1,
+      "ms": 0.485,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 1,
+      "dataMs": 46.115,
+      "frameMs": 77.004,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 2,
+      "ms": 60.011,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 2,
+      "dataMs": 79.503,
+      "frameMs": 133.75,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 2,
+      "ms": 168.131,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 2,
+      "dataMs": 339.082,
+      "frameMs": 387.954,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 2,
+      "ms": 0.396,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 2,
+      "dataMs": 49.989,
+      "frameMs": 128.656,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 3,
+      "ms": 76.262,
+      "count": 20,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "backend",
+      "round": 3,
+      "dataMs": 56.459,
+      "frameMs": 107.75,
+      "count": 100,
+      "hosts": [
+        "api.751152.xyz"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 3,
+      "ms": 179.248,
+      "count": 20,
+      "hosts": [
+        "wapi.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "cold",
+      "round": 3,
+      "dataMs": 380.427,
+      "frameMs": 439.848,
+      "count": 119,
+      "hosts": [
+        "nplserver.kuwo.cn"
+      ],
+      "ok": true
+    },
+    {
+      "event": "list",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 3,
+      "ms": 0.462,
+      "count": 20,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "detail",
+      "source": "kuwo",
+      "mode": "warm",
+      "round": 3,
+      "dataMs": 43.559,
+      "frameMs": 105.607,
+      "count": 119,
+      "hosts": [],
+      "ok": true
+    },
+    {
+      "event": "playback",
+      "source": "qq",
+      "ok": true,
+      "ms": 935.464,
+      "criterion": "native audio position > 100ms; not microphone measurement"
+    },
+    {
+      "event": "playback",
+      "source": "kuwo",
+      "ok": true,
+      "ms": 542.12,
+      "criterion": "native audio position > 100ms; not microphone measurement"
+    },
+    {
+      "event": "done"
+    }
+  ],
+  "authenticatedStartObserved": true,
+  "note": "Authenticated start marker observed during capture but later absent from ring-buffer dump; all 36 list/detail records and both playback results retained."
+}

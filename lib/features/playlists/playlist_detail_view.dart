@@ -18,6 +18,9 @@ import '../../widgets/glass.dart';
 import '../../widgets/artwork_detail_toolbar.dart';
 import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_row.dart';
+import '../../widgets/song_favorite_button.dart';
+import '../home/desktop_navigation.dart';
+import 'desktop_collection.dart';
 import '../../core/utils/image_cache_manager.dart';
 import '../search/artist_names_link.dart';
 import 'android_music_detail.dart';
@@ -69,6 +72,7 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
   bool _descriptionExpanded = false;
   bool _searchOpen = false;
   String _searchQuery = '';
+  bool _favoritesOnly = false;
   bool _mobileTitleVisible = false;
   bool _mobilePlayHeaderPinned = false;
   bool _reverseOrder = false;
@@ -108,6 +112,7 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
       _descriptionExpanded = false;
       _searchOpen = false;
       _searchQuery = '';
+      _favoritesOnly = false;
       _mobileTitleVisible = false;
       _mobilePlayHeaderPinned = false;
       _reverseOrder = false;
@@ -402,7 +407,171 @@ class _PlaylistDetailViewState extends State<PlaylistDetailView> {
       }
       return _buildMobile(context);
     }
+    if (usesDesktopNavigation(context)) return _buildDesktopCollection(context);
     return _buildDesktop(context);
+  }
+
+  Widget _buildDesktopCollection(BuildContext context) {
+    final loggedIn = context.watch<AuthController?>()?.isLoggedIn == true;
+    return Scaffold(
+      backgroundColor: desktopPageColor(context),
+      body: SafeArea(
+        child: Column(children: [
+          DesktopCollectionToolbar(
+            order: _androidOrder,
+            onChanged: (order) => setState(() => _androidOrder = order),
+            onToggleSearch: _toggleSearch,
+            searchField: _searchOpen
+                ? DesktopTrackSearch(
+                    query: _searchQuery,
+                    onChanged: (value) => setState(() => _searchQuery = value))
+                : null,
+          ),
+          Expanded(
+              child: FutureBuilder<List<Song>>(
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const GSkeletonList(itemCount: 8);
+              }
+              if (snapshot.hasError) {
+                return GEmptyState(
+                    icon: Icons.error_outline,
+                    text: '加载失败，请检查网络后重试',
+                    onRetry: _reload);
+              }
+              final all =
+                  _paged ? _pagedSongs : snapshot.data ?? const <Song>[];
+              if (_favoritesOnly && loggedIn) {
+                return SongFavoritesBuilder(
+                    api: widget.userApi,
+                    builder: (context, liked, retry) {
+                      final favorites = liked.data;
+                      return _desktopTracks(all,
+                          loggedIn: true,
+                          favorites: favorites,
+                          filterStatus: liked.hasError
+                              ? TextButton(
+                                  onPressed: retry,
+                                  child: const Text('读取喜欢的歌曲失败，点击重试'))
+                              : favorites == null
+                                  ? const LinearProgressIndicator()
+                                  : null);
+                    });
+              }
+              return _desktopTracks(all, loggedIn: loggedIn);
+            },
+          )),
+        ]),
+      ),
+    );
+  }
+
+  Widget _desktopTracks(
+    List<Song> all, {
+    required bool loggedIn,
+    Set<String>? favorites,
+    Widget? filterStatus,
+  }) {
+    final playlist = widget.playlist;
+    final isAlbum = widget.kind == PlaylistDetailKind.album;
+    final filtered = loggedIn && _favoritesOnly;
+    final songs = _androidOrder.apply(
+      filtered
+          ? all
+              .where((song) =>
+                  favorites?.contains('${song.source}:${song.id}') == true)
+              .toList()
+          : all,
+      _searchQuery,
+    );
+    final creator = playlist.creatorName?.trim();
+    final count = playlist.trackCount ?? all.length;
+    final metadata = [
+      if (creator != null && creator.isNotEmpty) creator,
+      '$count 首歌曲',
+    ].join('  ·  ');
+    return CustomScrollView(
+      controller: _mobileScrollController,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(48, 12, 48, 18),
+          sliver: SliverToBoxAdapter(
+              child: DesktopCollectionHero(
+            type: isAlbum ? '专辑' : '歌单',
+            title: playlist.name,
+            coverUrl: playlist.coverUrl,
+            metadata: metadata,
+            description: playlist.description,
+            songs: songs,
+            actions: [
+              if (_supportsPlaylistFavorites)
+                DesktopPlaylistBookmark(
+                    saved: _isFavorite,
+                    onPressed: _favoriteLoading ? null : _toggleFavorite),
+              DesktopPlaylistActions(
+                api: _userApi,
+                songs: songs,
+                onDownload: _downloadAllBusy ? null : () => _downloadAll(songs),
+              ),
+            ],
+          )),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 48),
+          sliver: SliverToBoxAdapter(
+              child: DesktopTrackHeading(
+            filtered: filtered,
+            onFilter: (enabled) {
+              if (!loggedIn) {
+                _showMessage('请先登录后查看喜欢的歌曲');
+                return;
+              }
+              setState(() => _favoritesOnly = enabled);
+            },
+          )),
+        ),
+        if (filterStatus != null)
+          SliverToBoxAdapter(
+              child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: filterStatus,
+          ))
+        else if (songs.isEmpty)
+          SliverToBoxAdapter(
+              child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Center(
+                child: Text(filtered || _searchQuery.trim().isNotEmpty
+                    ? '没有匹配的歌曲'
+                    : isAlbum
+                        ? '专辑中没有歌曲'
+                        : '歌单为空')),
+          ))
+        else ...[
+          const SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: 48),
+            sliver: SliverToBoxAdapter(child: DesktopTrackTableHeader()),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 48),
+            sliver: SliverList.builder(
+              itemCount: songs.length,
+              itemBuilder: (context, index) => DesktopTrackTableRow(
+                song: songs[index],
+                index: index,
+                userApi: _userApi,
+                onPlay: () => context
+                    .read<PlayerController>()
+                    .playQueue(songs, index: index),
+              ),
+            ),
+          ),
+        ],
+        _pagingFooter(),
+        const SliverToBoxAdapter(child: SizedBox(height: 30)),
+      ],
+    );
   }
 
   Widget _buildDesktop(BuildContext context) {

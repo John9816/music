@@ -1,3 +1,5 @@
+import 'package:xml/xml.dart';
+
 /// LRC 歌词解析器（对应 macOS 版 LrcParser）。
 class LrcLine {
   LrcLine({required this.time, required this.text, this.words = const []});
@@ -26,6 +28,7 @@ class LrcWord {
 List<LrcLine> parseLrc(String lrc) {
   final lines = <LrcLine>[];
   if (lrc.isEmpty) return lines;
+  if (lrc.trimLeft().startsWith('<')) return _parseTtml(lrc);
   final karaoke = parseKaraokeLrc(lrc);
   if (karaoke.isNotEmpty) return karaoke;
   final re = RegExp(r'\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]');
@@ -102,4 +105,79 @@ List<LrcLine> parseKaraokeLrc(String source) {
   }
   rows.sort((a, b) => a.time.compareTo(b.time));
   return rows;
+}
+
+// Only use supplied syllable boundaries. A paragraph without a complete
+// timeline is still usable as a single synchronized line.
+Duration? _ttmlTime(String? raw) {
+  if (raw == null) return null;
+  final m =
+      RegExp(r'^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)(ms|s)?$').firstMatch(raw);
+  if (m == null) return null;
+  final ms = double.parse(m[3]!) * (m[4] == 'ms' ? 1 : 1000) +
+      double.parse(m[2] ?? '0') * 60000 +
+      double.parse(m[1] ?? '0') * 3600000;
+  if (!ms.isFinite || ms > 86400000) return null;
+  return Duration(milliseconds: ms.round());
+}
+
+List<LrcLine> _parseTtml(String source) {
+  if (source.contains('<!DOCTYPE')) return const [];
+  final XmlDocument doc;
+  try {
+    doc = XmlDocument.parse(source);
+  } on XmlException {
+    return const [];
+  }
+  if (doc.rootElement.name.local != 'tt') return const [];
+  final lines = <LrcLine>[];
+  for (final p in doc.descendantElements.where((e) => e.name.local == 'p')) {
+    final start = _ttmlTime(p.getAttribute('begin'));
+    if (start == null) continue;
+    final end = _ttmlTime(p.getAttribute('end'));
+    if (end != null && end <= start) continue;
+    final words = <LrcWord>[];
+    final text = StringBuffer();
+    var valid = true;
+    for (final node in p.children) {
+      if (node is XmlElement &&
+          node.attributes.any((a) =>
+              a.name.local == 'role' &&
+              const {'x-translation', 'x-roman', 'x-bg'}.contains(a.value))) {
+        continue;
+      }
+      if (node is! XmlText && node is! XmlElement) continue;
+      final value = node.innerText;
+      if (value.trim().isEmpty && value.contains('\n')) continue;
+      text.write(value);
+      if (node is XmlText && value.trim().isEmpty && words.isNotEmpty) {
+        final last = words.removeLast();
+        words.add(LrcWord(
+            time: last.time, duration: last.duration, text: last.text + value));
+        continue;
+      }
+      if (node is! XmlElement) {
+        valid = false;
+        continue;
+      }
+      final a = _ttmlTime(node.getAttribute('begin'));
+      final b = _ttmlTime(node.getAttribute('end'));
+      if (a == null ||
+          b == null ||
+          a < start ||
+          b <= a ||
+          (end != null && b > end) ||
+          (words.isNotEmpty && a < words.last.time)) {
+        valid = false;
+        continue;
+      }
+      words.add(LrcWord(time: a, duration: b - a, text: value));
+    }
+    if (text.toString().trim().isEmpty) continue;
+    lines.add(LrcLine(
+        time: start,
+        text: text.toString(),
+        words: valid ? List.unmodifiable(words) : const []));
+  }
+  return lines..sort((a, b) => a.time.compareTo(b.time));
 }

@@ -33,7 +33,19 @@ void main() {
     await settings.setAudioCacheLimitBytes(5 * 1024 * 1024 * 1024);
     await settings.setAudioCacheValidityDays(90);
     await settings.setDownloadQuality('lossless');
+    expect(settings.syncPlaylistsOnOpen, isFalse);
+    expect(settings.preferWordLyrics, isTrue);
+    await settings.setKeepPlayerAwake(true);
+    await settings.setPreferWordLyrics(false);
+    await settings.setSyncPlaylistsOnOpen(true);
+    await settings.setAddNewSongsAtTop(true);
     await settings.setStatusBarLyrics(true);
+    await settings.setStatusDouble(true);
+    await settings.setStatusTranslation(false);
+    await settings.setStatusPaused('title');
+    await settings.setStatusColor('cover');
+    await settings.setStatusWidth(320);
+    await settings.setHideOnClose(false);
     await settings.setGlobalShortcutsEnabled(false);
     await settings.setShortcutBinding(
       'playPause',
@@ -56,6 +68,16 @@ void main() {
     expect(restored.audioCacheValidityDays, 90);
     expect(restored.downloadQuality, 'lossless');
     expect(restored.statusBarLyrics, isTrue);
+    expect(restored.keepPlayerAwake, isTrue);
+    expect(restored.preferWordLyrics, isFalse);
+    expect(restored.syncPlaylistsOnOpen, isTrue);
+    expect(restored.addNewSongsAtTop, isTrue);
+    expect(restored.statusDouble, isTrue);
+    expect(restored.statusTranslation, isFalse);
+    expect(restored.statusPaused, 'title');
+    expect(restored.statusColor, 'cover');
+    expect(restored.statusWidth, 320);
+    expect(restored.hideOnClose, isFalse);
     expect(restored.globalShortcutsEnabled, isFalse);
     expect(restored.shortcutBindings, contains('playPause'));
   });

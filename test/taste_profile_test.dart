@@ -117,6 +117,26 @@ void main() {
     });
   });
 
+  test('新作缓存兼容旧数据并保留艺人图片、发行类型和曲目数', () {
+    const release = ArtistRelease(
+        albumId: '9',
+        albumName: '专辑',
+        artistName: '歌手',
+        affinity: 1,
+        artistCoverUrl: 'portrait',
+        releaseType: '单曲',
+        trackCount: 2);
+    final stored = release.toJson();
+    expect(ArtistRelease.fromJson(stored).toJson(), stored);
+    stored.remove('artistCoverUrl');
+    stored.remove('releaseType');
+    stored.remove('trackCount');
+    final old = ArtistRelease.fromJson(stored);
+    expect(old.artistCoverUrl, isNull);
+    expect(old.releaseType, isNull);
+    expect(old.trackCount, isNull);
+  });
+
   test('isolate 入口可直接调用', () {
     final top = buildTasteProfileInIsolate((
       signals: [

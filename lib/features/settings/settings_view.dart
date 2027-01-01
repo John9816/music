@@ -18,6 +18,8 @@ import 'appearance_settings_view.dart';
 import 'playback_settings_view.dart';
 import 'qishui_account_view.dart';
 import 'desktop_settings_view.dart';
+import 'desktop_settings_workspace.dart';
+import '../home/desktop_navigation.dart';
 import 'ios_sideload_view.dart';
 import 'listening_ranking_view.dart';
 import 'lyric_settings_view.dart';
@@ -29,10 +31,20 @@ import '../player/share_song_view.dart';
 
 /// 统一设置入口，承载从“我的”中移出的偏好与支持功能。
 class SettingsView extends StatelessWidget {
-  const SettingsView({super.key});
+  const SettingsView(
+      {super.key, this.onOpenHistory, this.onOpenFavorites, this.workspaceKey});
+  final GlobalKey<DesktopSettingsWorkspaceState>? workspaceKey;
+  final VoidCallback? onOpenHistory;
+  final VoidCallback? onOpenFavorites;
 
   @override
   Widget build(BuildContext context) {
+    if (usesDesktopNavigation(context)) {
+      return DesktopSettingsWorkspace(
+          key: workspaceKey,
+          onOpenHistory: onOpenHistory,
+          onOpenFavorites: onOpenFavorites);
+    }
     final settings = context.watch<SettingsController>();
     final sleepTimer = context.watch<SleepTimer>();
     final desktop = Platform.isMacOS || Platform.isWindows;

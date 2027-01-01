@@ -2,6 +2,7 @@ import 'dart:async';
 import 'daily_archive.dart';
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -22,10 +23,12 @@ import '../../widgets/music_page_background.dart';
 import '../../widgets/mobile_page_toolbar.dart';
 import '../../widgets/record_sleeve.dart';
 import '../../widgets/playlist_card.dart';
+import '../../widgets/song_action_menu.dart';
 import '../../widgets/song_row.dart';
 import '../../widgets/sticky_top_bar.dart';
 import '../../widgets/system_chrome.dart';
 import '../../widgets/tunefree_glyphs.dart';
+import '../home/desktop_navigation.dart';
 import '../playlists/playlist_detail_view.dart';
 import '../playlists/playlists_view.dart';
 import '../search/artist_names_link.dart';
@@ -34,6 +37,7 @@ import '../search/search_view.dart';
 import '../roaming/roaming_view.dart';
 import '../profile/login_view.dart';
 import 'charts_view.dart';
+import 'desktop_browse_widgets.dart';
 import 'mobile_feature_card.dart';
 
 /// 发现页：问候 + 主推横幅 + 最新专辑 + 每日推荐
@@ -47,13 +51,17 @@ class DiscoverView extends StatefulWidget {
     this.onSearch,
     this.onRecognized,
     this.onBrowse,
+    this.onHistory,
+    this.desktopBrowse = false,
+    this.desktopDiscovery = false,
   });
 
   final String title;
   final String? subtitle;
   final MusicApi? api;
   final UserApi? userApi;
-  final VoidCallback? onSearch, onBrowse;
+  final VoidCallback? onSearch, onBrowse, onHistory;
+  final bool desktopBrowse, desktopDiscovery;
   final ValueChanged<String>? onRecognized;
 
   @override
@@ -71,6 +79,7 @@ class _DiscoverViewState extends State<DiscoverView> {
   final _albums = _DiscoverSection<Album>();
   final _playlists = _DiscoverSection<Playlist>();
   final _charts = _DiscoverSection<Playlist>();
+  final _chartPreviews = <(String, int), Future<List<Song>>>{};
   String? _playlistCategory;
   int _playlistRequestVersion = 0;
   final _recent = _DiscoverSection<Song>();
@@ -79,7 +88,14 @@ class _DiscoverViewState extends State<DiscoverView> {
   late final ArtistReleasesService _releasesService;
   Future<List<Map<String, dynamic>>>? _historyFuture;
   String? _historyFutureToken;
-  bool _mobileSectionsStarted = false;
+  bool _playlistsStarted = false;
+  bool _chartsStarted = false;
+  bool _roamingModesStarted = false;
+  bool _releasesExpanded = false;
+  int _newSongsPage = 0;
+
+  bool _desktopLayout(BuildContext context) =>
+      widget.desktopBrowse && usesDesktopNavigation(context);
   AuthController? _recentAuth;
   String? _recentToken;
   int? _recentGeneration;
@@ -102,12 +118,37 @@ class _DiscoverViewState extends State<DiscoverView> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final androidHome = _androidHomeLayout(context);
-    if (androidHome && !_mobileSectionsStarted) {
-      _mobileSectionsStarted = true;
+    final desktop = _desktopLayout(context);
+    final desktopHome = desktop && !widget.desktopDiscovery;
+    if ((androidHome || desktop) && !_playlistsStarted) {
+      _playlistsStarted = true;
       _reloadPlaylists();
+    }
+    if ((androidHome || (desktop && widget.desktopDiscovery)) &&
+        !_chartsStarted) {
+      _chartsStarted = true;
       _reloadCharts();
     }
     final auth = context.watch<AuthController?>();
+    if (desktopHome && auth?.isLoggedIn == true && !_roamingModesStarted) {
+      _roamingModesStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadDesktopModes());
+      });
+    }
+    final showHistory = androidHome || desktopHome;
+    if (showHistory &&
+        _recentAuth == auth &&
+        _recentToken != null &&
+        _recent.data == null &&
+        _recent.loading == null &&
+        _recent.error == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _recent.data == null && _recent.error == null) {
+          unawaited(_reloadRecent());
+        }
+      });
+    }
     final token = auth?.token;
     final generation = auth?.sessionGeneration;
     if (identical(_recentAuth, auth) &&
@@ -131,8 +172,8 @@ class _DiscoverViewState extends State<DiscoverView> {
     if (auth != null && token != null && generation != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_isCurrentRecent(auth, token, generation, version)) {
-          if (androidHome) _reloadRecent();
-          _reloadReleases();
+          if (showHistory) _reloadRecent();
+          if (!widget.desktopDiscovery) _reloadReleases();
         }
       });
     }
@@ -152,7 +193,9 @@ class _DiscoverViewState extends State<DiscoverView> {
         () async {
           final source = context.read<SettingsController>().source;
           final songs = await _api.getDailyRecommend(source: source);
-          if (mounted && PlatformMotion.isAndroid(context)) {
+          if (mounted &&
+              (PlatformMotion.isAndroid(context) ||
+                  _desktopLayout(context) && !widget.desktopDiscovery)) {
             unawaited(DailyArchive(source).save(songs, DateTime.now()));
           }
           return songs;
@@ -319,6 +362,10 @@ class _DiscoverViewState extends State<DiscoverView> {
         setState(() {
           section.data = data;
           section.loading = null;
+          if (identical(section, _daily)) {
+            _newSongsPage =
+                math.min(_newSongsPage, math.max(0, (data.length - 1) ~/ 9));
+          }
         });
       },
       onError: (Object error, StackTrace stackTrace) {
@@ -404,6 +451,7 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_desktopLayout(context)) return _buildDesktop(context);
     final daily = _daily.data;
     final albums = _albums.data;
     final androidHome = _androidHomeLayout(context);
@@ -591,6 +639,918 @@ class _DiscoverViewState extends State<DiscoverView> {
         ],
       )),
     );
+  }
+
+  static const _desktopCategories = [
+    '推荐',
+    '华语',
+    '流行',
+    '摇滚',
+    '民谣',
+    '电子',
+    '另类/独立',
+    '轻音乐',
+    '综艺',
+  ];
+
+  Widget _buildDesktop(BuildContext context) {
+    final discovery = widget.desktopDiscovery;
+    return Material(
+      color: desktopPageColor(context),
+      child: CustomScrollView(
+        key: PageStorageKey(
+            discovery ? 'desktop-discover-scroll' : 'desktop-home-scroll'),
+        controller: _pageScroll,
+        slivers: [
+          SliverToBoxAdapter(child: DesktopBrowseHeader(title: widget.title)),
+          if (discovery)
+            SliverToBoxAdapter(child: _desktopCategoriesBar(context))
+          else ...[
+            SliverToBoxAdapter(child: _desktopHomeCards(context)),
+            SliverToBoxAdapter(
+              child: DesktopBrowseSectionTitle('最近播放',
+                  onOpen: widget.onHistory,
+                  trailing: widget.onHistory == null
+                      ? null
+                      : DesktopBrowseLink('全部', onPressed: widget.onHistory)),
+            ),
+            SliverToBoxAdapter(child: _desktopRecent(context)),
+            SliverToBoxAdapter(
+              child: DesktopBrowseSectionTitle('常听艺人的新作',
+                  trailing: (_releases.data?.length ?? 0) > 4
+                      ? TextButton.icon(
+                          onPressed: () => setState(
+                              () => _releasesExpanded = !_releasesExpanded),
+                          iconAlignment: IconAlignment.end,
+                          icon: Icon(
+                              _releasesExpanded
+                                  ? CupertinoIcons.chevron_up
+                                  : CupertinoIcons.chevron_down,
+                              size: 10),
+                          label: Text(_releasesExpanded ? '收起' : '展开'),
+                        )
+                      : null),
+            ),
+            SliverToBoxAdapter(child: _desktopArtistReleases(context)),
+          ],
+          SliverToBoxAdapter(
+            child: DesktopBrowseSectionTitle(discovery ? '精选歌单' : '为你挑选',
+                endChevron: !discovery, onOpen: () {
+              final category = _playlistCategory;
+              _pushDesktopBrowse(
+                  context,
+                  '精选歌单',
+                  () =>
+                      PlaylistsView(title: '精选歌单', initialCategory: category));
+            }, trailing: discovery ? _desktopCategoryMenu(context) : null),
+          ),
+          SliverToBoxAdapter(
+            child: _desktopPlaylistShelf(context, _playlists,
+                title: '精选歌单',
+                onRetry: _reloadPlaylists,
+                onOpen: (item) => _openRecommendedPlaylist(context, item),
+                onPlay: (item) => _playDesktopPlaylist(context, item)),
+          ),
+          if (discovery) ...[
+            SliverToBoxAdapter(child: _desktopNewSongsHeader(context)),
+            SliverToBoxAdapter(child: _desktopNewSongs(context)),
+            SliverToBoxAdapter(
+              child: DesktopBrowseSectionTitle('排行榜',
+                  onOpen: () => _pushDesktopBrowse(
+                      context,
+                      '排行榜',
+                      () =>
+                          ChartsView(api: _api, initialCharts: _charts.data))),
+            ),
+            SliverToBoxAdapter(child: _desktopChartShelf(context)),
+            SliverToBoxAdapter(
+              child: DesktopBrowseSectionTitle('新碟上架',
+                  onOpen: () => _pushDesktopBrowse(
+                      context,
+                      '新碟上架',
+                      () => NewAlbumsView(
+                          api: _api, initialAlbums: _albums.data))),
+            ),
+            SliverToBoxAdapter(child: _desktopAlbums(context)),
+          ],
+          SliverToBoxAdapter(
+            child: SizedBox(height: 30 + FloatingDockInsets.bottomOf(context)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _pushDesktopBrowse(
+      BuildContext context, String title, Widget Function() builder) {
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      settings: RouteSettings(name: title),
+      builder: (_) => builder(),
+    ));
+  }
+
+  void _pickDesktopCategory(String value) {
+    final category = value == '推荐' ? null : value;
+    if (_playlistCategory == category) return;
+    setState(() {
+      _playlistCategory = category;
+      _playlists.data = null;
+    });
+    unawaited(_reloadPlaylists(replace: true));
+  }
+
+  Widget _desktopCategoriesBar(BuildContext context) {
+    final ink = Theme.of(context).colorScheme.onSurface;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        for (final category in _desktopCategories)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Builder(builder: (context) {
+              final selected = (_playlistCategory ?? '推荐') == category;
+              return Semantics(
+                selected: selected,
+                child: TextButton(
+                  key: ValueKey('desktop-category-$category'),
+                  onPressed: () => _pickDesktopCategory(category),
+                  style: TextButton.styleFrom(
+                    foregroundColor:
+                        selected ? Theme.of(context).colorScheme.surface : ink,
+                    backgroundColor:
+                        selected ? ink : ink.withValues(alpha: .06),
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (selected) ...[
+                      const CircleAvatar(
+                          radius: 3, backgroundColor: desktopAccent),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(category,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              );
+            }),
+          ),
+      ]),
+    );
+  }
+
+  Widget _desktopCategoryMenu(BuildContext context) => PopupMenuButton<String>(
+        tooltip: '选择歌单分类',
+        initialValue: _playlistCategory ?? '推荐',
+        onSelected: _pickDesktopCategory,
+        itemBuilder: (_) => [
+          for (final category in [..._desktopCategories, '全部'])
+            PopupMenuItem(value: category, child: Text(category)),
+        ],
+        child: _headerPill(context, _playlistCategory ?? '推荐',
+            Icons.keyboard_arrow_down_rounded),
+      );
+
+  Widget _desktopHomeCards(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final daily = _desktopDailyCard(context);
+        final roaming = _desktopRoamingCard(context);
+        if (constraints.maxWidth < 720 ||
+            MediaQuery.textScalerOf(context).scale(14) > 17.5) {
+          return Column(children: [daily, const SizedBox(height: 16), roaming]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 58, child: daily),
+          const SizedBox(width: 16),
+          Expanded(flex: 42, child: roaming),
+        ]);
+      }),
+    );
+  }
+
+  Widget _desktopPanel(BuildContext context, Widget child) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 244),
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        border: Border.all(
+            color:
+                Theme.of(context).colorScheme.onSurface.withValues(alpha: .04)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _desktopDailyCard(BuildContext context) {
+    final songs = _daily.data ?? const <Song>[];
+    final date = DateTime.now();
+    final scheme = Theme.of(context).colorScheme;
+    return _desktopPanel(context,
+        LayoutBuilder(builder: (context, constraints) {
+      final coverSize = (constraints.maxWidth * .35).clamp(80.0, 174.0);
+      return Row(children: [
+        if (constraints.maxWidth >= 310) ...[
+          SizedBox.square(
+            dimension: coverSize,
+            child: Stack(clipBehavior: Clip.none, children: [
+              for (var i = math.min(songs.length - 1, 2); i >= 0; i--)
+                Positioned(
+                  left: i * 14,
+                  top: i * 6,
+                  child: Transform.rotate(
+                    angle: i * .055,
+                    child: Container(
+                      width: coverSize - 7 * i,
+                      height: coverSize - 9 * i,
+                      decoration: BoxDecoration(
+                        color: scheme.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: i == 0 ? .18 : .09),
+                            blurRadius: 16,
+                            offset: const Offset(3, 4),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              InkWell(
+                onTap: songs.isEmpty
+                    ? null
+                    : () => _openDailyPlaylist(context, songs),
+                borderRadius: BorderRadius.circular(14),
+                child: AsyncCover(
+                    url: songs.firstOrNull?.album.picUrl,
+                    size: coverSize,
+                    radius: 14),
+              ),
+            ]),
+          ),
+          SizedBox(width: constraints.maxWidth >= 440 ? 38 : 24),
+        ],
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const CircleAvatar(radius: 3, backgroundColor: desktopAccent),
+              const SizedBox(width: 6),
+              Expanded(
+                  child: Text('每日推荐 · ${date.month}月${date.day}日',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12, color: scheme.onSurfaceVariant))),
+              DesktopBrowseLink('往期', onPressed: _openArchive),
+            ]),
+            const SizedBox(height: 4),
+            const Text('每日精选',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 3),
+            if (_daily.error != null)
+              _buildSectionError(context,
+                  title: '每日推荐',
+                  hasData: songs.isNotEmpty,
+                  onRetry: _reloadDaily),
+            if (songs.isEmpty && _daily.error == null)
+              SizedBox(
+                  height: 112,
+                  child: Center(
+                    child: _daily.loading != null
+                        ? const CircularProgressIndicator.adaptive()
+                        : const Text('暂无推荐歌曲'),
+                  )),
+            for (var i = 0; i < math.min(3, songs.length); i++)
+              InkWell(
+                onTap: () => _play(context, songs, i),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 10, 0, 10),
+                  child: Row(children: [
+                    Text('0${i + 1}',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onSurfaceVariant)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text(songs[i].name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600))),
+                    if (constraints.maxWidth >= 358)
+                      Flexible(
+                          child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Text(songs[i].artistNames,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: scheme.onSurfaceVariant)))),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 4),
+            Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    style: desktopPlaybackButtonStyle(context),
+                    onPressed:
+                        songs.isEmpty ? null : () => _play(context, songs, 0),
+                    icon: const Icon(CupertinoIcons.play_fill, size: 12),
+                    label: const Text('播放全部'),
+                  ),
+                  IconButton(
+                    style: IconButton.styleFrom(
+                        fixedSize: const Size.square(34),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    tooltip: '刷新每日推荐',
+                    onPressed: _daily.loading == null ? _reloadDaily : null,
+                    icon: const Icon(CupertinoIcons.arrow_clockwise, size: 17),
+                  ),
+                ]),
+          ]),
+        ),
+      ]);
+    }));
+  }
+
+  static const _desktopRoamingTiles = [
+    ('为你推荐', CupertinoIcons.sparkles),
+    ('抖音漫游', Icons.tiktok),
+    ('驾车', Icons.directions_car_filled_rounded),
+    ('深夜 EMO', null),
+    ('助眠模式', CupertinoIcons.moon_zzz_fill),
+    ('通勤必听', Icons.directions_bus_outlined),
+  ];
+
+  Future<void> _loadDesktopModes() async {
+    try {
+      await context.read<RoamingController?>()?.loadModes();
+    } catch (_) {
+      // The full mode picker exposes service errors and retries.
+    }
+  }
+
+  Widget _desktopRoamingCard(BuildContext context) {
+    final controller = context.watch<RoamingController?>();
+    final scheme = Theme.of(context).colorScheme;
+    final extraHeight = (MediaQuery.textScalerOf(context).scale(13) - 13)
+        .clamp(0.0, double.infinity);
+    return _desktopPanel(
+        context,
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+                child: Text('此刻想听',
+                    style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant))),
+            DesktopBrowseLink('全部模式',
+                onPressed: controller == null
+                    ? null
+                    : () => showMusicRoaming(context)),
+          ]),
+          const SizedBox(height: 17),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            primary: false,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 11,
+              crossAxisSpacing: 11,
+              mainAxisExtent: 78 + extraHeight * 2,
+            ),
+            itemCount: _desktopRoamingTiles.length,
+            itemBuilder: (context, index) {
+              final (label, icon) = _desktopRoamingTiles[index];
+              final nameKey = label.toLowerCase().replaceAll(' ', '');
+              final mode = controller?.modes
+                  .where((m) =>
+                      m.name.toLowerCase().replaceAll(' ', '') == nameKey)
+                  .firstOrNull;
+              return Material(
+                borderRadius: BorderRadius.circular(20),
+                color: scheme.surface,
+                child: InkWell(
+                  key: ValueKey('desktop-roaming-$index'),
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: controller == null
+                      ? null
+                      : () {
+                          if (index == 0 || mode != null) {
+                            startMusicRoaming(context, modeId: mode?.id);
+                          } else {
+                            showMusicRoaming(context);
+                          }
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (icon == null)
+                            const DesktopMoodIcon()
+                          else
+                            SizedBox.square(
+                                dimension: 24,
+                                child: Center(
+                                    child: Icon(icon,
+                                        size: icon == CupertinoIcons.sparkles
+                                            ? 24
+                                            : 26,
+                                        color: scheme.onSurface
+                                            .withValues(alpha: .87)))),
+                          const SizedBox(height: 6),
+                          Text(label,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color: scheme.onSurfaceVariant)),
+                        ]),
+                  ),
+                ),
+              );
+            },
+          ),
+        ]));
+  }
+
+  Widget _desktopRecent(BuildContext context) {
+    final songs = _recent.data;
+    if (songs == null || songs.isEmpty) return _buildRecent(context);
+    final rows = _desktopSongGrid(context, songs,
+        start: 0, count: math.min(6, songs.length), recent: true);
+    if (_recent.error == null) return rows;
+    return Column(children: [
+      _buildSectionError(context,
+          title: '最近播放', hasData: true, onRetry: _reloadRecent),
+      rows,
+    ]);
+  }
+
+  Widget _desktopArtistReleases(BuildContext context) {
+    final releases = _releases.data;
+    if (releases == null || releases.isEmpty) {
+      return _buildArtistReleases(context);
+    }
+    final featured = releases.first;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 690;
+        final others = Column(children: [
+          for (final release in (_releasesExpanded
+              ? releases.skip(1)
+              : releases.skip(1).take(3)))
+            _desktopReleaseRow(context, release),
+        ]);
+        final cover = _featuredRelease(context, featured);
+        return wide
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(flex: 416, child: cover),
+                const SizedBox(width: 18),
+                Expanded(flex: 584, child: others),
+              ])
+            : Column(children: [cover, const SizedBox(height: 12), others]);
+      }),
+    );
+  }
+
+  String _releaseDate(ArtistRelease release) {
+    final date = release.publishDate;
+    if (date == null) return '';
+    return '${date.month.toString().padLeft(2, '0')}.${date.day.toString().padLeft(2, '0')}';
+  }
+
+  Widget _releasePlayButton(BuildContext context, ArtistRelease release,
+          {bool featured = false}) =>
+      DesktopBrowseRoundButton(
+        icon: CupertinoIcons.play_fill,
+        label: '播放${release.albumName}',
+        background: featured ? Theme.of(context).colorScheme.surface : null,
+        size: 30,
+        onPressed: () => _playDesktopCollection(context,
+            () => _api.getAlbumDetail(release.albumId, source: release.source)),
+      );
+
+  Widget _featuredRelease(BuildContext context, ArtistRelease release) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = TextStyle(color: scheme.onSurfaceVariant, fontSize: 12);
+    final date = _releaseDate(release);
+    final details = [
+      if (release.releaseType != null) release.releaseType!,
+      if (date.isNotEmpty) date
+    ];
+    final scaler = MediaQuery.textScalerOf(context);
+    return ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          onTap: () => _openRelease(context, release),
+          child: LayoutBuilder(builder: (context, bounds) {
+            final compact = bounds.maxWidth < 360 || scaler.scale(14) > 18;
+            final photoWidth = bounds.maxWidth * (compact ? .4 : .52);
+            return Stack(children: [
+              if ((release.artistCoverUrl ?? release.coverUrl)?.isNotEmpty ==
+                  true)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  right: 0,
+                  width: photoWidth,
+                  child: IgnorePointer(
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        colors: [Colors.transparent, Colors.white],
+                        stops: [0, .46],
+                      ).createShader(rect),
+                      child: AsyncCover(
+                          url: release.artistCoverUrl ?? release.coverUrl,
+                          size: double.infinity,
+                          radius: 0),
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, 14, photoWidth + 7, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AsyncCover(url: release.coverUrl, size: 88, radius: 9),
+                    const SizedBox(height: 30),
+                    Row(children: [
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(release.artistName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: muted),
+                            Text(release.albumName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                    height: 1.5)),
+                            if (details.isNotEmpty)
+                              Text(details.join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: muted),
+                          ])),
+                      _releasePlayButton(context, release, featured: true),
+                    ]),
+                  ],
+                ),
+              ),
+            ]);
+          }),
+        ));
+  }
+
+  Widget _desktopReleaseRow(BuildContext context, ArtistRelease release) {
+    final date = _releaseDate(release);
+    final subtitle = [
+      release.artistName,
+      if (release.releaseType != null) release.releaseType!,
+      if ((release.trackCount ?? 0) > 1) '${release.trackCount} 首',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 11, 7, 11),
+      child: Row(children: [
+        SizedBox(
+            width: 46,
+            child: Text(date.isEmpty ? '—' : date,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant))),
+        Expanded(
+            child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _openRelease(context, release),
+          child: Row(children: [
+            AsyncCover(url: release.coverUrl, size: 46, radius: 7),
+            const SizedBox(width: 10),
+            Expanded(
+                child: DesktopBrowseLabels(
+                    title: release.albumName, subtitle: subtitle)),
+          ]),
+        )),
+        _releasePlayButton(context, release),
+      ]),
+    );
+  }
+
+  Widget _desktopChartShelf(BuildContext context) {
+    final items = _charts.data;
+    final source = context.watch<SettingsController>().source;
+    return Column(children: [
+      if (_charts.error != null)
+        _buildSectionError(context,
+            title: '排行榜',
+            hasData: items?.isNotEmpty == true,
+            onRetry: _reloadCharts),
+      if (items == null && _charts.loading != null)
+        _desktopShelf(context)
+      else if (items?.isEmpty == true)
+        const Text('暂无排行榜')
+      else if (items != null)
+        _desktopShelf(context, count: items.length, chart: true, card: (index) {
+          final item = items[index];
+          final itemSource = item.source ?? source;
+          final key = (itemSource, item.id);
+          Future<List<Song>> load() => Future.sync(
+                () => _api.getTopListPreview(item.id, source: itemSource),
+              );
+          return DesktopChartPreview(
+            key: ValueKey(key),
+            title: item.name,
+            coverUrl: item.coverUrl,
+            tracks: _chartPreviews.putIfAbsent(key, load),
+            onRetry: () {
+              final tracks = load();
+              setState(() {
+                _chartPreviews[key] = tracks;
+              });
+            },
+            onOpen: () => _pushDesktopBrowse(
+              context,
+              item.name,
+              () => PlaylistDetailView(
+                playlist: item,
+                musicApi: _api,
+                loader: () =>
+                    _api.getTopListDetail(item.id, source: itemSource),
+              ),
+            ),
+          );
+        }),
+    ]);
+  }
+
+  Widget _desktopPlaylistShelf(
+    BuildContext context,
+    _DiscoverSection<Playlist> section, {
+    required String title,
+    required VoidCallback onRetry,
+    required ValueChanged<Playlist> onOpen,
+    ValueChanged<Playlist>? onPlay,
+  }) {
+    final items = section.data;
+    return Column(children: [
+      if (section.error != null)
+        _buildSectionError(context,
+            title: title, hasData: items?.isNotEmpty == true, onRetry: onRetry),
+      if (items == null && section.loading != null)
+        _desktopShelf(context)
+      else if (items?.isEmpty == true)
+        Text('暂无$title')
+      else if (items != null)
+        _desktopShelf(context, count: items.length, card: (index) {
+          final playlist = items[index];
+          return DesktopBrowseCoverCard(
+            title: playlist.name,
+            subtitle: playlist.creatorName,
+            coverUrl: playlist.coverUrl,
+            onOpen: () => onOpen(playlist),
+            onPlay: onPlay == null ? null : () => onPlay(playlist),
+          );
+        }),
+    ]);
+  }
+
+  Widget _desktopShelf(BuildContext context,
+      {int count = 5, bool chart = false, Widget Function(int)? card}) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth - 56;
+      final columns = width >= 760
+          ? 5
+          : width >= 500
+              ? 4
+              : 3;
+      final size = math.max(64.0, (width - 16 * (columns - 1)) / columns);
+      return SizedBox(
+        height: chart
+            ? 72 + MediaQuery.textScalerOf(context).scale(14) * 9
+            : size + 12 + MediaQuery.textScalerOf(context).scale(14) * 3.8,
+        child: DesktopBrowseShelf(
+          count: count,
+          columns: columns,
+          coverSize: size,
+          itemBuilder: (_, index) =>
+              card?.call(index) ??
+              Align(
+                alignment: Alignment.topCenter,
+                child: GSkeleton(width: size, height: size, radius: 10),
+              ),
+        ),
+      );
+    });
+  }
+
+  Widget _desktopNewSongsHeader(BuildContext context) {
+    final count = _daily.data?.length ?? 0;
+    return DesktopBrowseSectionTitle(
+      '新歌速递',
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        DesktopBrowseRoundButton(
+          icon: CupertinoIcons.chevron_left,
+          label: '上一页新歌',
+          onPressed:
+              _newSongsPage > 0 ? () => setState(() => _newSongsPage--) : null,
+        ),
+        const SizedBox(width: 7),
+        DesktopBrowseRoundButton(
+          icon: CupertinoIcons.chevron_right,
+          label: '下一页新歌',
+          onPressed: (_newSongsPage + 1) * 9 < count
+              ? () => setState(() => _newSongsPage++)
+              : null,
+        ),
+      ]),
+    );
+  }
+
+  Widget _desktopNewSongs(BuildContext context) {
+    final songs = _daily.data;
+    return Column(children: [
+      if (_daily.error != null)
+        _buildSectionError(context,
+            title: '新歌速递',
+            hasData: songs?.isNotEmpty == true,
+            onRetry: _reloadDaily),
+      if (songs == null && _daily.loading != null)
+        const GSkeletonList(itemCount: 3)
+      else if (songs?.isEmpty == true)
+        const Text('暂无新歌')
+      else if (songs != null)
+        _desktopSongGrid(context, songs,
+            start: _newSongsPage * 9,
+            count: math.min(9, songs.length - _newSongsPage * 9),
+            recent: false),
+    ]);
+  }
+
+  Widget _desktopSongGrid(
+    BuildContext context,
+    List<Song> songs, {
+    required int start,
+    required int count,
+    required bool recent,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 680 ? 3 : 2;
+        final height = (recent ? 58.0 : 60.0) +
+            (MediaQuery.textScalerOf(context).scale(14) - 14)
+                    .clamp(0, double.infinity) *
+                3;
+        return GridView.builder(
+          primary: false,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: height,
+            crossAxisSpacing: recent ? 14 : 18,
+            mainAxisSpacing: recent ? 10 : 2,
+          ),
+          itemCount: count,
+          itemBuilder: (context, i) {
+            final index = start + i;
+            final song = songs[index];
+            final size = recent ? 58.0 : 46.0;
+            return Row(children: [
+              Expanded(
+                  child: InkWell(
+                borderRadius: BorderRadius.circular(9),
+                onTap: () => _play(context, songs, index),
+                child: Row(children: [
+                  if (recent)
+                    ClipRRect(
+                      borderRadius: const BorderRadius.horizontal(
+                          left: Radius.circular(12)),
+                      child: AsyncCover(
+                          url: song.album.picUrl, size: size, radius: 0),
+                    )
+                  else
+                    AsyncCover(url: song.album.picUrl, size: size, radius: 7),
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: DesktopBrowseLabels(
+                          title: song.name, subtitle: song.artistNames)),
+                ]),
+              )),
+              if (recent)
+                IconButton(
+                    tooltip: '播放${song.name}',
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(28),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: EdgeInsets.zero,
+                      foregroundColor: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withValues(alpha: .55),
+                    ),
+                    iconSize: 13,
+                    onPressed: () => _play(context, songs, index),
+                    icon: const Icon(CupertinoIcons.play_fill))
+              else
+                SongActionButton(
+                    song: song, onPlay: () => _play(context, songs, index)),
+            ]);
+          },
+        );
+      }),
+    );
+  }
+
+  Widget _desktopAlbums(BuildContext context) {
+    final albums = _albums.data;
+    return Column(children: [
+      if (_albums.error != null)
+        _buildSectionError(context,
+            title: '新碟上架',
+            hasData: albums?.isNotEmpty == true,
+            onRetry: _reloadAlbums),
+      if (albums == null && _albums.loading != null)
+        _desktopShelf(context)
+      else if (albums?.isEmpty == true)
+        const Text('暂无新碟')
+      else if (albums != null)
+        _desktopShelf(context, count: albums.length, card: (i) {
+          final album = albums[i];
+          return DesktopBrowseCoverCard(
+              title: album.name,
+              coverUrl: album.picUrl,
+              onOpen: () => _openAlbum(context, album));
+        }),
+    ]);
+  }
+
+  void _playDesktopPlaylist(BuildContext context, Playlist playlist) {
+    final source = playlist.source ?? context.read<SettingsController>().source;
+    unawaited(_playDesktopCollection(
+        context, () => _loadRecommendedPlaylist(playlist, source)));
+  }
+
+  bool _startingDesktopCollection = false;
+
+  Future<void> _playDesktopCollection(
+      BuildContext context, Future<List<Song>> Function() load) async {
+    if (_startingDesktopCollection) return;
+    _startingDesktopCollection = true;
+    final player = context.read<PlayerController>();
+    final auth = context.read<AuthController?>();
+    final authGeneration = auth?.sessionGeneration;
+    final queueGeneration = player.queueGeneration;
+    try {
+      final songs = await load();
+      if (!context.mounted ||
+          !TickerMode.valuesOf(context).enabled ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          player.queueGeneration != queueGeneration ||
+          auth?.sessionGeneration != authGeneration) {
+        return;
+      }
+      if (songs.isEmpty) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('暂无可播放歌曲')));
+      } else {
+        await player.playQueue(songs);
+      }
+    } catch (_) {
+      if (context.mounted &&
+          TickerMode.valuesOf(context).enabled &&
+          auth?.sessionGeneration == authGeneration) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(const SnackBar(content: Text('加载歌曲失败，请稍后重试')));
+      }
+    } finally {
+      _startingDesktopCollection = false;
+    }
   }
 
   Widget _buildAndroidHeader(BuildContext context) {
@@ -1033,6 +1993,7 @@ class _DiscoverViewState extends State<DiscoverView> {
 
   void _openDailyPlaylist(BuildContext context, List<Song> daily) {
     Navigator.of(context).push<void>(MaterialPageRoute(
+        settings: const RouteSettings(name: '每日推荐'),
         builder: (_) => PlaylistDetailView(
             playlist: Playlist(id: 0, name: '每日推荐'),
             loader: () async => daily,
@@ -1123,6 +2084,7 @@ class _DiscoverViewState extends State<DiscoverView> {
   void _openRelease(BuildContext context, ArtistRelease release) {
     Navigator.of(context).push(
       MaterialPageRoute(
+        settings: RouteSettings(name: release.albumName),
         builder: (_) => PlaylistDetailView(
           kind: PlaylistDetailKind.album,
           playlist: Playlist(
@@ -1292,25 +2254,27 @@ class _DiscoverViewState extends State<DiscoverView> {
   void _openRecommendedPlaylist(BuildContext context, Playlist playlist) {
     final source = playlist.source ?? context.read<SettingsController>().source;
     Navigator.of(context).push<void>(MaterialPageRoute(
+        settings: RouteSettings(name: playlist.name),
         builder: (_) => PlaylistDetailView(
               playlist: playlist,
               musicApi: _api,
-              loader: () async {
-                final songs = <Song>[];
-                var offset = 0;
-                while (true) {
-                  final page = await _api.getPlaylistPage(playlist.detailId,
-                      source: source, offset: offset);
-                  songs.addAll(page.songs);
-                  if (!page.hasMore ||
-                      page.songs.isEmpty ||
-                      page.nextOffset <= offset) {
-                    return songs;
-                  }
-                  offset = page.nextOffset;
-                }
-              },
+              loader: () => _loadRecommendedPlaylist(playlist, source),
             )));
+  }
+
+  Future<List<Song>> _loadRecommendedPlaylist(
+      Playlist playlist, String source) async {
+    final songs = <Song>[];
+    var offset = 0;
+    while (true) {
+      final page = await _api.getPlaylistPage(playlist.detailId,
+          source: source, offset: offset);
+      songs.addAll(page.songs);
+      if (!page.hasMore || page.songs.isEmpty || page.nextOffset <= offset) {
+        return songs;
+      }
+      offset = page.nextOffset;
+    }
   }
 
   Widget _buildHeroSkeleton(BuildContext context) {
@@ -1820,6 +2784,7 @@ class _DiscoverViewState extends State<DiscoverView> {
     final source = context.read<SettingsController>().source;
     Navigator.of(context).push(
       MaterialPageRoute(
+        settings: RouteSettings(name: album.name),
         builder: (_) => PlaylistDetailView(
           kind: PlaylistDetailKind.album,
           playlist: Playlist(

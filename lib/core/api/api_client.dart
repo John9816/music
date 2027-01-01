@@ -177,11 +177,14 @@ class ApiClient {
     if (uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.port != 443 ||
+        (uri.host == 'www.kuwo.cn' &&
+            uri.path != '/openapi/v1/www/lyric/getlyric') ||
         !const {
           'music.163.com',
           'c.y.qq.com',
           'u.y.qq.com',
           'search.kuwo.cn',
+          'www.kuwo.cn',
           'wapi.kuwo.cn',
           'nplserver.kuwo.cn'
         }.contains(uri.host)) {

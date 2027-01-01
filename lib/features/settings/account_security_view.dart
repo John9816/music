@@ -8,7 +8,8 @@ import '../profile/login_view.dart';
 import 'settings_components.dart';
 
 class AccountSecurityView extends StatefulWidget {
-  const AccountSecurityView({super.key});
+  const AccountSecurityView({super.key, this.embedded = false});
+  final bool embedded;
 
   @override
   State<AccountSecurityView> createState() => _AccountSecurityViewState();
@@ -17,11 +18,17 @@ class AccountSecurityView extends StatefulWidget {
 class _AccountSecurityViewState extends State<AccountSecurityView> {
   final AuthApi _api = AuthApi();
   Future<List<Map<String, dynamic>>>? _devices;
+  (AuthController, String?, int)? _session;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _devices ??= _loadDevices();
+    final auth = context.watch<AuthController>();
+    final session = (auth, auth.token, auth.sessionGeneration);
+    if (session != _session) {
+      _session = session;
+      _devices = _loadDevices();
+    }
   }
 
   Future<List<Map<String, dynamic>>> _loadDevices() {
@@ -37,10 +44,13 @@ class _AccountSecurityViewState extends State<AccountSecurityView> {
     final auth = context.watch<AuthController>();
     if (!auth.isLoggedIn) {
       return Scaffold(
-        appBar: GAppBar(
-          title: '账号安全',
-          onBack: () => Navigator.of(context).maybePop(),
-        ),
+        backgroundColor: widget.embedded ? Colors.transparent : null,
+        appBar: widget.embedded
+            ? null
+            : GAppBar(
+                title: '账号安全',
+                onBack: () => Navigator.of(context).maybePop(),
+              ),
         body: const GEmptyState(
           icon: Icons.lock_outline_rounded,
           title: '尚未登录',
@@ -49,10 +59,13 @@ class _AccountSecurityViewState extends State<AccountSecurityView> {
       );
     }
     return Scaffold(
-      appBar: GAppBar(
-        title: '账号安全',
-        onBack: () => Navigator.of(context).maybePop(),
-      ),
+      backgroundColor: widget.embedded ? Colors.transparent : null,
+      appBar: widget.embedded
+          ? null
+          : GAppBar(
+              title: '账号安全',
+              onBack: () => Navigator.of(context).maybePop(),
+            ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
         children: [
@@ -81,6 +94,7 @@ class _AccountSecurityViewState extends State<AccountSecurityView> {
           ),
           const SettingsSection('登录设备'),
           FutureBuilder<List<Map<String, dynamic>>>(
+            key: ValueKey(_session),
             future: _devices,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {

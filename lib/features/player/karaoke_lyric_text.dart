@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/settings/settings_controller.dart';
 
 import '../../core/player/lrc_parser.dart';
 
@@ -116,6 +119,11 @@ class _KaraokeLyricTextState extends State<KaraokeLyricText>
 
   @override
   Widget build(BuildContext context) {
+    if (!context.select<SettingsController?, bool>(
+        (s) => s?.preferWordLyrics ?? true)) {
+      return Text(widget.line.text,
+          style: widget.style, textAlign: widget.textAlign);
+    }
     return RepaintBoundary(
       child: CustomPaint(
         foregroundPainter: _KaraokeHighlightPainter(

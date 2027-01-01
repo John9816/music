@@ -2,7 +2,26 @@ part of 'player_view.dart';
 
 class _PlayerDisplay {
   bool rotated = false;
-  bool? previousWake;
+  // Serialize route transitions so a late enable never outlives its player.
+  static Future<void> _pendingWake = Future.value();
+  bool _requested = false;
+  bool _acquired = false;
+  void setAwake(bool awake) {
+    if (_requested == awake) return;
+    _requested = awake;
+    _pendingWake = _pendingWake.then((_) async {
+      try {
+        if (awake && !_acquired && !await WakelockPlus.enabled) {
+          await WakelockPlus.enable();
+          _acquired = true;
+        } else if (!awake && _acquired) {
+          await WakelockPlus.disable();
+          _acquired = false;
+        }
+      } on Exception {/* Unavailable on some hosts. */}
+    });
+  }
+
   Future<void> rotate(Orientation current) async {
     rotated = true;
     await SystemChrome.setPreferredOrientations(current == Orientation.portrait
@@ -18,9 +37,7 @@ class _PlayerDisplay {
       unawaited(
           SystemChrome.setPreferredOrientations(DeviceOrientation.values));
     }
-    if (previousWake != null) {
-      unawaited(WakelockPlus.toggle(enable: previousWake!));
-    }
+    setAwake(false);
   }
 }
 
@@ -50,43 +67,8 @@ Future<void> _shareFromPlayer(BuildContext context, Song song) async {
   }
 }
 
-class _MorePanel extends StatefulWidget {
-  const _MorePanel({required this.display});
-  final _PlayerDisplay display;
-  @override
-  State<_MorePanel> createState() => _MorePanelState();
-}
-
-class _MorePanelState extends State<_MorePanel> {
-  bool? awake;
-  bool busy = false;
-  @override
-  void initState() {
-    super.initState();
-    _readWake();
-  }
-
-  Future<void> _readWake() async {
-    try {
-      final value = await WakelockPlus.enabled;
-      if (mounted) setState(() => awake = value);
-    } catch (_) {/* unavailable on unsupported hosts */}
-  }
-
-  Future<void> _toggle() async {
-    if (busy || awake == null) return;
-    busy = true;
-    try {
-      widget.display.previousWake ??= awake;
-      await WakelockPlus.toggle(enable: !awake!);
-      await _readWake();
-    } catch (_) {
-      if (mounted) setState(() => awake = null);
-    } finally {
-      busy = false;
-    }
-  }
-
+class _MorePanel extends StatelessWidget {
+  const _MorePanel();
   @override
   Widget build(BuildContext context) {
     final player = context.watch<PlayerController>();
@@ -284,9 +266,12 @@ class _MorePanelState extends State<_MorePanel> {
               child: Row(spacing: 10, children: [
                 footer(landscape ? '竖屏播放' : '横屏播放',
                     Icons.screen_rotation_rounded, () => go('rotate')),
-                footer('屏幕常亮', Icons.light_mode_outlined,
-                    awake == null ? null : _toggle,
-                    active: awake == true)
+                footer(
+                    '屏幕常亮',
+                    Icons.light_mode_outlined,
+                    () =>
+                        settings.setKeepPlayerAwake(!settings.keepPlayerAwake),
+                    active: settings.keepPlayerAwake)
               ]))
         ]));
   }

@@ -39,6 +39,37 @@ void main() {
     }
   });
 
+  test('credit-only responses are not rendered as unsynced JSON', () async {
+    const credits = '{"t":-1,"c":[{"tx":"作曲: "},{"tx":"测试作者"}]}';
+    lyricResponse = {'lineLyrics': credits, 'official': true};
+    expect(await MusicApi().getLyric('song', requireVerified: true), isNull);
+    lyricResponse = {'lineLyrics': '\uFEFF$credits\r\n[ar:测试]\r\n[00:00.00]'};
+    expect(await MusicApi().getLyric('song'), isNull);
+    lyricResponse = {'lineLyrics': '$credits\n[00:03.00]正文'};
+    expect(await MusicApi().getLyric('song'), '[00:03.00]正文');
+    lyricResponse = {'lineLyrics': '$credits\n普通文本\n第二行'};
+    expect(await MusicApi().getLyric('song'), '普通文本\n第二行');
+  });
+
+  test('TTML timing takes precedence and malformed spans stay line-only',
+      () async {
+    const ttml = '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+        '<p begin="00:01:00.000" end="01:02.4"><span begin="60s" end="60.8s">云</span>'
+        '<span begin="60800ms" end="01:02.4">海</span></p>'
+        '<p begin="63s"><span begin="65s" end="61s">测试</span></p></div></body></tt>';
+    lyricResponse = {'ttmlLyrics': ttml, 'lineLyrics': '[01:00.00]云海'};
+    final raw = await MusicApi().getLyric('song');
+    expect(raw, ttml);
+    final lines = parseLrc(raw!);
+    expect(lines.first.text, '云海');
+    expect(lines.first.words.last.time.inMilliseconds, 60800);
+    expect(lines.first.words.last.duration.inMilliseconds, 1600);
+    expect(lines.last.words, isEmpty);
+    expect(lines.last.text, '测试');
+    expect(parseLrc('<tt><p>'), isEmpty);
+    expect(parseLrc('<html>bad</html>'), isEmpty);
+  });
+
   test('YRC preserves absolute word times, spaces and line order', () {
     final lines = parseLrc('''
 {"t":0,"c":[{"tx":"metadata"}]}

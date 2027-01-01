@@ -19,13 +19,17 @@ import '../services/artwork_color_service.dart';
 import '../services/song_download_service.dart';
 import '../services/local_music_service.dart';
 import '../settings/settings_controller.dart';
+import 'lrc_parser.dart';
 import 'audio_source_policy.dart';
 import 'last_playback_store.dart';
+import 'macos_caching_audio_source.dart';
 import 'playback_coordinator.dart';
 import 'equalizer_controller.dart';
 import 'source_fallback_resolver.dart';
 
 enum PlaybackErrorKind { none, generic, loginRequired, membershipRequired }
+
+enum AudioLoadingMode { local, downloaded, cached, streaming }
 
 enum PlaybackMode { listLoop, singleLoop, shuffle, sequential }
 
@@ -75,10 +79,10 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     // Plugin pipeline effects activate before ExoPlayer has a session on some
     // devices, leaving the first load hanging. Bind our effect after load.
     equalizer = EqualizerController(
-      target: audioPlayer == null &&
-              defaultTargetPlatform == TargetPlatform.android
-          ? SessionEqualizerTarget(() => _player.androidAudioSessionId)
-          : null,
+      target:
+          audioPlayer == null && defaultTargetPlatform == TargetPlatform.android
+              ? SessionEqualizerTarget(() => _player.androidAudioSessionId)
+              : null,
     );
     PlaybackCoordinator.instance.register(this, pause);
     _positionController = StreamController<Duration>.broadcast(
@@ -99,6 +103,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     );
     _playingSub = _player.playingStream.distinct().listen((playing) {
       if (playing) {
+        _pauseGuard?.cancel();
         // 只有在真正出声后才清零连续跳过计数。若仅 setAudioSource/play 成功
         // 但随后播放流报错，计数得以保留，避免坏歌被反复跳过形成死循环。
         _autoSkipStreak = 0;
@@ -110,6 +115,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         _resumeGuardUntil = null;
         _stopPositionSampling();
         _emitNativePosition(force: true);
+        _checkpointPlayback();
       }
       notifyListeners();
     });
@@ -161,6 +167,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _positionSampler;
   Duration? _lastEmittedPosition;
   DateTime? _resumeGuardUntil;
+  Timer? _pauseGuard;
   Timer? _seekTimer;
   Duration? _pendingSeek;
   Duration? _deferredSeek;
@@ -236,8 +243,16 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   int _index = -1;
   Song? _current;
   String _lyric = '';
+  bool _lyricLoading = false;
+  bool _restoredLyricsPending = false;
+  // A restored song can be scrubbed without loading or starting its audio.
+  Duration? _restoredPosition;
+  Duration _savedPosition = Duration.zero;
   String? _effectiveQuality;
   AudioIdentity? _audioIdentity;
+  AudioLoadingMode? _audioLoadingMode;
+  AudioLoadingMode? get audioLoadingMode => _audioLoadingMode;
+  String? get effectiveSource => _audioIdentity?.source;
   bool _loading = false;
   bool _liked = false;
   bool _shuffle = false;
@@ -256,6 +271,15 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   PlaybackErrorKind _errorKind = PlaybackErrorKind.none;
 
   bool get liked => _liked;
+
+  /// Desktop controls stop at the final track unless another is available.
+  bool get canAdvance =>
+      queue.isNotEmpty &&
+      (queueIndex < queue.length - 1 ||
+          loopMode != LoopMode.off ||
+          (shuffle && queue.length > 1) ||
+          loadMoreQueue != null);
+
   bool get shuffle => _shuffle;
   LoopMode get loopMode => _loopMode;
   PlaybackMode get playbackMode => _shuffle
@@ -295,7 +319,9 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   Song? get current => _current;
   int get playbackSequence => _playSeq;
   Stream<void> get automaticRepeats => _player.positionDiscontinuityStream
-      .where((event) => _loopMode == LoopMode.one && !_loading &&
+      .where((event) =>
+          _loopMode == LoopMode.one &&
+          !_loading &&
           event.reason == PositionDiscontinuityReason.autoAdvance)
       .map<void>((_) {});
   bool get playing => _player.playing;
@@ -308,7 +334,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   int? get audioSessionId => _player.androidAudioSessionId;
   Stream<int?> get audioSessionIdStream => _player.androidAudioSessionIdStream;
   Duration get position {
-    if (!_positionSourceReady) return Duration.zero;
+    if (!_positionSourceReady) return _restoredPosition ?? Duration.zero;
     return _guardPosition(_player.position);
   }
 
@@ -329,7 +355,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     if (loaded != null && loaded > Duration.zero) return loaded;
     final actualMs = _audioIdentity?.durationMs ?? 0;
     final fallbackMs = actualMs > 0 ? actualMs : _current?.durationMs ?? 0;
-    return fallbackMs > 0 ? Duration(milliseconds: fallbackMs) : loaded;
+    return fallbackMs > 0 ? Duration(milliseconds: fallbackMs) : null;
   }
 
   void _emitNativePosition({bool force = false}) {
@@ -345,12 +371,30 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
   Duration _guardPosition(Duration nativePosition) {
     final total = duration;
+    final previous = _lastEmittedPosition;
+    if (_pauseGuard?.isActive == true && !_player.playing) {
+      if (nativePosition == Duration.zero && previous != null) return previous;
+      _pauseGuard?.cancel();
+    }
+    // just_audio caps its playing position at the event duration. A zero
+    // seekable range can therefore pin position to zero until pause, even
+    // though we have a valid recording duration. Use the same event anchor
+    // and playback rate, with the controller's duration as the cap.
+    if (nativePosition == Duration.zero &&
+        _player.duration == Duration.zero &&
+        playbackAdvancing) {
+      final event = _player.playbackEvent;
+      if (event.processingState == ProcessingState.ready) {
+        final elapsed = DateTime.now().difference(event.updateTime);
+        nativePosition = event.updatePosition +
+            (elapsed.isNegative ? Duration.zero : elapsed * _player.speed);
+      }
+    }
     final clamped = nativePosition < Duration.zero
         ? Duration.zero
         : total != null && nativePosition > total
             ? total
             : nativePosition;
-    final previous = _lastEmittedPosition;
     final guardUntil = _resumeGuardUntil;
     // A resume can briefly report the old zero anchor. Hold the last observed
     // position for at most 250ms; never invent progress. Buffering, paused seeks
@@ -371,7 +415,43 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     if (_positionController.isClosed) return;
     if (!force && nativePosition == _lastEmittedPosition) return;
     _lastEmittedPosition = nativePosition;
+    // Bound writes during long sessions. Pauses and completed seeks save
+    // immediately, even if they fall between these checkpoints.
+    if ((nativePosition - _savedPosition).abs().inSeconds >= 10 &&
+        !_seekInFlight &&
+        playbackAdvancing) {
+      _checkpointPlayback();
+    }
     _positionController.add(nativePosition);
+  }
+
+  Future<void> _savePlayback(Song song, Duration value) async {
+    _savedPosition = value;
+    final store = _lastPlaybackStore;
+    try {
+      if (store is ResumablePlaybackStore) {
+        await store.saveAt(song, value);
+      } else {
+        await store.save(song);
+      }
+    } catch (_) {
+      // Local history is optional and must never interrupt playback.
+    }
+  }
+
+  void _checkpointPlayback() {
+    final song = _current;
+    if (song == null ||
+        _loading ||
+        !_positionSourceReady ||
+        _lastPlaybackStore is! ResumablePlaybackStore) {
+      return;
+    }
+    final value = _player.processingState == ProcessingState.completed
+        ? Duration.zero
+        : _lastEmittedPosition;
+    if (value == null || value == _savedPosition) return;
+    unawaited(_savePlayback(song, value));
   }
 
   void _startPositionSampling() {
@@ -389,13 +469,17 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed) {
+      _checkpointPlayback();
+      return;
+    }
     _stopPositionSampling();
     if (_player.playing) _startPositionSampling();
     _emitNativePosition(force: true);
   }
 
   Future<void>? _resetSeekSession() {
+    _pauseGuard?.cancel();
     final activeSeek = _activeSeek;
     _seekTimer?.cancel();
     _seekTimer = null;
@@ -406,6 +490,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   String get lyric => _lyric;
+  bool get lyricLoading => _lyricLoading;
   String? get effectiveQuality => _effectiveQuality;
   bool get loading => _loading;
   String? get error => _error;
@@ -473,22 +558,36 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     if (_current != null || restoreSeq != _playSeq) return;
-    if (song.source=='qq' && (song.name==song.id || song.name.trim().isEmpty)) {
+    if (song.source == 'qq' &&
+        (song.name == song.id || song.name.trim().isEmpty)) {
       try {
-        final repaired=await _api.qqTrack(song.id).timeout(const Duration(milliseconds:1500));
+        final repaired = await _api
+            .qqTrack(song.id)
+            .timeout(const Duration(milliseconds: 1500));
         if (_current != null || restoreSeq != _playSeq) return;
-        if(repaired!=null && repaired.id==song.id){
-          song=repaired;
-          loadedFromHistory=true;
+        if (repaired != null && repaired.id == song.id) {
+          song = repaired;
+          loadedFromHistory = true;
         }
-      } on Exception { /* Keep offline playback available. */ }
+      } on Exception {/* Keep offline playback available. */}
     }
     if (song == null || _current != null || restoreSeq != _playSeq) return;
+    var saved = Duration.zero;
+    final store = _lastPlaybackStore;
+    if (store is ResumablePlaybackStore) {
+      try {
+        saved = await store.loadPosition(song);
+      } catch (_) {/* A corrupt checkpoint should not discard the song. */}
+      if (_current != null || restoreSeq != _playSeq) return;
+    }
     _queue = [song];
     _queueSnapshot = null;
     _index = 0;
     _current = song;
     _clearResolvedAudio();
+    _restoredPosition = saved;
+    _savedPosition = saved;
+    _restoredLyricsPending = song.source != 'local' && song.id.isNotEmpty;
     _loading = false;
     _positionSourceReady = false;
     _lastEmittedPosition = null;
@@ -496,8 +595,10 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     _emitNativePosition(force: true);
     notifyListeners();
     onSongChanged?.call(song);
-    if (loadedFromHistory) {
-      unawaited(_lastPlaybackStore.save(song).catchError((_) {}));
+    if (loadedFromHistory &&
+        restoreSeq == _playSeq &&
+        identical(_current, song)) {
+      unawaited(_savePlayback(song, position));
     }
   }
 
@@ -511,16 +612,33 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     await playAt(index);
   }
 
-  /// 将队列中的指定歌曲移到当前歌曲之后，不中断当前播放。
-  void moveToNext(int index) {
-    if (index < 0 || index >= _queue.length || index == _index) return;
-    final song = _queue.removeAt(index);
-    if (index < _index) _index--;
-    final target = (_index + 1).clamp(0, _queue.length);
-    _queue.insert(target, song);
+  /// Both indices are final list positions. Keep playback attached to the same
+  /// occurrence even when a playlist contains duplicate recordings.
+  void reorderQueue(int from, int to) {
+    if (from == to ||
+        from < 0 ||
+        to < 0 ||
+        from >= _queue.length ||
+        to >= _queue.length) {
+      return;
+    }
+    _queue.insert(to, _queue.removeAt(from));
+    if (_index == from) {
+      _index = to;
+    } else if (from < _index && to >= _index) {
+      _index--;
+    } else if (from > _index && to <= _index) {
+      _index++;
+    }
     _queueSnapshot = null;
     _invalidatePrefetch();
     notifyListeners();
+  }
+
+  /// 将队列中的指定歌曲移到当前歌曲之后，不中断当前播放。
+  void moveToNext(int index) {
+    if (index < 0 || index >= _queue.length || index == _index) return;
+    reorderQueue(index, index < _index ? _index : _index + 1);
   }
 
   /// 将任意歌曲插入当前歌曲之后，用于各端统一的“下一首播放”。
@@ -573,9 +691,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
           'delta_ms=${elapsed - lastTimingMs} total_ms=$elapsed');
       lastTimingMs = elapsed;
     }
+
     // 新的播放请求取消上一轮待执行的自动跳过，避免手动干预后被旧定时器切走。
     _autoSkipTimer?.cancel();
+    final restored =
+        identical(_current, _queue[index]) ? _restoredPosition : null;
     final previousSeek = _resetSeekSession();
+    if (restored != null && restored > Duration.zero) _deferredSeek = restored;
     _index = index;
     _current = _queue[index];
     _liked = false;
@@ -655,7 +777,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       if (seq != _playSeq) return;
       trace(fresh ? 'prefetch_ready' : 'url_resolved');
 
+      late AudioLoadingMode loadingMode;
       Future<AudioIdentity> load({required bool useCache}) async {
+        loadingMode = localUri != null
+            ? AudioLoadingMode.local
+            : downloaded != null
+                ? AudioLoadingMode.downloaded
+                : AudioLoadingMode.streaming;
         final remote = resolved;
         var identity = remote?.info.audioIdentity ??
             downloaded?.identity ??
@@ -671,6 +799,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
           final file = await _cacheService.audioFileFor(song, remote.quality,
               identity: identity);
           if (await file.exists() && await file.length() > 0) {
+            loadingMode = AudioLoadingMode.cached;
             // Cached bytes may have a different recording identity.
             identity = await _cacheService.audioIdentityFor(file) ??
                 AudioIdentity(source: identity.source);
@@ -698,15 +827,27 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
           duration: durationMs > 0 ? Duration(milliseconds: durationMs) : null,
         );
         final headers = audioHeadersFor(identity.source);
-        final source = cacheFile != null
-            // ignore: experimental_member_use
-            ? LockCachingAudioSource(audioUri,
-                cacheFile: cacheFile, headers: headers, tag: mediaItem)
-            : AudioSource.uri(audioUri,
-                headers: audioUri.scheme == 'http' || audioUri.scheme == 'https'
-                    ? headers
-                    : null,
-                tag: mediaItem);
+        final AudioSource source;
+        if (cacheFile == null) {
+          source = AudioSource.uri(audioUri,
+              headers: audioUri.scheme == 'http' || audioUri.scheme == 'https'
+                  ? headers
+                  : null,
+              tag: mediaItem);
+        } else if (defaultTargetPlatform == TargetPlatform.macOS &&
+            durationMs > 0 &&
+            (identity.durationMs > 0 ||
+                (identity.id == song.id && identity.source == song.source))) {
+          source = MacOSCachingAudioSource(audioUri,
+              durationMs: durationMs,
+              cacheFile: cacheFile,
+              headers: headers,
+              tag: mediaItem);
+        } else {
+          // ignore: experimental_member_use
+          source = LockCachingAudioSource(audioUri,
+              cacheFile: cacheFile, headers: headers, tag: mediaItem);
+        }
         trace('audio_load_start cache=${cacheFile != null} '
             'host=${audioUri.host} upstream=${identity.source}');
         await _player.setAudioSource(source).timeout(Duration(
@@ -776,6 +917,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (seq != _playSeq) return;
       _audioIdentity = identity;
+      _audioLoadingMode = loadingMode;
       _effectiveQuality = resolved?.quality ?? downloaded?.quality ?? 'local';
       _positionSourceReady = true;
       unawaited(equalizer.refresh());
@@ -790,7 +932,9 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         await _seekNative(resumePosition, seq);
       }
       if (seq != _playSeq) return;
-      if (song.source != 'local') _loadLyric(seq, identity);
+      if (song.source != 'local' && identity.canLoadLyrics) {
+        unawaited(_loadLyric(seq, identity.source, identity.id!));
+      }
       _loading = false;
       _emitNativePosition(force: true);
       notifyListeners();
@@ -803,7 +947,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       final playback = _player.play();
       trace('play_requested');
       notifyListeners();
-      unawaited(_lastPlaybackStore.save(song).catchError((_) {}));
+      unawaited(_savePlayback(song, _lastEmittedPosition ?? Duration.zero));
       unawaited(_maintainAudioCache(_settings));
       if (seq == _playSeq) {
         onSongPlayed?.call(song);
@@ -1053,18 +1197,60 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
-  void _loadLyric(int seq, AudioIdentity identity) {
+  /// A restored library entry has no loaded audio. Fetch its own lyrics only
+  /// when displayed. Starting playback invalidates this request and selects
+  /// the actual recording, including when the resolver changes sources.
+  Future<void> loadRestoredLyrics() async {
     final song = _current;
-    if (song == null || !identity.canLoadLyrics) return;
-    _api
-        .getLyric(identity.id!, source: identity.source, requireVerified: true)
-        .then((lrc) {
-      if (seq != _playSeq || !identical(_audioIdentity, identity)) return;
-      if (lrc != null && lrc.isNotEmpty && identical(_current, song)) {
-        _lyric = lrc;
-        notifyListeners();
+    if (!_restoredLyricsPending || song == null) return;
+    _restoredLyricsPending = false;
+    final request = _loadLyric(_playSeq, song.source, song.id);
+    notifyListeners();
+    await request;
+  }
+
+  Future<void> _loadLyric(int seq, String source, String id) async {
+    final song = _current;
+    final identity = _audioIdentity;
+    _lyricLoading = true;
+    String? result;
+    try {
+      result = await _api
+          .getLyric(id, source: source, requireVerified: true)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // A missing lyric must not interrupt audio playback.
+    }
+    if (!_lyricLoading ||
+        seq != _playSeq ||
+        !identical(_current, song) ||
+        !identical(_audioIdentity, identity)) {
+      return;
+    }
+    if (song != null &&
+        source == song.source &&
+        id == song.id &&
+        _canUseSourceFallback &&
+        result != null &&
+        parseLrc(result).isEmpty) {
+      _lyric = result.trim();
+      notifyListeners();
+      try {
+        result = await _api
+                .findTimedLyrics(song, result)
+                .timeout(const Duration(seconds: 12)) ??
+            result;
+      } on Exception {/* Keep the original untimed text. */}
+      if (!_lyricLoading ||
+          seq != _playSeq ||
+          !identical(_current, song) ||
+          !identical(_audioIdentity, identity)) {
+        return;
       }
-    }).catchError((_) {});
+    }
+    _lyricLoading = false;
+    _lyric = result?.trim() ?? '';
+    notifyListeners();
   }
 
   void _onPlaybackEvent(PlaybackEvent event) {
@@ -1084,6 +1270,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
         event.processingState == ProcessingState.completed &&
         _queue.isNotEmpty) {
       if (_sleepCompletedPlaySeq == _playSeq) return;
+      _checkpointPlayback();
       final sleepCallback = _onSleepTrackEnd;
       if (sleepCallback != null) {
         final completedSeq = _playSeq;
@@ -1262,6 +1449,13 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pause() async {
     _cancelNetworkWait();
     if (_player.playing) {
+      // just_audio echoes its capped zero before the platform acknowledges
+      // pause. Hold the last tick briefly, without advancing a paused clock.
+      if (playbackAdvancing && _player.duration == Duration.zero) {
+        _pauseGuard?.cancel();
+        _pauseGuard =
+            Timer(const Duration(milliseconds: 250), _emitNativePosition);
+      }
       await _player.pause();
       notifyListeners();
     }
@@ -1290,18 +1484,14 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       await playAt(_index);
       return;
     }
-    if (_player.playing) {
-      await _player.pause();
-    } else {
-      await PlaybackCoordinator.instance.activate(this);
-      final seq = _playSeq;
-      await _prepareForPlayback();
-      if (seq != _playSeq) return;
-      unawaited(
-          _player.play().catchError((Object error, StackTrace stackTrace) {
-        _setPlaybackError(seq, error);
-      }));
-    }
+    if (_player.playing) return pause();
+    await PlaybackCoordinator.instance.activate(this);
+    final seq = _playSeq;
+    await _prepareForPlayback();
+    if (seq != _playSeq) return;
+    unawaited(_player.play().catchError((Object error, StackTrace stackTrace) {
+      _setPlaybackError(seq, error);
+    }));
     notifyListeners();
   }
 
@@ -1353,21 +1543,32 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _clearResolvedAudio() {
     _audioIdentity = null;
+    _audioLoadingMode = null;
     _effectiveQuality = null;
     _lyric = '';
+    _lyricLoading = false;
+    _restoredPosition = null;
+    _restoredLyricsPending = false;
   }
 
   Future<void> next({bool smooth = false}) async {
     // AutoMix 平滑切歌：仅在自然播放结束时由调用方传 smooth=true。
     // 手动点“下一首”不引入淡出延迟，保持即时响应。
-    final doSmooth =
-        smooth && _enableAutoMix && _settings.autoMix && _queue.length > 1;
+    const mixable = {'auto', 'standard', 'exhigh'};
+    final doSmooth = smooth &&
+        _enableAutoMix &&
+        _settings.autoMix &&
+        _queue.length > 1 &&
+        mixable.contains(_effectiveQuality) &&
+        mixable.contains(_settings
+            .qualityForSource(_queue[(_index + 1) % _queue.length].source));
     if (!doSmooth) {
       await _nextCore();
       return;
     }
     final fadeSeq = ++_autoMixFadeSeq;
     _autoMixTargetVolume = _player.volume;
+    await equalizer.setMixing(true);
     await _autoMixFadeTo(0.0, const Duration(milliseconds: 110), fadeSeq);
     try {
       await _nextCore();
@@ -1376,6 +1577,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
       if (fadeSeq == _autoMixFadeSeq) {
         await _autoMixFadeTo(
             _autoMixTargetVolume, const Duration(milliseconds: 180), fadeSeq);
+        await equalizer.setMixing(false);
       }
     }
   }
@@ -1443,14 +1645,34 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
           PlaybackMode.listLoop,
       });
 
-  Future<void> setPlaybackMode(PlaybackMode mode) async {
-    _shuffle = mode == PlaybackMode.shuffle;
+  Future<void> setDesktopShuffle(bool enabled) =>
+      _setPlaybackRules(shuffle: enabled, loop: _loopMode);
+
+  Future<void> toggleDesktopShuffle() => setDesktopShuffle(!_shuffle);
+
+  Future<void> setDesktopLoop(LoopMode mode) =>
+      _setPlaybackRules(shuffle: _shuffle, loop: mode);
+
+  Future<void> cycleDesktopLoop() => setDesktopLoop(switch (_loopMode) {
+        LoopMode.off => LoopMode.all,
+        LoopMode.all => LoopMode.one,
+        LoopMode.one => LoopMode.off,
+      });
+
+  Future<void> setPlaybackMode(PlaybackMode mode) => _setPlaybackRules(
+        shuffle: mode == PlaybackMode.shuffle,
+        loop: switch (mode) {
+          PlaybackMode.singleLoop => LoopMode.one,
+          PlaybackMode.sequential => LoopMode.off,
+          _ => LoopMode.all,
+        },
+      );
+
+  Future<void> _setPlaybackRules(
+      {required bool shuffle, required LoopMode loop}) async {
+    _shuffle = shuffle;
+    _loopMode = loop;
     _invalidatePrefetch();
-    _loopMode = switch (mode) {
-      PlaybackMode.singleLoop => LoopMode.one,
-      PlaybackMode.sequential => LoopMode.off,
-      _ => LoopMode.all,
-    };
     await _player.setLoopMode(
       _loopMode == LoopMode.one && _onSleepTrackEnd == null
           ? LoopMode.one
@@ -1461,12 +1683,19 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> seek(Duration position) {
     if (_current == null) return Future.value();
+    _pauseGuard?.cancel();
     final total = duration;
     final target = position < Duration.zero
         ? Duration.zero
         : total != null && position > total
             ? total
             : position;
+    if (_restoredPosition != null) {
+      _restoredPosition = target;
+      final saved = _savePlayback(_current!, target);
+      _emitPosition(target, force: true);
+      return saved;
+    }
     if (_loading ||
         !_positionSourceReady ||
         _player.processingState == ProcessingState.loading) {
@@ -1529,6 +1758,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
           _sleepCompletedPlaySeq = null;
         }
         _emitNativePosition(force: true);
+        _checkpointPlayback();
       }
     } finally {
       if (identical(_activeSeek, operation)) _activeSeek = null;
@@ -1598,6 +1828,7 @@ class PlayerController extends ChangeNotifier with WidgetsBindingObserver {
     _playingSub?.cancel();
     _durationSub?.cancel();
     _positionSampler?.cancel();
+    _pauseGuard?.cancel();
     _seekTimer?.cancel();
     _volumeTimer?.cancel();
     _seekCompleter?.complete();

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 
 import '../player/lrc_parser.dart';
+import '../api/music_api.dart';
 import '../player/player_controller.dart';
 import '../settings/settings_controller.dart';
 
@@ -57,7 +58,12 @@ class DesktopIntegrationService extends ChangeNotifier {
   StreamSubscription<Duration>? _positionSubscription;
   List<LrcLine> _lyrics = const [];
   String _lastLyricSource = '';
+  final _music = MusicApi();
+  final _translations = <int, String>{};
+  String? _translatedId;
   String _lastStatusText = '';
+  String _secondLine = '';
+  bool? _wasPlaying;
   String _settingsFingerprint = '';
   bool _disposed = false;
 
@@ -68,24 +74,65 @@ class DesktopIntegrationService extends ChangeNotifier {
     if (!supported) return;
     settings.addListener(_settingsChanged);
     player.addListener(_playerChanged);
+    if (Platform.isMacOS) player.artworkColor.addListener(_artworkChanged);
     _positionSubscription = player.positionStream.listen(_updateStatusLyric);
     try {
       await hotKeyManager.unregisterAll();
     } catch (_) {}
     await _refreshShortcuts(force: true);
-    await _syncStatusLyrics();
+    _playerChanged(force: true);
   }
 
   void _settingsChanged() {
     unawaited(_refreshShortcuts());
-    unawaited(_syncStatusLyrics());
+    _playerChanged(force: true);
   }
 
-  void _playerChanged() {
-    if (_lastLyricSource == player.lyric) return;
-    _lastLyricSource = player.lyric;
-    _lyrics = parseLrc(player.lyric);
-    _updateStatusLyric(player.position);
+  void _artworkChanged() {
+    if (settings.statusBarLyrics && settings.statusColor == 'cover') {
+      unawaited(_syncStatusLyrics());
+    }
+  }
+
+  void _playerChanged({bool force = false}) {
+    if (!Platform.isMacOS || _disposed) return;
+    if (settings.statusBarLyrics &&
+        player.lyric.isEmpty &&
+        !player.lyricLoading) {
+      unawaited(player.loadRestoredLyrics());
+    }
+    if (_lastLyricSource != player.lyric) {
+      _lastLyricSource = player.lyric;
+      _lyrics = parseLrc(player.lyric);
+    }
+    final song = player.current;
+    final id = settings.statusBarLyrics &&
+            settings.statusTranslation &&
+            settings.statusDouble &&
+            song?.source == 'netease' &&
+            (player.effectiveSource ?? song?.source) == 'netease' &&
+            _lyrics.isNotEmpty
+        ? song?.id
+        : null;
+    if (id != _translatedId) {
+      _translatedId = id;
+      _translations.clear();
+      if (id != null) unawaited(_loadTranslation(id));
+    }
+    _updateStatusLyric(player.position, force: force);
+  }
+
+  Future<void> _loadTranslation(String id) async {
+    try {
+      final lines = await _music.translatedLyrics(id);
+      if (_disposed || _translatedId != id) return;
+      for (final line in lines) {
+        if (line.text.isNotEmpty) {
+          _translations[line.time.inMilliseconds] = line.text;
+        }
+      }
+      _updateStatusLyric(player.position);
+    } on Exception {/* Fall back to the next original line. */}
   }
 
   Future<void> _refreshShortcuts({bool force = false}) async {
@@ -182,19 +229,52 @@ class DesktopIntegrationService extends ChangeNotifier {
       await _windowChannel.invokeMethod<void>('setStatusLyrics', {
         'enabled': settings.statusBarLyrics,
         'text': settings.statusBarLyrics ? _lastStatusText : '',
+        'second': settings.statusDouble ? _secondLine : '',
+        'width': settings.statusWidth,
+        'color': settings.statusColor,
+        'artwork': player.artworkColor.value.toARGB32(),
+        'paused': player.playing ? 'playing' : settings.statusPaused,
+        'animate': !settings.reduceMotion,
+        'hideOnClose': settings.hideOnClose,
       });
     } catch (_) {}
   }
 
-  void _updateStatusLyric(Duration position) {
-    if (!Platform.isMacOS || !settings.statusBarLyrics) return;
-    var text = player.current?.name ?? 'DuckMusic';
-    for (final line in _lyrics) {
-      if (line.time > position) break;
-      text = line.text;
+  void _updateStatusLyric(Duration position, {bool force = false}) {
+    if (!Platform.isMacOS || _disposed) return;
+    if (!settings.statusBarLyrics) {
+      if (force) unawaited(_syncStatusLyrics());
+      return;
     }
-    if (text == _lastStatusText) return;
+    final song = player.current;
+    var text = song?.name ?? 'DuckMusic';
+    var second = song?.artistNames ?? '';
+    if (player.playing || settings.statusPaused != 'title') {
+      int low = 0, high = _lyrics.length;
+      while (low < high) {
+        final mid = (low + high) ~/ 2;
+        if (_lyrics[mid].time <= position) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      if (low > 0 && _lyrics[low - 1].text.isNotEmpty) {
+        final line = _lyrics[low - 1];
+        text = line.text;
+        second = _translations[line.time.inMilliseconds] ??
+            (low < _lyrics.length ? _lyrics[low].text : second);
+      }
+    }
+    if (!force &&
+        text == _lastStatusText &&
+        second == _secondLine &&
+        player.playing == _wasPlaying) {
+      return;
+    }
     _lastStatusText = text;
+    _secondLine = second;
+    _wasPlaying = player.playing;
     unawaited(_syncStatusLyrics());
   }
 
@@ -209,6 +289,7 @@ class DesktopIntegrationService extends ChangeNotifier {
     _disposed = true;
     settings.removeListener(_settingsChanged);
     player.removeListener(_playerChanged);
+    if (Platform.isMacOS) player.artworkColor.removeListener(_artworkChanged);
     _positionSubscription?.cancel();
     for (final hotKey in _registered.values) {
       unawaited(hotKeyManager.unregister(hotKey).catchError((_) {}));

@@ -230,9 +230,15 @@ class EqualizerController extends ChangeNotifier {
     await _pending;
   }
 
+  bool _mixing = false;
+  Future<void> setMixing(bool mixing) async {
+    _mixing = mixing;
+    if (_enabled && available) await refresh();
+  }
+
   Future<void> _apply() async {
     final gain = headroom;
-    await _target!.apply(_enabled,
+    await _target!.apply(_enabled && !_mixing,
         _gains.map((v) => (v - gain).clamp(minDb, maxDb).toDouble()).toList());
     _error = null;
     _notify();
